@@ -208,6 +208,37 @@ impl ProxmoxHelperScriptsPlugin {
         }
     }
 
+    /// Privileged fallback read of the update entrypoint.
+    ///
+    /// The command form must stay token-for-token identical to the sudoers
+    /// grant from `required_sudo_commands` (`cat /usr/bin/update`, no shell
+    /// wrapper), or sudo rejects it.
+    async fn read_update_script_privileged(
+        &self,
+        unprivileged_exit: i32,
+    ) -> uptrakit_plugin_infrastructure_core::Result<String> {
+        tracing::debug!(
+            unprivileged_exit,
+            "update script present but unreadable; retrying read with privilege"
+        );
+        match self
+            .executor
+            .execute_quiet(&CommandSpec::exec("cat", [UPDATE_SCRIPT_PATH.to_string()]).privileged())
+            .await
+        {
+            Ok(out) if out.exit_code == 0 => Ok(out.output),
+            Ok(out) => bail!(PluginError::PluginInternal(format!(
+                "failed to read {UPDATE_SCRIPT_PATH} (unprivileged exit \
+                 {unprivileged_exit}, privileged exit {})",
+                out.exit_code
+            ))),
+            Err(e) => bail!(PluginError::PluginInternal(format!(
+                "failed to read {UPDATE_SCRIPT_PATH} (unprivileged exit \
+                 {unprivileged_exit}): {e}"
+            ))),
+        }
+    }
+
     /// Run the PHS version helper script with `version_file_basename`.
     ///
     /// The helper script (`uptrakit-phs-version`) validates the argument before
@@ -523,6 +554,14 @@ impl ProxmoxHelperScriptsPlugin {
                     can pass the env vars inline in the sudo call",
             )
             .with_setenv(),
+            SudoCommandEntry::new(
+                "cat",
+                "Reads /usr/bin/update when the PHS update entrypoint is installed \
+                    without world-read permission (the new-format installer writes it \
+                    0711 root:root); the fixed argument restricts the grant to exactly \
+                    this file",
+            )
+            .with_args_suffix(UPDATE_SCRIPT_PATH),
         ]
     }
 }
@@ -573,22 +612,19 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
                 tracing::debug!("no PHS update script found at {UPDATE_SCRIPT_PATH}");
                 return Ok(vec![]);
             }
-            Ok(out) => {
-                bail!(PluginError::PluginInternal(format!(
-                    "failed to read {UPDATE_SCRIPT_PATH} (exit {})",
-                    out.exit_code
-                )))
-            }
+            Ok(out) => self.read_update_script_privileged(out.exit_code).await?,
             Err(e) => {
-                if let uptrakit_command::CommandError::CommandFailed(c) = e.current_context()
-                    && *c == UPDATE_SCRIPT_ABSENT_EXIT
-                {
-                    tracing::debug!("no PHS update script found at {UPDATE_SCRIPT_PATH}");
-                    return Ok(vec![]);
+                if let uptrakit_command::CommandError::CommandFailed(c) = e.current_context() {
+                    if *c == UPDATE_SCRIPT_ABSENT_EXIT {
+                        tracing::debug!("no PHS update script found at {UPDATE_SCRIPT_PATH}");
+                        return Ok(vec![]);
+                    }
+                    self.read_update_script_privileged(*c).await?
+                } else {
+                    bail!(PluginError::PluginInternal(format!(
+                        "failed to read {UPDATE_SCRIPT_PATH}: {e}"
+                    )))
                 }
-                bail!(PluginError::PluginInternal(format!(
-                    "failed to read {UPDATE_SCRIPT_PATH}: {e}"
-                )))
             }
         };
 
@@ -906,8 +942,9 @@ mod tests {
     )]
     use super::*;
     use uptrakit_plugin_infrastructure_core::{
-        Discoverer, HostCapabilities, LocalCommandExecutor, PluginCapability, PluginMeta,
-        StandardHostRuntime, testing::RoutedOutputExecutor,
+        CommandMode, Discoverer, HostCapabilities, LocalCommandExecutor, PluginCapability,
+        PluginMeta, StandardHostRuntime,
+        testing::{RecordingExecutor, RoutedOutputExecutor},
     };
 
     fn test_plugin() -> ProxmoxHelperScriptsPlugin {
@@ -993,7 +1030,7 @@ mod tests {
     fn descriptor_has_sudo() {
         assert!(DESCRIPTOR.sudo.is_some());
         let cmds = (DESCRIPTOR.sudo.unwrap())(&serde_json::json!({}));
-        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds.len(), 3);
     }
 
     // ── required_sudo_commands ───────────────────────────────────────────
@@ -1003,8 +1040,8 @@ mod tests {
         let entries = ProxmoxHelperScriptsPlugin::required_sudo_commands(&serde_json::json!({}));
         assert_eq!(
             entries.len(),
-            2,
-            "expected two sudo entries: version helper + update"
+            3,
+            "expected three sudo entries: version helper + update + cat"
         );
 
         // ── Version detection helper (still uses a helper script) ─────────────
@@ -1046,6 +1083,16 @@ mod tests {
             update_entry.helper_script.is_none(),
             "update entry must not use a helper script"
         );
+
+        // ── cat — privileged fallback read of /usr/bin/update ─────────────────
+        let cat_entry = entries
+            .iter()
+            .find(|e| e.command == "cat")
+            .expect("cat sudo entry must be present");
+        assert!(!cat_entry.explanation.is_empty());
+        assert_eq!(cat_entry.args_suffix.as_deref(), Some(UPDATE_SCRIPT_PATH));
+        assert!(cat_entry.helper_script.is_none());
+        assert!(!cat_entry.needs_setenv);
     }
 
     // ── host compatibility ──────────────────────────────────────────────
@@ -1490,9 +1537,11 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
 
     #[tokio::test]
     async fn discovery_unreadable_update_script_returns_error() {
-        // non-sentinel non-zero exit = file exists but unreadable → must error,
-        // not be misclassified as an empty (non-PHS) host.
-        let executor = RoutedOutputExecutor::new([("sh", "", 1)]);
+        // non-sentinel non-zero exit = file exists but unreadable → the
+        // unprivileged sh read retries with a privileged cat, which also
+        // fails here, so discovery surfaces an error rather than being
+        // misclassified as an empty (non-PHS) host.
+        let executor = RoutedOutputExecutor::new([("sh", "", 1), ("cat", "", 1)]);
         let client = test_client_builder()
             .resolve(
                 "raw.githubusercontent.com",
@@ -1502,6 +1551,76 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
             .expect("client");
         let plugin = test_plugin_with(executor, client);
         plugin.discover_software().await.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn discovery_unreadable_update_script_falls_back_to_privileged_cat() {
+        // sh exit 1 = present but unreadable; the privileged cat succeeds and
+        // returns a parseable file. The CT fetch then fails (connection
+        // refused), which proves the content came from the privileged read: a
+        // failed read surfaces "failed to read", not a fetch error.
+        let executor =
+            RoutedOutputExecutor::new([("sh", "", 1), ("cat", UPDATE_SCRIPT_WITH_ONE_CT, 0)]);
+        let client = test_client_builder()
+            .resolve(
+                "raw.githubusercontent.com",
+                "127.0.0.1:1".parse().expect("addr"),
+            )
+            .build()
+            .expect("client");
+        let plugin = test_plugin_with(executor, client);
+        let err = plugin.discover_software().await.unwrap_err();
+        assert!(
+            !err.to_string().contains("failed to read"),
+            "error must come from the CT fetch, not the update-script read: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_privileged_retry_uses_exact_sudoers_form() {
+        // Every read fails. The recorded sequence must be: the unprivileged
+        // sh sentinel read, then exactly `cat /usr/bin/update` with the
+        // privileged flag — token-for-token the sudoers grant.
+        let executor = RecordingExecutor::failed(1);
+        let plugin = test_plugin_with(executor.clone(), test_http_client());
+        plugin.discover_software().await.unwrap_err();
+        let recorded = executor.recorded();
+        assert_eq!(recorded.len(), 2, "unprivileged read then privileged retry");
+        assert!(!recorded[0].privileged);
+        assert!(recorded[1].privileged);
+        let CommandMode::Exec { program, args } = &recorded[1].mode else {
+            panic!("privileged retry must use exec mode, not a shell wrapper");
+        };
+        assert_eq!(program, "cat");
+        assert_eq!(args, &vec![UPDATE_SCRIPT_PATH.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn discovery_readable_update_script_never_calls_sudo() {
+        // Readable empty file (exit 0): exactly one executor call, no retry.
+        let executor = RecordingExecutor::ok(0);
+        let plugin = test_plugin_with(executor.clone(), test_http_client());
+        let result = plugin.discover_software().await.expect("empty discovery");
+        assert!(result.is_empty());
+        assert_eq!(
+            executor.recorded().len(),
+            1,
+            "no privileged retry on a readable file"
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_err_shaped_absent_sentinel_returns_empty_without_retry() {
+        // SSH-executor shape: Err(CommandFailed(44)) instead of Ok(exit 44).
+        let executor = RecordingExecutor::failed(UPDATE_SCRIPT_ABSENT_EXIT);
+        let plugin = test_plugin_with(executor.clone(), test_http_client());
+        let result = plugin.discover_software().await.expect("empty discovery");
+        assert!(result.is_empty());
+        assert_eq!(
+            executor.recorded().len(),
+            1,
+            "the absent sentinel must not trigger the privileged retry"
+        );
     }
 
     #[tokio::test]
