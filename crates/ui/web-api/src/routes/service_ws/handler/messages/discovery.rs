@@ -81,6 +81,7 @@ async fn process_discovery_page_for_host(
     match page_outcome {
         PageOutcome::Final {
             accumulated_discovered_count,
+            ..
         } => {
             let total_discovered = accumulated_discovered_count.saturating_add(this_page_count);
             if total_discovered > 0 {
@@ -199,6 +200,7 @@ pub(in super::super) async fn handle_discovery_results(
         // Non-paginated: treat as final (and only) page.
         PageOutcome::Final {
             accumulated_discovered_count: 0,
+            accumulated_plugin_outcomes: std::collections::HashMap::new(),
         }
     };
 

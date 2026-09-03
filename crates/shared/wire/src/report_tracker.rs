@@ -2,24 +2,88 @@
 //!
 //! The [`ReportTracker`] lives in the WebSocket connection handler's local
 //! scope and tracks which pages of each paginated report have been received.
-//! It stores **no payload data** — each page is processed immediately and
-//! dropped. The tracker only holds page counts, timestamps, and a small
-//! accumulated notification counter.
+//! It stores **no raw payload data** — each page is processed immediately and
+//! dropped. The tracker holds page counts, timestamps, a small accumulated
+//! notification counter, and a per-plugin-type outcome map (see
+//! [`PluginDiscoveryOutcome`]).
 //!
 //! # Memory budget
 //!
-//! Each [`PendingReport`] is ~200 bytes. With a maximum of
+//! Each [`PendingReport`] holds its fixed fields (~200 bytes) plus a
+//! per-plugin outcome map bounded by
+//! [`MAX_DISCOVERY_PLUGIN_RESULTS`](crate::limits::MAX_DISCOVERY_PLUGIN_RESULTS)
+//! entries, each carrying an error prefix of at most
+//! [`MAX_RETAINED_OUTCOME_ERROR_LEN`] chars. With a maximum of
 //! [`MAX_PENDING_REPORTS_PER_CONNECTION`](crate::limits::MAX_PENDING_REPORTS_PER_CONNECTION)
-//! concurrent reports, the tracker uses at most ~2 KB per connection.
+//! concurrent reports, the tracker uses at most a few hundred KB per
+//! connection.
 
 use std::collections::{BTreeSet, HashMap};
 
 use uuid::Uuid;
 
+use uptrakit_shared_types::PluginTypeId;
+
 use crate::limits::{
     MAX_PENDING_REPORTS_PER_CONNECTION, MAX_REPORT_PAGES, REPORT_IDLE_TIMEOUT,
     REPORT_TOTAL_TIMEOUT, WireValidationError,
 };
+
+/// Upper bound on a discovery error message retained in the tracker. Wire
+/// validation already caps `DiscoveryPluginResult.error` at
+/// `MAX_MEDIUM_STRING_LEN` (4 KiB), but the accumulated per-plugin map would
+/// otherwise hold up to `MAX_DISCOVERY_PLUGIN_RESULTS` (50) such strings per
+/// report — ~200 KiB, far past this tracker's small-state budget. Retain a
+/// readable prefix only; the message exists for operator display, not forensics.
+pub const MAX_RETAINED_OUTCOME_ERROR_LEN: usize = 256;
+
+/// Outcome of one discovery plugin across the pages of a report.
+///
+/// Error precedence: once a plugin has failed on any page, later successes on
+/// other pages do not clear it, and the FIRST error message is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginDiscoveryOutcome {
+    /// The plugin reported at least one error; the first error message,
+    /// truncated to `MAX_RETAINED_OUTCOME_ERROR_LEN` chars.
+    Failed(String),
+    /// Every page so far reported success for this plugin.
+    Succeeded,
+}
+
+impl PluginDiscoveryOutcome {
+    /// Build a `Failed` outcome, truncating the error to a budget-bounded,
+    /// readable prefix on a char boundary. Use this at every site that builds
+    /// a `Failed` from a wire (`DiscoveryPluginResult.error`) value so the
+    /// tracker's memory budget holds; the variant may still be matched or
+    /// constructed directly in tests with short literals.
+    pub fn failed(error: &str) -> Self {
+        let truncated: String = error.chars().take(MAX_RETAINED_OUTCOME_ERROR_LEN).collect();
+        Self::Failed(truncated)
+    }
+}
+
+/// Merge one page-level outcome into an accumulated outcome map with error
+/// precedence: `Failed` never downgrades to `Succeeded`, and the first error
+/// message wins over later ones.
+pub fn merge_plugin_outcome(
+    map: &mut HashMap<PluginTypeId, PluginDiscoveryOutcome>,
+    plugin_type: PluginTypeId,
+    outcome: PluginDiscoveryOutcome,
+) {
+    use std::collections::hash_map::Entry;
+    match map.entry(plugin_type) {
+        Entry::Vacant(slot) => {
+            slot.insert(outcome);
+        }
+        Entry::Occupied(mut slot) => {
+            if matches!(slot.get(), PluginDiscoveryOutcome::Succeeded)
+                && matches!(outcome, PluginDiscoveryOutcome::Failed(_))
+            {
+                slot.insert(outcome);
+            }
+        }
+    }
+}
 
 /// Outcome of registering a page with the [`ReportTracker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +98,10 @@ pub enum PageOutcome {
         /// Sum of `discovered_count` values accumulated across all prior pages.
         /// The caller adds the current page's count before using it.
         accumulated_discovered_count: u32,
+        /// Per-plugin outcomes accumulated across PRIOR pages of this report.
+        /// Empty for single-page and non-paginated reports: the caller merges
+        /// the final page's own outcomes on top.
+        accumulated_plugin_outcomes: HashMap<PluginTypeId, PluginDiscoveryOutcome>,
     },
 }
 
@@ -50,6 +118,9 @@ struct PendingReport {
     last_page_at: tokio::time::Instant,
     /// Accumulated discovered_count across all processed pages (discovery only).
     discovered_count: u32,
+    /// Per-plugin outcomes accumulated across the pages received so far.
+    /// Bounded by the number of plugin types, not by page count.
+    plugin_outcomes: HashMap<PluginTypeId, PluginDiscoveryOutcome>,
 }
 
 /// Per-connection tracker for paginated reports.
@@ -122,6 +193,7 @@ impl ReportTracker {
                     .expect("report was just accessed");
                 Ok(PageOutcome::Final {
                     accumulated_discovered_count: report.discovered_count,
+                    accumulated_plugin_outcomes: report.plugin_outcomes,
                 })
             } else {
                 Ok(PageOutcome::Pending)
@@ -152,6 +224,7 @@ impl ReportTracker {
             if total_pages == 1 {
                 return Ok(PageOutcome::Final {
                     accumulated_discovered_count: 0,
+                    accumulated_plugin_outcomes: HashMap::new(),
                 });
             }
 
@@ -163,6 +236,7 @@ impl ReportTracker {
                     started_at: now,
                     last_page_at: now,
                     discovered_count: 0,
+                    plugin_outcomes: HashMap::new(),
                 },
             );
 
@@ -176,6 +250,20 @@ impl ReportTracker {
     pub fn add_discovered_count(&mut self, report_id: Uuid, count: u32) {
         if let Some(report) = self.pending.get_mut(&report_id) {
             report.discovered_count = report.discovered_count.saturating_add(count);
+        }
+    }
+
+    /// Merge page-level plugin outcomes into a pending report. No-op when the
+    /// report is unknown (same contract as [`Self::add_discovered_count`]).
+    pub fn add_plugin_outcomes(
+        &mut self,
+        report_id: Uuid,
+        outcomes: impl IntoIterator<Item = (PluginTypeId, PluginDiscoveryOutcome)>,
+    ) {
+        if let Some(report) = self.pending.get_mut(&report_id) {
+            for (plugin_type, outcome) in outcomes {
+                merge_plugin_outcome(&mut report.plugin_outcomes, plugin_type, outcome);
+            }
         }
     }
 
@@ -237,7 +325,8 @@ mod tests {
         assert_eq!(
             outcome,
             PageOutcome::Final {
-                accumulated_discovered_count: 0
+                accumulated_discovered_count: 0,
+                accumulated_plugin_outcomes: HashMap::new(),
             }
         );
         assert_eq!(tracker.pending_count(), 0);
@@ -266,7 +355,8 @@ mod tests {
         assert_eq!(
             outcome,
             PageOutcome::Final {
-                accumulated_discovered_count: 150
+                accumulated_discovered_count: 150,
+                accumulated_plugin_outcomes: HashMap::new(),
             }
         );
         assert_eq!(tracker.pending_count(), 0);
@@ -289,7 +379,8 @@ mod tests {
         assert_eq!(
             outcome,
             PageOutcome::Final {
-                accumulated_discovered_count: 0
+                accumulated_discovered_count: 0,
+                accumulated_plugin_outcomes: HashMap::new(),
             }
         );
     }
@@ -369,5 +460,118 @@ mod tests {
         // No-op: report doesn't exist.
         tracker.add_discovered_count(Uuid::new_v4(), 42);
         assert_eq!(tracker.pending_count(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plugin_outcomes_accumulate_across_pages_with_error_precedence() {
+        let mut tracker = ReportTracker::new();
+        let id = Uuid::new_v4();
+        let phs = PluginTypeId::new("discovery.proxmox-helper-scripts");
+        let apt = PluginTypeId::new("package-manager.apt");
+
+        assert_eq!(
+            tracker.register_page(id, 1, 3).unwrap(),
+            PageOutcome::Pending
+        );
+        tracker.add_plugin_outcomes(
+            id,
+            [
+                (phs.clone(), PluginDiscoveryOutcome::Succeeded),
+                (apt.clone(), PluginDiscoveryOutcome::Succeeded),
+            ],
+        );
+
+        assert_eq!(
+            tracker.register_page(id, 2, 3).unwrap(),
+            PageOutcome::Pending
+        );
+        tracker.add_plugin_outcomes(
+            id,
+            [(
+                phs.clone(),
+                PluginDiscoveryOutcome::Failed("boom".to_string()),
+            )],
+        );
+
+        let outcome = tracker.register_page(id, 3, 3).unwrap();
+        let PageOutcome::Final {
+            accumulated_plugin_outcomes,
+            ..
+        } = outcome
+        else {
+            panic!("the third page must finalize the report");
+        };
+        assert_eq!(
+            accumulated_plugin_outcomes.get(&phs),
+            Some(&PluginDiscoveryOutcome::Failed("boom".to_string())),
+            "an error on any page wins over success"
+        );
+        assert_eq!(
+            accumulated_plugin_outcomes.get(&apt),
+            Some(&PluginDiscoveryOutcome::Succeeded)
+        );
+    }
+
+    #[test]
+    fn merge_keeps_first_error_message() {
+        let mut map = HashMap::new();
+        let phs = PluginTypeId::new("discovery.proxmox-helper-scripts");
+        merge_plugin_outcome(
+            &mut map,
+            phs.clone(),
+            PluginDiscoveryOutcome::Failed("first".to_string()),
+        );
+        merge_plugin_outcome(
+            &mut map,
+            phs.clone(),
+            PluginDiscoveryOutcome::Failed("second".to_string()),
+        );
+        merge_plugin_outcome(&mut map, phs.clone(), PluginDiscoveryOutcome::Succeeded);
+        assert_eq!(
+            map.get(&phs),
+            Some(&PluginDiscoveryOutcome::Failed("first".to_string()))
+        );
+    }
+
+    #[test]
+    fn failed_constructor_truncates_error_to_budget() {
+        let long = "x".repeat(MAX_RETAINED_OUTCOME_ERROR_LEN * 2);
+        let PluginDiscoveryOutcome::Failed(kept) = PluginDiscoveryOutcome::failed(&long) else {
+            panic!("failed() builds a Failed outcome");
+        };
+        assert_eq!(kept.chars().count(), MAX_RETAINED_OUTCOME_ERROR_LEN);
+        let PluginDiscoveryOutcome::Failed(short) = PluginDiscoveryOutcome::failed("boom") else {
+            panic!("expected a Failed outcome");
+        };
+        assert_eq!(short, "boom");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn single_page_final_has_empty_plugin_outcomes() {
+        let mut tracker = ReportTracker::new();
+        let outcome = tracker.register_page(Uuid::new_v4(), 1, 1).unwrap();
+        let PageOutcome::Final {
+            accumulated_plugin_outcomes,
+            ..
+        } = outcome
+        else {
+            panic!("a single-page report finalizes immediately");
+        };
+        assert!(accumulated_plugin_outcomes.is_empty());
+    }
+
+    // Plain `#[test]`: the unknown-report path returns early and never reaches
+    // any tracker method that reads `tokio::time::Instant`, so it exercises no
+    // tokio time API — do NOT add `start_paused` here.
+    #[test]
+    fn add_plugin_outcomes_is_a_no_op_for_unknown_report() {
+        let mut tracker = ReportTracker::new();
+        tracker.add_plugin_outcomes(
+            Uuid::new_v4(),
+            [(
+                PluginTypeId::new("discovery.proxmox-helper-scripts"),
+                PluginDiscoveryOutcome::Succeeded,
+            )],
+        );
     }
 }
