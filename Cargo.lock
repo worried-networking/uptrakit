@@ -7454,6 +7454,7 @@ dependencies = [
  "uptrakit-tracing-init",
  "uptrakit-wire",
  "uptrakit-zeroconf",
+ "url",
  "uuid",
 ]
 

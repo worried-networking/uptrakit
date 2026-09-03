@@ -40,6 +40,7 @@ uptrakit-zeroconf = { workspace = true }
 sha2 = { workspace = true }
 rustls = { workspace = true }
 reqwest = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 uptrakit-openapi-client = { workspace = true, features = ["mock"] }
