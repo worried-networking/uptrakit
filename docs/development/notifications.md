@@ -573,16 +573,16 @@ the Telegram and email plugin implementations for consistency.
 Event hooks are wired into existing handlers. Each call site constructs a `NotificationEvent` and calls
 `state.notification_dispatcher.dispatch(...)`:
 
-| Event                                                    | File                                              | Handler                                                                     |
-| -------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------- |
-| `UpdateAvailable`                                        | `routes/service_ws/handler/messages.rs`           | `handle_version_check_results()`                                            |
-| `NewSoftwareDiscovered`                                  | `routes/service_ws/handler/messages/discovery.rs` | `handle_discovery_results()`                                                |
-| `DiscoveryFailed`                                        | `routes/service_ws/handler/messages/discovery.rs` | `handle_discovery_results()`                                                |
-| `UpdateCompleted` / `UpdateFailed`                       | `routes/service_ws/handler/updates.rs`            | `handle_update_result()`                                                    |
-| `NewServiceEnrolled`                                     | `routes/services.rs`                              | `approve_service()`                                                         |
-| `CaRotated`                                              | `routes/settings_ca.rs`                           | `rotate_ca()`                                                               |
-| `BatchUpdateCompleted` / `BatchUpdatePartiallyCompleted` | `routes/service_ws/handler/updates/batch.rs`      | batch completion handling                                                   |
-| `StdinAttention`                                         | `routes/service_ws/handler/updates/stdin.rs`      | dispatched when an interactive update appears to be waiting for stdin input |
+| Event                                                    | File                                                  | Handler                                                                     |
+| -------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------- |
+| `UpdateAvailable`                                        | `routes/service_ws/handler/messages/version_check.rs` | `handle_version_check_results()`                                            |
+| `NewSoftwareDiscovered`                                  | `routes/service_ws/handler/messages/discovery.rs`     | `handle_discovery_results()`                                                |
+| `DiscoveryFailed`                                        | `routes/service_ws/handler/messages/discovery.rs`     | `handle_discovery_results()`                                                |
+| `UpdateCompleted` / `UpdateFailed`                       | `routes/service_ws/handler/updates.rs`                | `handle_update_result()`                                                    |
+| `NewServiceEnrolled`                                     | `routes/services.rs`                                  | `approve_service()`                                                         |
+| `CaRotated`                                              | `routes/settings_ca.rs`                               | `rotate_ca()`                                                               |
+| `BatchUpdateCompleted` / `BatchUpdatePartiallyCompleted` | `routes/service_ws/handler/updates/batch.rs`          | batch completion handling                                                   |
+| `StdinAttention`                                         | `routes/service_ws/handler/updates/stdin.rs`          | dispatched when an interactive update appears to be waiting for stdin input |
 
 Example pattern:
 
