@@ -19,6 +19,7 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
+use uptrakit_shared_types::PluginTypeId;
 use uptrakit_wire::{
     AdminEvent, Capability, ControllerMessage, HostConnectivityUpdate,
     HostConnectivityUpdatedPayload, SoftwareStatesPayload,
@@ -911,6 +912,20 @@ pub struct NotificationState {
     pub notification_dispatcher: NotificationDispatcher,
     /// Per-tenant broadcast channels for real-time admin event SSE delivery.
     pub event_broadcaster: EventBroadcaster,
+    /// Active discovery-failure episodes, keyed by `(host, plugin type)`,
+    /// storing the most recent error message. In-memory only: an episode is
+    /// opened (and its notification emitted) when a final discovery page
+    /// carries an error for a key that is absent here; it is closed by a
+    /// same-type success. Restarting the controller re-emits at most one
+    /// notification per still-failing pair.
+    ///
+    /// Concurrency note: the controller keeps no pending-op state, so two
+    /// discovery reports for the same `(host, plugin type)` that finalize
+    /// concurrently can interleave their episode transitions, yielding at most
+    /// one duplicate or one missed `DiscoveryFailed` notification. This is
+    /// accepted — consistent with the fire-and-forget notification model — and
+    /// never corrupts state (the map self-heals on the next report).
+    pub discovery_failure_episodes: Arc<RwLock<HashMap<(Uuid, PluginTypeId), String>>>,
 }
 
 impl NotificationState {
@@ -924,6 +939,7 @@ impl NotificationState {
             notification_service,
             notification_dispatcher,
             event_broadcaster,
+            discovery_failure_episodes: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 }

@@ -1,9 +1,13 @@
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use uptrakit_shared_db::entity::{host, service, service_host};
-use uptrakit_wire::report_tracker::{PageOutcome, ReportTracker};
+use uptrakit_shared_types::PluginTypeId;
+use uptrakit_wire::report_tracker::{
+    PageOutcome, PluginDiscoveryOutcome, ReportTracker, merge_plugin_outcome,
+};
 use uptrakit_wire::{DiscoveryResultsPayload, ReportPagination};
 
 use crate::AppState;
@@ -36,9 +40,11 @@ async fn find_linked_host_by_machine_id(
 
 /// Process a single discovery page for a known host.
 ///
-/// Calls [`process_discovery_results`] and, on the final page, dispatches
-/// a [`NotificationEventDetails::NewSoftwareDiscovered`] notification when
-/// at least one item was found.
+/// Calls [`process_discovery_results`] and, on the final page, dispatches a
+/// [`NotificationEventDetails::NewSoftwareDiscovered`] notification when at
+/// least one item was found, plus deduplicated
+/// [`NotificationEventDetails::DiscoveryFailed`] notifications for plugin
+/// types whose failure episode starts with this report.
 async fn process_discovery_page_for_host(
     state: &Arc<AppState>,
     svc: &service::Model,
@@ -54,6 +60,30 @@ async fn process_discovery_page_for_host(
         .filter(|r| r.error.is_none())
         .map(|r| r.discoveries.len() as u32)
         .sum();
+
+    // Per-plugin outcomes of this page, captured before the payload moves
+    // into `process_discovery_results`. `PluginDiscoveryOutcome::failed`
+    // truncates the wire error to the tracker's retained-error budget.
+    //
+    // This is a `Vec`, NOT a map: `discover_software_inner`
+    // (agent-core/src/client.rs) emits one `DiscoveryPluginResult` per
+    // ASSIGNMENT, so two assignments can share a `plugin_type` (different
+    // `plugin_config_id`) with mixed outcomes on one page. Both rows must
+    // survive here and be folded through `merge_plugin_outcome` (Failed
+    // precedence) at the consumption sites below. Collapsing same-type rows
+    // into a `HashMap` here would be last-write-wins and could drop a real
+    // failure when a success row is ordered after it — do not do that.
+    let this_page_outcomes: Vec<(PluginTypeId, PluginDiscoveryOutcome)> = payload
+        .results
+        .iter()
+        .map(|r| {
+            let outcome = match &r.error {
+                Some(error) => PluginDiscoveryOutcome::failed(error),
+                None => PluginDiscoveryOutcome::Succeeded,
+            };
+            (r.plugin_type.clone(), outcome)
+        })
+        .collect();
 
     if let Err(e) = crate::queries::autodiscovery::process_discovery_results(
         state.db(),
@@ -81,10 +111,46 @@ async fn process_discovery_page_for_host(
     match page_outcome {
         PageOutcome::Final {
             accumulated_discovered_count,
-            ..
+            accumulated_plugin_outcomes,
         } => {
             let total_discovered = accumulated_discovered_count.saturating_add(this_page_count);
-            if total_discovered > 0 {
+
+            // The tracker returns outcomes of PRIOR pages only (empty for
+            // single-page and non-paginated reports); merge this page's
+            // outcomes on top with the same error precedence.
+            let mut report_outcomes = accumulated_plugin_outcomes;
+            for (plugin_type, outcome) in this_page_outcomes {
+                merge_plugin_outcome(&mut report_outcomes, plugin_type, outcome);
+            }
+
+            // Failure-episode dedup per (host, plugin type): emit only when
+            // an episode starts; a changed message updates the stored string
+            // without a re-emit; a same-type success closes the episode.
+            // Decisions are computed under the write guard, which is dropped
+            // before any await and before dispatching.
+            let mut failures_to_emit: Vec<(PluginTypeId, String)> = Vec::new();
+            {
+                let mut episodes = state.notification.discovery_failure_episodes.write();
+                for (plugin_type, outcome) in &report_outcomes {
+                    let key = (host_id, plugin_type.clone());
+                    match outcome {
+                        PluginDiscoveryOutcome::Failed(error) => match episodes.entry(key) {
+                            Entry::Vacant(slot) => {
+                                slot.insert(error.clone());
+                                failures_to_emit.push((plugin_type.clone(), error.clone()));
+                            }
+                            Entry::Occupied(mut slot) => {
+                                slot.insert(error.clone());
+                            }
+                        },
+                        PluginDiscoveryOutcome::Succeeded => {
+                            episodes.remove(&key);
+                        }
+                    }
+                }
+            }
+
+            if total_discovered > 0 || !failures_to_emit.is_empty() {
                 let host_name = host::Entity::find_by_id(host_id)
                     .one(state.db())
                     .await
@@ -92,7 +158,7 @@ async fn process_discovery_page_for_host(
                     .flatten()
                     .map(|h| h.hostname.clone());
 
-                {
+                if total_discovered > 0 {
                     let mut event = NotificationEvent::new(
                         svc.tenant_id,
                         NotificationEventDetails::NewSoftwareDiscovered {
@@ -100,7 +166,18 @@ async fn process_discovery_page_for_host(
                         },
                     );
                     event.host_id = Some(host_id);
-                    event.host_name = host_name;
+                    event.host_name = host_name.clone();
+                    state.notification.notification_dispatcher.dispatch(event);
+                }
+
+                for (plugin_type, error) in failures_to_emit {
+                    let mut event = NotificationEvent::new(
+                        svc.tenant_id,
+                        NotificationEventDetails::DiscoveryFailed { error },
+                    );
+                    event.host_id = Some(host_id);
+                    event.host_name = host_name.clone();
+                    event.plugin_type = Some(plugin_type.to_string());
                     state.notification.notification_dispatcher.dispatch(event);
                 }
             }
@@ -108,6 +185,7 @@ async fn process_discovery_page_for_host(
         PageOutcome::Pending => {
             if let Some(p) = pagination {
                 report_tracker.add_discovered_count(p.report_id, this_page_count);
+                report_tracker.add_plugin_outcomes(p.report_id, this_page_outcomes);
             }
         }
     }

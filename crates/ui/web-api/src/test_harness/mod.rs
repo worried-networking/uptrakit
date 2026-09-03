@@ -25,6 +25,7 @@ use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
 use crate::auth::jwt::JwtManager;
 use crate::auth::registration::{RegistrationMode, RegistrationSettings};
+use crate::notifications::dispatcher::NotificationDispatcher;
 use crate::settings::Settings;
 use crate::{AppState, ServiceCredentialSources, build_router};
 
@@ -327,7 +328,24 @@ pub(crate) async fn build_test_state(
     db: DatabaseConnection,
     tenant_id: uuid::Uuid,
 ) -> (Arc<AppState>, Arc<JwtManager>) {
-    build_test_state_with_plugin_ops(db, tenant_id, None).await
+    build_test_state_with_plugin_ops(db, tenant_id, None, None).await
+}
+
+/// Like [`build_test_state`], but the notification dispatcher is replaced by
+/// a probe channel: the returned receiver observes every dispatched
+/// [`NotificationEvent`](crate::notifications::events::NotificationEvent).
+pub(crate) async fn build_test_state_with_notification_probe(
+    db: DatabaseConnection,
+    tenant_id: uuid::Uuid,
+) -> (
+    Arc<AppState>,
+    Arc<JwtManager>,
+    tokio::sync::mpsc::Receiver<crate::notifications::events::NotificationEvent>,
+) {
+    let (dispatcher, rx) = NotificationDispatcher::test_channel();
+    let (state, jwt) =
+        build_test_state_with_plugin_ops(db, tenant_id, None, Some(dispatcher)).await;
+    (state, jwt, rx)
 }
 
 /// Build a test [`AppState`] with `server.has_external_tls_cert` forced to `true`.
@@ -338,7 +356,7 @@ pub(crate) async fn build_test_state_with_external_tls_cert(
     db: DatabaseConnection,
     tenant_id: uuid::Uuid,
 ) -> (Arc<AppState>, Arc<JwtManager>) {
-    let (state, jwt) = build_test_state_with_plugin_ops(db, tenant_id, None).await;
+    let (state, jwt) = build_test_state_with_plugin_ops(db, tenant_id, None, None).await;
     let mut server = state.server.clone();
     server.has_external_tls_cert = true;
     let mut app_state = (*state).clone();
@@ -373,7 +391,7 @@ pub(crate) async fn build_test_state_with_plugin_surfaces(
     plugin_ops_override: Option<Arc<dyn uptrakit_plugin_infrastructure_registry::PluginOps>>,
 ) -> (Arc<AppState>, Arc<JwtManager>) {
     let (state, jwt) =
-        build_test_state_with_plugin_ops(db.clone(), tenant_id, plugin_ops_override).await;
+        build_test_state_with_plugin_ops(db.clone(), tenant_id, plugin_ops_override, None).await;
 
     let surface_registry = Arc::new(crate::surface_registry::SurfaceRegistry::new(
         crate::surface_registry::SurfaceRegistryConfig::default(),
@@ -434,6 +452,7 @@ pub(crate) async fn build_test_state_with_plugin_ops(
     db: DatabaseConnection,
     tenant_id: uuid::Uuid,
     plugin_ops_override: Option<Arc<dyn uptrakit_plugin_infrastructure_registry::PluginOps>>,
+    notification_dispatcher_override: Option<NotificationDispatcher>,
 ) -> (Arc<AppState>, Arc<JwtManager>) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
@@ -524,11 +543,13 @@ pub(crate) async fn build_test_state_with_plugin_ops(
             )
         });
 
-    let notification_dispatcher = crate::notifications::dispatcher::NotificationDispatcher::new(
-        db.clone(),
-        Arc::clone(&plugin_ops),
-        "https://localhost".to_string(),
-    );
+    let notification_dispatcher = notification_dispatcher_override.unwrap_or_else(|| {
+        NotificationDispatcher::new(
+            db.clone(),
+            Arc::clone(&plugin_ops),
+            "https://localhost".to_string(),
+        )
+    });
 
     let notification = crate::app_state::NotificationState::new(
         notification_service,

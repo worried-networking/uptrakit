@@ -28,15 +28,18 @@ use uptrakit_wire::report_tracker::ReportTracker;
 use uptrakit_wire::{
     Capability, ControllerMessage, DiscoveredSoftware, DiscoveryPluginResult,
     DiscoveryResultsPayload, ErrorCode, HostInfo, RenewCertificatePayload, ReportHostsPayload,
-    ReportPluginConfigPayload, ReportPluginConfigResponsePayload, UpdateCategory,
+    ReportPagination, ReportPluginConfigPayload, ReportPluginConfigResponsePayload, UpdateCategory,
     VersionCheckResult, VersionCheckResultsPayload,
 };
 use uuid::Uuid;
 
 use crate::embedded_support::EmbeddedServiceNotifier;
+use crate::notifications::events::NotificationEventDetails;
 use crate::test_harness::{
-    build_test_state, build_test_state_with_plugin_ops, insert_default_tenant, setup_migrated_db,
+    build_test_state, build_test_state_with_notification_probe, build_test_state_with_plugin_ops,
+    insert_default_tenant, setup_migrated_db,
 };
+use uptrakit_web_api_types::notifications::NotificationEventType;
 
 const TEST_CA_FINGERPRINT: &str =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1604,7 +1607,7 @@ async fn enrich_discovered_items_defaults_to_enabled_when_type_setting_missing()
     let tenant_id = insert_default_tenant(&db).await;
     let plugin_ops: Arc<dyn PluginOps> = Arc::new(TestPluginOps);
     let (state, _jwt) =
-        build_test_state_with_plugin_ops(db.clone(), tenant_id, Some(plugin_ops)).await;
+        build_test_state_with_plugin_ops(db.clone(), tenant_id, Some(plugin_ops), None).await;
     let svc = insert_service(&db, tenant_id).await;
 
     let item = insert_named_software_item(&db, tenant_id, "Actual Budget", true).await;
@@ -1628,7 +1631,7 @@ async fn enrich_discovered_items_respects_explicit_disabled_lifecycle_setting() 
     let tenant_id = insert_default_tenant(&db).await;
     let plugin_ops: Arc<dyn PluginOps> = Arc::new(TestPluginOps);
     let (state, _jwt) =
-        build_test_state_with_plugin_ops(db.clone(), tenant_id, Some(plugin_ops)).await;
+        build_test_state_with_plugin_ops(db.clone(), tenant_id, Some(plugin_ops), None).await;
     let svc = insert_service(&db, tenant_id).await;
 
     crate::queries::plugin_type_settings::upsert_type_settings(
@@ -1726,7 +1729,7 @@ async fn enrich_discovered_items_emits_software_item_enrich_audit_summary() {
     let tenant_id = insert_default_tenant(&db).await;
     let plugin_ops: Arc<dyn PluginOps> = Arc::new(TestPluginOps);
     let (state, _jwt) =
-        build_test_state_with_plugin_ops(db.clone(), tenant_id, Some(plugin_ops)).await;
+        build_test_state_with_plugin_ops(db.clone(), tenant_id, Some(plugin_ops), None).await;
 
     let svc = insert_service(&db, tenant_id).await;
     let item = insert_named_software_item(&db, tenant_id, "Actual Budget", true).await;
@@ -2248,6 +2251,335 @@ async fn handle_discovery_results_emits_host_discover_audit_summary_for_unknown_
         details["reason_code"].as_str(),
         Some("unknown_host_machine_id")
     );
+}
+
+// ── DiscoveryFailed dedup tests ───────────────────────────────────────
+
+fn phs_error_payload(machine_id: &str, error: &str) -> DiscoveryResultsPayload {
+    DiscoveryResultsPayload {
+        host_machine_id: machine_id.to_string(),
+        results: vec![DiscoveryPluginResult {
+            plugin_config_id: None,
+            plugin_type: uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS
+                .clone(),
+            discoveries: vec![],
+            error: Some(error.to_string()),
+        }],
+    }
+}
+
+fn phs_success_result() -> DiscoveryPluginResult {
+    DiscoveryPluginResult {
+        plugin_config_id: None,
+        plugin_type: uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+        discoveries: vec![],
+        error: None,
+    }
+}
+
+#[tokio::test]
+async fn discovery_failed_notification_emitted_on_first_failure() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    let payload = phs_error_payload(&host.machine_id, "boom");
+    handle_discovery_results(&state, svc.id, payload, None, &mut report_tracker).await;
+
+    let event = rx.try_recv().expect("event should be emitted");
+    assert_eq!(event.event_type(), NotificationEventType::DiscoveryFailed);
+    assert_eq!(event.host_id, Some(host.id));
+    assert_eq!(
+        event.plugin_type.as_deref(),
+        Some(uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.as_str())
+    );
+    match event.details {
+        NotificationEventDetails::DiscoveryFailed { error } => assert_eq!(error, "boom"),
+        other => panic!("unexpected details: {other:?}"),
+    }
+    assert!(rx.try_recv().is_err(), "no second event expected");
+
+    let key = (
+        host.id,
+        uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+    );
+    let stored = {
+        let episodes = state.notification.discovery_failure_episodes.read();
+        episodes.get(&key).cloned()
+    };
+    assert_eq!(stored, Some("boom".to_string()));
+}
+
+#[tokio::test]
+async fn discovery_failed_notification_suppressed_while_episode_continues() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_error_payload(&host.machine_id, "boom"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+    rx.try_recv().expect("first event emitted");
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_error_payload(&host.machine_id, "boom again"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+
+    assert!(rx.try_recv().is_err(), "no re-emit while episode continues");
+
+    let key = (
+        host.id,
+        uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+    );
+    let stored = {
+        let episodes = state.notification.discovery_failure_episodes.read();
+        episodes.get(&key).cloned()
+    };
+    assert_eq!(stored, Some("boom again".to_string()));
+}
+
+#[tokio::test]
+async fn discovery_failed_episode_clears_on_success_then_reemits() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_error_payload(&host.machine_id, "boom"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+    rx.try_recv().expect("first event emitted");
+
+    let success_payload = DiscoveryResultsPayload {
+        host_machine_id: host.machine_id.clone(),
+        results: vec![phs_success_result()],
+    };
+    handle_discovery_results(&state, svc.id, success_payload, None, &mut report_tracker).await;
+
+    assert!(
+        rx.try_recv().is_err(),
+        "no DiscoveryFailed emitted on success"
+    );
+    let key = (
+        host.id,
+        uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+    );
+    {
+        let episodes = state.notification.discovery_failure_episodes.read();
+        assert!(!episodes.contains_key(&key), "episode should be cleared");
+    }
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_error_payload(&host.machine_id, "boom third time"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+    let event = rx.try_recv().expect("new episode should re-emit");
+    assert_eq!(event.event_type(), NotificationEventType::DiscoveryFailed);
+}
+
+#[tokio::test]
+async fn discovery_failed_emitted_only_on_final_page() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+    let report_id = Uuid::new_v4();
+
+    let page1 = phs_error_payload(&host.machine_id, "boom");
+    let p1 = ReportPagination {
+        report_id,
+        page: 1,
+        total_pages: 2,
+    };
+    handle_discovery_results(&state, svc.id, page1, Some(&p1), &mut report_tracker).await;
+    assert!(rx.try_recv().is_err(), "no event on non-final page");
+
+    let page2 = DiscoveryResultsPayload {
+        host_machine_id: host.machine_id.clone(),
+        results: vec![],
+    };
+    let p2 = ReportPagination {
+        report_id,
+        page: 2,
+        total_pages: 2,
+    };
+    handle_discovery_results(&state, svc.id, page2, Some(&p2), &mut report_tracker).await;
+
+    let event = rx.try_recv().expect("event emitted on final page");
+    assert_eq!(event.event_type(), NotificationEventType::DiscoveryFailed);
+    assert!(rx.try_recv().is_err(), "only one event expected");
+}
+
+#[tokio::test]
+async fn discovery_failed_mixed_error_and_success_keeps_episode() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_error_payload(&host.machine_id, "boom"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+    rx.try_recv().expect("first event emitted");
+
+    let mixed_payload = DiscoveryResultsPayload {
+        host_machine_id: host.machine_id.clone(),
+        results: vec![
+            DiscoveryPluginResult {
+                plugin_config_id: None,
+                plugin_type: uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS
+                    .clone(),
+                discoveries: vec![],
+                error: Some("boom again".to_string()),
+            },
+            phs_success_result(),
+        ],
+    };
+    handle_discovery_results(&state, svc.id, mixed_payload, None, &mut report_tracker).await;
+
+    assert!(
+        rx.try_recv().is_err(),
+        "no re-emit: error precedence keeps the episode open"
+    );
+    let key = (
+        host.id,
+        uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+    );
+    {
+        let episodes = state.notification.discovery_failure_episodes.read();
+        assert!(episodes.contains_key(&key), "episode must remain open");
+    }
+}
+
+#[tokio::test]
+async fn discovery_failed_within_page_precedence_emits_from_cold_success_last() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    // Failure ordered first, success ordered last within the same page.
+    let payload_fail_then_success = DiscoveryResultsPayload {
+        host_machine_id: host.machine_id.clone(),
+        results: vec![
+            DiscoveryPluginResult {
+                plugin_config_id: None,
+                plugin_type: uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS
+                    .clone(),
+                discoveries: vec![],
+                error: Some("boom".to_string()),
+            },
+            phs_success_result(),
+        ],
+    };
+    handle_discovery_results(
+        &state,
+        svc.id,
+        payload_fail_then_success,
+        None,
+        &mut report_tracker,
+    )
+    .await;
+
+    let event = rx
+        .try_recv()
+        .expect("event emitted despite trailing success");
+    assert_eq!(event.event_type(), NotificationEventType::DiscoveryFailed);
+    let key = (
+        host.id,
+        uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+    );
+    {
+        let episodes = state.notification.discovery_failure_episodes.read();
+        assert!(episodes.contains_key(&key), "episode must be open");
+    }
+
+    // Opposite order: success first, failure last. Use a different host so
+    // the episode starts cold.
+    let host2 = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host2.id).await;
+    let payload_success_then_fail = DiscoveryResultsPayload {
+        host_machine_id: host2.machine_id.clone(),
+        results: vec![
+            phs_success_result(),
+            DiscoveryPluginResult {
+                plugin_config_id: None,
+                plugin_type: uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS
+                    .clone(),
+                discoveries: vec![],
+                error: Some("boom2".to_string()),
+            },
+        ],
+    };
+    handle_discovery_results(
+        &state,
+        svc.id,
+        payload_success_then_fail,
+        None,
+        &mut report_tracker,
+    )
+    .await;
+
+    let event2 = rx.try_recv().expect("event emitted for second host too");
+    assert_eq!(event2.event_type(), NotificationEventType::DiscoveryFailed);
+    let key2 = (
+        host2.id,
+        uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+    );
+    {
+        let episodes = state.notification.discovery_failure_episodes.read();
+        assert!(episodes.contains_key(&key2), "second episode must be open");
+    }
 }
 
 // ── Enricher dispatch tests ───────────────────────────────────────────

@@ -505,9 +505,13 @@ mod tests {
             inner: base_plugin_ops,
             protection,
         });
-        let (state, _jwt) =
-            crate::test_harness::build_test_state_with_plugin_ops(db, tenant_id, Some(plugin_ops))
-                .await;
+        let (state, _jwt) = crate::test_harness::build_test_state_with_plugin_ops(
+            db,
+            tenant_id,
+            Some(plugin_ops),
+            None,
+        )
+        .await;
         state
     }
 
