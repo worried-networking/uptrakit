@@ -913,18 +913,14 @@ pub struct NotificationState {
     /// Per-tenant broadcast channels for real-time admin event SSE delivery.
     pub event_broadcaster: EventBroadcaster,
     /// Active discovery-failure episodes, keyed by `(host, plugin type)`,
-    /// storing the most recent error message. In-memory only: an episode is
-    /// opened (and its notification emitted) when a final discovery page
-    /// carries an error for a key that is absent here; it is closed by a
-    /// same-type success. Restarting the controller re-emits at most one
-    /// notification per still-failing pair.
+    /// storing the last error message. In-memory only. An episode opens on the
+    /// first failing final page for a key and closes on a success for that key.
+    /// Restart re-emits at most one notification per still-open episode.
     ///
-    /// Concurrency note: the controller keeps no pending-op state, so two
-    /// discovery reports for the same `(host, plugin type)` that finalize
-    /// concurrently can interleave their episode transitions, yielding at most
-    /// one duplicate or one missed `DiscoveryFailed` notification. This is
-    /// accepted — consistent with the fire-and-forget notification model — and
-    /// never corrupts state (the map self-heals on the next report).
+    /// Not authoritative: concurrent reports for the same key can race, since
+    /// the controller keeps no pending-op state. A race yields at most one
+    /// duplicate or one missed `DiscoveryFailed` notification. The map never
+    /// corrupts; it self-heals on the next report.
     pub discovery_failure_episodes: Arc<RwLock<HashMap<(Uuid, PluginTypeId), String>>>,
 }
 

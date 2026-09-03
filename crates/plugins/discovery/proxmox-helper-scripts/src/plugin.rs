@@ -614,17 +614,16 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
             }
             Ok(out) => self.read_update_script_privileged(out.exit_code).await?,
             Err(e) => {
-                if let uptrakit_command::CommandError::CommandFailed(c) = e.current_context() {
-                    if *c == UPDATE_SCRIPT_ABSENT_EXIT {
-                        tracing::debug!("no PHS update script found at {UPDATE_SCRIPT_PATH}");
-                        return Ok(vec![]);
-                    }
-                    self.read_update_script_privileged(*c).await?
-                } else {
+                let uptrakit_command::CommandError::CommandFailed(c) = e.current_context() else {
                     bail!(PluginError::PluginInternal(format!(
                         "failed to read {UPDATE_SCRIPT_PATH}: {e}"
-                    )))
+                    )));
+                };
+                if *c == UPDATE_SCRIPT_ABSENT_EXIT {
+                    tracing::debug!("no PHS update script found at {UPDATE_SCRIPT_PATH}");
+                    return Ok(vec![]);
                 }
+                self.read_update_script_privileged(*c).await?
             }
         };
 
