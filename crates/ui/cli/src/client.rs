@@ -1,10 +1,77 @@
-use crate::config::{load_config, load_credentials};
 use crate::error::{CliError, Result};
+use crate::store::{load_config, load_credentials};
 use rootcause::prelude::*;
+use uptrakit_directories::AppDirs;
 
 pub use uptrakit_openapi_client::UptrakitClient;
 
+/// Resolve `server`/`ca_pem` from the store's default profile, if any.
+///
+/// // SHIM(cli-auth-profiles Plan 2): scalar-equivalent behavior — reads
+/// the single `default_profile` entry rather than selecting among named
+/// profiles. Full profile selection (`--profile <name>`) lands in Plan 2.
+pub(crate) fn default_profile_server_and_ca(
+    config: &crate::store::Config,
+) -> (Option<String>, Option<String>) {
+    match config
+        .default_profile
+        .as_ref()
+        .and_then(|name| config.profiles.get(name))
+    {
+        Some(profile) => (Some(profile.server.clone()), profile.ca_pem.clone()),
+        None => (None, None),
+    }
+}
+
+/// Resolve `token` from the store's default profile credential, if any.
+///
+/// // SHIM(cli-auth-profiles Plan 2): see [`default_profile_server_and_ca`].
+fn default_profile_token(
+    creds: &crate::store::Credentials,
+    config: &crate::store::Config,
+) -> Option<String> {
+    config.default_profile.as_ref().and_then(|name| {
+        creds
+            .tokens
+            .get(name)
+            .map(|cred| cred.token.expose_secret().to_string())
+    })
+}
+
+/// Resolve server URL and API token from overrides or the store's default
+/// profile, given an explicit `&AppDirs` handle.
+///
+/// Priority: explicit override > stored default-profile value. Returns
+/// `CliError::NotLoggedIn` if either value is missing.
+pub fn resolve_server_and_token_with(
+    dirs: &AppDirs,
+    server_override: Option<&str>,
+    token_override: Option<&str>,
+) -> Result<(String, String)> {
+    let config = load_config(dirs)?;
+    let creds = load_credentials(dirs)?;
+
+    let (stored_server, _stored_ca_pem) = default_profile_server_and_ca(&config);
+    let stored_token = default_profile_token(&creds, &config);
+
+    let server = server_override
+        .map(|s| s.to_string())
+        .or(stored_server)
+        .ok_or_else(|| report!(CliError::NotLoggedIn))?;
+
+    let token = token_override
+        .map(|t| t.to_string())
+        .or(stored_token)
+        .ok_or_else(|| report!(CliError::NotLoggedIn))?;
+
+    Ok((server, token))
+}
+
 /// Resolve server URL and API token from overrides or stored config/credentials.
+///
+/// // SHIM(cli-auth-profiles Plan 2): resolves `AppDirs` internally and
+/// delegates to [`resolve_server_and_token_with`]; Plan 2 threads a caller-
+/// supplied handle through every call site instead.
 ///
 /// Priority: explicit override > stored config/credentials. Returns
 /// `CliError::NotLoggedIn` if either value is missing.
@@ -12,38 +79,28 @@ pub fn resolve_server_and_token(
     server_override: Option<&str>,
     token_override: Option<&str>,
 ) -> Result<(String, String)> {
-    let config = load_config()?;
-    let creds = load_credentials()?;
-
-    let server = server_override
-        .map(|s| s.to_string())
-        .or(config.server)
-        .ok_or_else(|| report!(CliError::NotLoggedIn))?;
-
-    let token = token_override
-        .map(|t| t.to_string())
-        .or(creds.token)
-        .ok_or_else(|| report!(CliError::NotLoggedIn))?;
-
-    Ok((server, token))
+    let dirs = AppDirs::resolve("cli", None, None).context_to()?;
+    resolve_server_and_token_with(&dirs, server_override, token_override)
 }
 
-/// Build an authenticated API client from stored config/credentials or overrides.
+/// Build an authenticated API client from a store loaded via the given
+/// `&AppDirs` handle, or from overrides.
 ///
-/// Loads `ca_pem` from the stored [`Config`] so that connections to controllers
-/// whose TLS certificate was pinned with `uptrakit auth ca trust` succeed.
-/// When the connection fails and a custom CA is configured, a recovery hint is
-/// attached to the error pointing users toward `uptrakit auth ca trust` /
-/// `uptrakit auth ca forget`.
-pub fn authenticated_client(
+/// Loads `ca_pem` from the default profile so that connections to
+/// controllers whose TLS certificate was pinned with `uptrakit auth ca
+/// trust` succeed. When the connection fails and a custom CA is configured,
+/// a recovery hint is attached to the error pointing users toward
+/// `uptrakit auth ca trust` / `uptrakit auth ca forget`.
+pub fn authenticated_client_with(
+    dirs: &AppDirs,
     server: Option<&str>,
     token: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UptrakitClient> {
-    let config = load_config()?;
-    let ca_pem = config.ca_pem.clone();
-    let (server, token) = resolve_server_and_token(server, token)?;
+    let config = load_config(dirs)?;
+    let (_stored_server, ca_pem) = default_profile_server_and_ca(&config);
+    let (server, token) = resolve_server_and_token_with(dirs, server, token)?;
 
     UptrakitClient::new(
         &server,
@@ -66,53 +123,116 @@ pub fn authenticated_client(
     .context_to()
 }
 
+/// Build an authenticated API client from stored config/credentials or overrides.
+///
+/// // SHIM(cli-auth-profiles Plan 2): resolves `AppDirs` internally and
+/// delegates to [`authenticated_client_with`]; Plan 2 threads a caller-
+/// supplied handle through every call site instead.
+pub fn authenticated_client(
+    server: Option<&str>,
+    token: Option<&str>,
+    insecure: bool,
+    request_timeout: Option<std::time::Duration>,
+) -> Result<UptrakitClient> {
+    let dirs = AppDirs::resolve("cli", None, None).context_to()?;
+    authenticated_client_with(&dirs, server, token, insecure, request_timeout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parking_lot::Mutex;
 
-    /// Serialize env-mutating tests so parallel test threads do not race on HOME.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    /// Run `f` with HOME pointing at an empty temp directory, then restore the
-    /// original value.  This prevents the test from reading real on-disk
-    /// config/credentials left by a logged-in developer session.
-    fn with_empty_home<F: FnOnce()>(f: F) {
-        let _guard = ENV_LOCK.lock();
-        let tmp = std::env::temp_dir().join(format!(
-            "uptrakit-cli-test-home-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&tmp).expect("create temp home");
-        let prev = std::env::var_os("HOME");
-        // SAFETY: ENV_LOCK is held for the duration of this function, so no
-        // other thread in this process touches HOME concurrently.
-        unsafe { std::env::set_var("HOME", &tmp) };
-        f();
-        // SAFETY: same lock is still held; restoring HOME to its previous value.
-        match prev {
-            // SAFETY: ENV_LOCK is still held; no concurrent HOME access.
-            Some(v) => unsafe { std::env::set_var("HOME", v) },
-            // SAFETY: ENV_LOCK is still held; no concurrent HOME access.
-            None => unsafe { std::env::remove_var("HOME") },
-        }
-        drop(std::fs::remove_dir_all(&tmp));
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
     }
 
     #[test]
-    fn resolve_server_and_token_returns_not_logged_in_when_both_absent() {
-        with_empty_home(|| {
-            resolve_server_and_token(None, None).unwrap_err();
-        });
+    fn resolve_server_and_token_with_returns_not_logged_in_when_both_absent() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        resolve_server_and_token_with(&dirs, None, None).unwrap_err();
     }
 
+    #[tokio::test]
+    async fn resolve_server_and_token_with_uses_default_profile_when_no_override() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let name: crate::profile::ProfileName = "prod".parse().expect("valid name");
+
+        let mut config = crate::store::Config::default();
+        config.profiles.insert(
+            name.clone(),
+            crate::store::ProfileConfig::new("https://stored.example.com".into(), None, None),
+        );
+        config.default_profile = Some(name.clone());
+        crate::store::save_config(&dirs, &config)
+            .await
+            .expect("save config");
+
+        let mut creds = crate::store::Credentials::default();
+        creds.tokens.insert(
+            name,
+            crate::store::ProfileCredential::new(uptrakit_shared_types::SecretString::new(
+                "stored-tok",
+            )),
+        );
+        crate::store::save_credentials(&dirs, &creds)
+            .await
+            .expect("save credentials");
+
+        let (server, token) = resolve_server_and_token_with(&dirs, None, None).expect("ok");
+        assert_eq!(server, "https://stored.example.com");
+        assert_eq!(token, "stored-tok");
+    }
+
+    #[tokio::test]
+    async fn resolve_server_and_token_with_overrides_win_over_default_profile() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let name: crate::profile::ProfileName = "prod".parse().expect("valid name");
+
+        let mut config = crate::store::Config::default();
+        config.profiles.insert(
+            name.clone(),
+            crate::store::ProfileConfig::new("https://stored.example.com".into(), None, None),
+        );
+        config.default_profile = Some(name.clone());
+        crate::store::save_config(&dirs, &config)
+            .await
+            .expect("save config");
+
+        let mut creds = crate::store::Credentials::default();
+        creds.tokens.insert(
+            name,
+            crate::store::ProfileCredential::new(uptrakit_shared_types::SecretString::new(
+                "stored-tok",
+            )),
+        );
+        crate::store::save_credentials(&dirs, &creds)
+            .await
+            .expect("save credentials");
+
+        let (server, token) = resolve_server_and_token_with(
+            &dirs,
+            Some("https://override.example.com"),
+            Some("override-tok"),
+        )
+        .expect("ok");
+        assert_eq!(server, "https://override.example.com");
+        assert_eq!(token, "override-tok");
+    }
+
+    /// Reproduces the pre-seam bug: this test previously passed only because
+    /// overrides masked whatever the operator's real on-disk config held.
+    /// With an explicit temp handle, it now genuinely proves override
+    /// precedence in isolation from any real directory.
     #[test]
     fn resolve_server_and_token_uses_overrides() {
+        let (_cfg, _state, dirs) = temp_dirs();
         let (server, token) =
-            resolve_server_and_token(Some("https://example.com"), Some("tok")).expect("ok");
+            resolve_server_and_token_with(&dirs, Some("https://example.com"), Some("tok"))
+                .expect("ok");
         assert_eq!(server, "https://example.com");
         assert_eq!(token, "tok");
     }

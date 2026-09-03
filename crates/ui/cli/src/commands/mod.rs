@@ -24,6 +24,7 @@ pub mod update;
 pub mod users;
 
 use crate::output::OutputFormat;
+use uptrakit_directories::AppDirs;
 
 /// Shared CLI state passed to every subcommand dispatch function.
 pub struct CliContext {
@@ -32,6 +33,8 @@ pub struct CliContext {
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub format: OutputFormat,
+    /// Resolved once at startup; store-path seam for auth-profile I/O.
+    pub dirs: AppDirs,
 }
 
 /// Resolve `--ca-pem` (inline string) or `--ca-pem-file` (file path) into a single

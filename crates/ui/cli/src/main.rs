@@ -1,7 +1,9 @@
 use uptrakit_cli::{commands, error, output};
 
 use clap::{CommandFactory, Parser, Subcommand};
+use rootcause::prelude::*;
 use uptrakit_cli::output::OutputFormat;
+use uptrakit_directories::AppDirs;
 
 // Re-import subcommand enums from lib-crate modules so clap can derive on `Commands`.
 use commands::audit_logs::AuditLogsCommands;
@@ -221,12 +223,15 @@ async fn run(cli: Cli) -> error::Result<()> {
         }
     };
 
+    let dirs = AppDirs::resolve("cli", None, None).context_to()?;
+
     let ctx = commands::CliContext {
         server: cli.server,
         token: cli.token,
         insecure: cli.insecure,
         request_timeout: cli.timeout.map(std::time::Duration::from_secs),
         format: cli.output,
+        dirs,
     };
 
     match command {

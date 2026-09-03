@@ -1,14 +1,20 @@
 // TODO: cover slow_down / access_denied / verification_uri_complete flows via mock server once the harness lands
-use crate::client::{UptrakitClient, resolve_server_and_token};
+use crate::client::{UptrakitClient, resolve_server_and_token_with};
 use crate::commands::CliContext;
-use crate::config::{Config, Credentials, load_config, save_config, save_credentials};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
+use crate::profile::{ProfileName, derive_host_form_name};
+use crate::store::{
+    Config, Credentials, ProfileConfig, ProfileCredential, load_config, load_credentials,
+    save_config, save_credentials,
+};
 use clap::Subcommand;
 use rootcause::prelude::*;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use uptrakit_directories::AppDirs;
 use uptrakit_openapi_client::ClientError;
 use uptrakit_openapi_client::Uuid;
 use uptrakit_openapi_client::types::api_tokens::CreateApiTokenRequest;
@@ -16,6 +22,7 @@ use uptrakit_openapi_client::types::auth::AuthorityStatus;
 use uptrakit_openapi_client::types::oauth::{
     DeviceAuthorizationRequest, DeviceAuthorizationResponse, OAuthErrorCode, OAuthTokenRequest,
 };
+use uptrakit_shared_types::SecretString;
 
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -104,15 +111,16 @@ async fn fetch_ca(server: &str) -> Result<(String, String)> {
 }
 
 /// Fetch the controller CA, optionally verify its fingerprint, prompt for
-/// interactive confirmation, and persist the PEM to config.
+/// interactive confirmation, and persist the PEM into the given profile
+/// entry (in memory — callers own persisting the surrounding `Config`).
 ///
 /// Used by both `auth login --tofu` and `auth ca trust`.
 /// `allow_rotation` controls whether a stored-CA mismatch is an error (login)
 /// or a warning (ca trust).
 ///
-/// Returns `()` on success; the persisted PEM is available via `config.ca_pem`
+/// Returns `()` on success; the fetched PEM is available via `profile.ca_pem`
 /// after the call. (The spec draft showed `-> Result<String>` but all call sites
-/// read `config.ca_pem` directly, so returning `()` avoids a `must_use` lint.)
+/// read `profile.ca_pem` directly, so returning `()` avoids a `must_use` lint.)
 ///
 /// # Errors
 ///
@@ -123,13 +131,13 @@ pub async fn establish_ca_trust(
     server: &str,
     fingerprint_hint: Option<&str>,
     allow_rotation: bool,
-    config: &mut Config,
+    profile: &mut ProfileConfig,
 ) -> Result<()> {
     use std::io::IsTerminal as _;
 
     let (fetched_pem, fetched_fp) = fetch_ca(server).await?;
 
-    if let Some(stored_pem) = &config.ca_pem {
+    if let Some(stored_pem) = &profile.ca_pem {
         let stored_fp = pem_fingerprint(stored_pem)?;
 
         if stored_fp != fetched_fp {
@@ -159,7 +167,7 @@ pub async fn establish_ca_trust(
                 .into()
         ));
     } else {
-        let rotation_note = if config.ca_pem.is_some() {
+        let rotation_note = if profile.ca_pem.is_some() {
             "\nWARNING: This will REPLACE the currently stored CA trust anchor.\n"
         } else {
             ""
@@ -179,11 +187,46 @@ pub async fn establish_ca_trust(
         }
     }
 
-    config.ca_pem = Some(fetched_pem);
-    save_config(config).await?;
+    profile.ca_pem = Some(fetched_pem);
     eprintln!("Controller CA trusted and stored. Future connections will use the pinned CA.");
 
     Ok(())
+}
+
+/// Resolve the [`ProfileName`] to use for `server`, reusing the store's
+/// existing `default_profile` when present (so a full login flow keeps a
+/// single consistent name across CA-trust establishment and token storage),
+/// else deriving a fresh host-form name.
+///
+/// // SHIM(cli-auth-profiles Plan 2): host-form naming only — the full
+/// identity-derived naming flow (`derive_default_profile_name`) lands in
+/// Plan 2 alongside `--profile <name>` selection.
+fn profile_name_for_server(
+    config: &Config,
+    creds: &Credentials,
+    server: &str,
+) -> Result<ProfileName> {
+    if let Some(name) = &config.default_profile {
+        return Ok(name.clone());
+    }
+
+    let parsed = url::Url::parse(server).map_err(|e| {
+        report!(CliError::Other(format!(
+            "invalid server URL '{server}': {e}"
+        )))
+    })?;
+    let host = parsed.host_str().ok_or_else(|| {
+        report!(CliError::Other(format!(
+            "server URL '{server}' has no host"
+        )))
+    })?;
+    let port = parsed.port();
+
+    let config_keys: BTreeSet<ProfileName> = config.profiles.keys().cloned().collect();
+    let credential_keys: BTreeSet<ProfileName> = creds.tokens.keys().cloned().collect();
+
+    derive_host_form_name(&config_keys, &credential_keys, host, port, server, None)
+        .map_err(|e| report!(CliError::Other(e.to_string())))
 }
 
 #[non_exhaustive]
@@ -263,10 +306,11 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     "--insecure and --tofu are mutually exclusive".into()
                 ));
             }
-            login(ctx.server.as_deref(), ctx.insecure, tofu).await?;
+            login(&ctx.dirs, ctx.server.as_deref(), ctx.insecure, tofu).await?;
         }
         AuthCommands::Status => {
             let resp = status(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
                 ctx.insecure,
@@ -278,6 +322,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
         AuthCommands::Token { command } => match command {
             TokenCommands::Create { name } => {
                 let resp = token_create(
+                    &ctx.dirs,
                     &name,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
@@ -289,6 +334,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
             }
             TokenCommands::List => {
                 let resp = token_list(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
                     ctx.insecure,
@@ -299,6 +345,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
             }
             TokenCommands::Revoke { id } => {
                 let resp = token_revoke(
+                    &ctx.dirs,
                     &id,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
@@ -311,13 +358,13 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
         },
         AuthCommands::Ca { command } => match command {
             CaCommands::Trust { tofu } => {
-                ca_trust(ctx.server.as_deref(), tofu).await?;
+                ca_trust(&ctx.dirs, ctx.server.as_deref(), tofu).await?;
             }
             CaCommands::Status => {
-                ca_status()?;
+                ca_status(&ctx.dirs)?;
             }
             CaCommands::Forget => {
-                ca_forget().await?;
+                ca_forget(&ctx.dirs).await?;
             }
         },
     }
@@ -479,16 +526,18 @@ impl HumanOutput for TokenRevokeOutput {
 /// 5. Poll /api/v1/oauth/token with RFC error-code parsing until authorized/denied/expired
 /// 6. Store server URL + API token locally
 pub async fn login(
+    dirs: &AppDirs,
     server_override: Option<&str>,
     insecure: bool,
     tofu: Option<String>,
 ) -> Result<()> {
-    let mut config = load_config()?;
+    let mut config = load_config(dirs)?;
     use std::io::IsTerminal as _;
 
+    let stored_server = crate::client::default_profile_server_and_ca(&config).0;
     let mut discovered: Option<uptrakit_zeroconf::DiscoveredController> = None;
     let server =
-        match crate::discovery::resolve_server_source(server_override, config.server.as_deref()) {
+        match crate::discovery::resolve_server_source(server_override, stored_server.as_deref()) {
             crate::discovery::ServerSource::Explicit(server) => server,
             crate::discovery::ServerSource::PromptWithDefault(stored) => {
                 let input = prompt(&format!("Server URL [{}]: ", stored))?;
@@ -539,6 +588,9 @@ pub async fn login(
         tofu
     };
 
+    let creds = load_credentials(dirs)?;
+    let name = profile_name_for_server(&config, &creds, &server)?;
+
     if let Some(raw) = effective_tofu {
         let fp_hint = if raw.is_empty() {
             None
@@ -567,7 +619,12 @@ pub async fn login(
             }
         }
 
-        establish_ca_trust(&server, fp_hint.as_deref(), false, &mut config).await?;
+        let profile_entry = config
+            .profiles
+            .entry(name.clone())
+            .or_insert_with(|| ProfileConfig::new(server.clone(), None, None));
+        establish_ca_trust(&server, fp_hint.as_deref(), false, profile_entry).await?;
+        save_config(dirs, &config).await?;
     }
 
     let host = hostname::get()
@@ -576,7 +633,7 @@ pub async fn login(
     let date = chrono_date();
     let client_name = format!("cli-{host}-{date}");
 
-    let ca_pem = config.ca_pem.clone();
+    let ca_pem = config.profiles.get(&name).and_then(|p| p.ca_pem.clone());
     let client =
         UptrakitClient::new(&server, None, insecure, ca_pem.as_deref(), None).context_to()?;
 
@@ -593,7 +650,16 @@ pub async fn login(
 
     eprintln!("  Waiting for authorization...");
 
-    poll_for_token(&client, &server, &start_resp, &client_name, &mut config).await
+    poll_for_token(
+        &client,
+        &server,
+        &start_resp,
+        &client_name,
+        dirs,
+        &mut config,
+        &name,
+    )
+    .await
 }
 
 fn print_browser_instructions(start_resp: &DeviceAuthorizationResponse, insecure: bool) {
@@ -621,7 +687,9 @@ async fn poll_for_token(
     server: &str,
     start_resp: &DeviceAuthorizationResponse,
     client_name: &str,
+    dirs: &AppDirs,
     config: &mut Config,
+    name: &ProfileName,
 ) -> Result<()> {
     let started = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(start_resp.expires_in);
@@ -644,12 +712,20 @@ async fn poll_for_token(
 
         match client.oauth_token(&req).await {
             Ok(resp) => {
-                config.server = Some(server.to_string());
-                save_config(config).await?;
-                save_credentials(&Credentials {
-                    token: Some(resp.access_token),
-                })
-                .await?;
+                config
+                    .profiles
+                    .entry(name.clone())
+                    .and_modify(|p| p.server = server.to_string())
+                    .or_insert_with(|| ProfileConfig::new(server.to_string(), None, None));
+                config.default_profile = Some(name.clone());
+                save_config(dirs, config).await?;
+
+                let mut creds = load_credentials(dirs)?;
+                creds.tokens.insert(
+                    name.clone(),
+                    ProfileCredential::new(SecretString::new(resp.access_token)),
+                );
+                save_credentials(dirs, &creds).await?;
                 eprintln!();
                 println!("Logged in to {} successfully.", server);
                 println!("API token stored locally (name: {}).", client_name);
@@ -718,18 +794,20 @@ async fn poll_for_token(
 
 /// Show current authentication status.
 pub async fn status(
+    dirs: &AppDirs,
     server_override: Option<&str>,
     token_override: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AuthStatusOutput> {
-    let config = load_config()?;
-    let (server, token) = resolve_server_and_token(server_override, token_override)?;
+    let config = load_config(dirs)?;
+    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
+    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
         insecure,
-        config.ca_pem.as_deref(),
+        ca_pem.as_deref(),
         request_timeout,
     )
     .context_to()?;
@@ -742,7 +820,7 @@ pub async fn status(
     let ca_fingerprint = if insecure {
         None
     } else {
-        match config.ca_pem.as_deref() {
+        match ca_pem.as_deref() {
             None => None,
             Some(pem) => Some(pem_fingerprint(pem).map_err(|e| {
                 e.attach(
@@ -766,19 +844,21 @@ pub async fn status(
 
 /// Create a new API token.
 pub async fn token_create(
+    dirs: &AppDirs,
     name: &str,
     server_override: Option<&str>,
     token_override: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenCreateOutput> {
-    let config = load_config()?;
-    let (server, token) = resolve_server_and_token(server_override, token_override)?;
+    let config = load_config(dirs)?;
+    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
+    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
         insecure,
-        config.ca_pem.as_deref(),
+        ca_pem.as_deref(),
         request_timeout,
     )
     .context_to()?;
@@ -801,18 +881,20 @@ pub async fn token_create(
 
 /// List API tokens.
 pub async fn token_list(
+    dirs: &AppDirs,
     server_override: Option<&str>,
     token_override: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenListOutput> {
-    let config = load_config()?;
-    let (server, token) = resolve_server_and_token(server_override, token_override)?;
+    let config = load_config(dirs)?;
+    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
+    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
         insecure,
-        config.ca_pem.as_deref(),
+        ca_pem.as_deref(),
         request_timeout,
     )
     .context_to()?;
@@ -842,19 +924,21 @@ pub async fn token_list(
 
 /// Revoke an API token.
 pub async fn token_revoke(
+    dirs: &AppDirs,
     id: &Uuid,
     server_override: Option<&str>,
     token_override: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenRevokeOutput> {
-    let config = load_config()?;
-    let (server, token) = resolve_server_and_token(server_override, token_override)?;
+    let config = load_config(dirs)?;
+    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
+    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
         insecure,
-        config.ca_pem.as_deref(),
+        ca_pem.as_deref(),
         request_timeout,
     )
     .context_to()?;
@@ -868,12 +952,17 @@ pub async fn token_revoke(
 }
 
 /// `auth ca trust` — establish or update stored CA trust.
-pub async fn ca_trust(server_override: Option<&str>, tofu: Option<String>) -> Result<()> {
-    let mut config = load_config()?;
+pub async fn ca_trust(
+    dirs: &AppDirs,
+    server_override: Option<&str>,
+    tofu: Option<String>,
+) -> Result<()> {
+    let mut config = load_config(dirs)?;
+    let (stored_server, _stored_ca_pem) = crate::client::default_profile_server_and_ca(&config);
 
     let server = server_override
         .map(|s| s.to_string())
-        .or_else(|| config.server.clone())
+        .or(stored_server)
         .ok_or_else(|| {
             report!(CliError::Other(
                 "no server URL configured; run 'uptrakit auth login' first or supply --server"
@@ -887,13 +976,21 @@ pub async fn ca_trust(server_override: Option<&str>, tofu: Option<String>) -> Re
         Some(s) => Some(parse_fingerprint(&s)?),
     };
 
-    establish_ca_trust(&server, fp_hint.as_deref(), true, &mut config).await
+    let creds = load_credentials(dirs)?;
+    let name = profile_name_for_server(&config, &creds, &server)?;
+    let profile_entry = config
+        .profiles
+        .entry(name)
+        .or_insert_with(|| ProfileConfig::new(server.clone(), None, None));
+    establish_ca_trust(&server, fp_hint.as_deref(), true, profile_entry).await?;
+    save_config(dirs, &config).await
 }
 
 /// `auth ca status` — print stored CA fingerprint or "system roots".
-pub fn ca_status() -> Result<()> {
-    let config = load_config()?;
-    match &config.ca_pem {
+pub fn ca_status(dirs: &AppDirs) -> Result<()> {
+    let config = load_config(dirs)?;
+    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
+    match &ca_pem {
         None => println!("CA trust:    system roots"),
         Some(pem) => {
             let fp = pem_fingerprint(pem)?;
@@ -904,10 +1001,14 @@ pub fn ca_status() -> Result<()> {
 }
 
 /// `auth ca forget` — clear stored CA trust, revert to system roots.
-pub async fn ca_forget() -> Result<()> {
-    let mut config = load_config()?;
-    config.ca_pem = None;
-    save_config(&config).await?;
+pub async fn ca_forget(dirs: &AppDirs) -> Result<()> {
+    let mut config = load_config(dirs)?;
+    if let Some(name) = config.default_profile.clone()
+        && let Some(profile) = config.profiles.get_mut(&name)
+    {
+        profile.ca_pem = None;
+    }
+    save_config(dirs, &config).await?;
     eprintln!("Stored CA trust removed. System roots will be used for future connections.");
     Ok(())
 }
@@ -1353,46 +1454,9 @@ mod ca_trust_tests {
     use super::*;
     use httpmock::prelude::*;
 
-    /// Serialize env-mutating async tests so parallel test threads do not race on HOME.
-    // parking_lot::Mutex intentionally not used here: the guard must span .await points
-    // to serialize HOME env writes across async test tasks.
-    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    /// Run an async closure with HOME pointing at a unique temp directory.
-    /// Holds `ENV_LOCK` for the full duration of the closure so that HOME is
-    /// never mutated by a concurrent test while the async body is executing.
-    async fn with_temp_home<F, Fut>(f: F)
-    where
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = ()>,
-    {
-        let _guard = ENV_LOCK.lock().await;
-
-        let tmp = std::env::temp_dir().join(format!(
-            "uptrakit-auth-test-home-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&tmp).expect("create temp home");
-        let prev = std::env::var_os("HOME");
-        // SAFETY: ENV_LOCK is held for the entire duration of this function,
-        // including all await points, so no other test thread mutates HOME
-        // concurrently.
-        unsafe { std::env::set_var("HOME", &tmp) };
-
-        f().await;
-
-        match prev {
-            // SAFETY: ENV_LOCK is still held; restoring HOME to its previous value.
-            Some(v) => unsafe { std::env::set_var("HOME", v) },
-            // SAFETY: ENV_LOCK is still held; no concurrent HOME access.
-            None => unsafe { std::env::remove_var("HOME") },
-        }
-        drop(std::fs::remove_dir_all(&tmp));
-        // _guard dropped here, releasing the lock.
-    }
+    // `establish_ca_trust` now operates purely on an in-memory `ProfileConfig`
+    // (no filesystem/`AppDirs` interaction inside it), so these tests need no
+    // temp-HOME scaffolding at all.
 
     fn make_test_cert_pem() -> String {
         let key_pair =
@@ -1408,167 +1472,153 @@ mod ca_trust_tests {
         super::pem_fingerprint(pem).expect("parse pem")
     }
 
+    fn blank_profile() -> ProfileConfig {
+        ProfileConfig::new("https://placeholder.example.com".into(), None, None)
+    }
+
     #[tokio::test]
     async fn fetch_succeeds_with_matching_fingerprint_hint() {
-        with_temp_home(|| async {
-            let pem = make_test_cert_pem();
-            let fp = fingerprint_of_pem(&pem);
+        let pem = make_test_cert_pem();
+        let fp = fingerprint_of_pem(&pem);
 
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(200).body(pem.as_str());
-            });
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem.as_str());
+        });
 
-            let mut config = Config::default();
-            establish_ca_trust(&server.base_url(), Some(&fp), false, &mut config)
-                .await
-                .expect("should succeed");
-            assert_eq!(config.ca_pem.as_deref(), Some(pem.as_str()));
-        })
-        .await;
+        let mut profile = blank_profile();
+        establish_ca_trust(&server.base_url(), Some(&fp), false, &mut profile)
+            .await
+            .expect("should succeed");
+        assert_eq!(profile.ca_pem.as_deref(), Some(pem.as_str()));
     }
 
     #[tokio::test]
     async fn fetch_fails_with_wrong_fingerprint_hint() {
-        with_temp_home(|| async {
-            let pem = make_test_cert_pem();
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(200).body(pem.as_str());
-            });
+        let pem = make_test_cert_pem();
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem.as_str());
+        });
 
-            let wrong_fp = "0".repeat(64);
-            let mut config = Config::default();
-            let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), false, &mut config)
-                .await
-                .unwrap_err();
-            assert!(err.to_string().contains("CA fingerprint mismatch"));
-            assert!(config.ca_pem.is_none());
-        })
-        .await;
+        let wrong_fp = "0".repeat(64);
+        let mut profile = blank_profile();
+        let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), false, &mut profile)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("CA fingerprint mismatch"));
+        assert!(profile.ca_pem.is_none());
     }
 
     #[tokio::test]
     async fn non_interactive_without_fingerprint_fails() {
-        with_temp_home(|| async {
-            let pem = make_test_cert_pem();
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(200).body(pem.as_str());
-            });
+        let pem = make_test_cert_pem();
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem.as_str());
+        });
 
-            let mut config = Config::default();
-            let err = establish_ca_trust(&server.base_url(), None, false, &mut config)
-                .await
-                .unwrap_err();
-            assert!(err.to_string().contains("non-interactive"));
-        })
-        .await;
+        let mut profile = blank_profile();
+        let err = establish_ca_trust(&server.base_url(), None, false, &mut profile)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("non-interactive"));
     }
 
     #[tokio::test]
     async fn stored_ca_matches_fetched_proceeds_silently() {
-        with_temp_home(|| async {
-            let pem = make_test_cert_pem();
-            let fp = fingerprint_of_pem(&pem);
+        let pem = make_test_cert_pem();
+        let fp = fingerprint_of_pem(&pem);
 
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(200).body(pem.as_str());
-            });
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem.as_str());
+        });
 
-            let mut config = Config {
-                ca_pem: Some(pem.clone()),
-                ..Default::default()
-            };
-            establish_ca_trust(&server.base_url(), Some(&fp), false, &mut config)
-                .await
-                .expect("should succeed — fingerprints match");
-            assert_eq!(config.ca_pem.as_deref(), Some(pem.as_str()));
-        })
-        .await;
+        let mut profile = ProfileConfig::new(
+            "https://placeholder.example.com".into(),
+            None,
+            Some(pem.clone()),
+        );
+        establish_ca_trust(&server.base_url(), Some(&fp), false, &mut profile)
+            .await
+            .expect("should succeed — fingerprints match");
+        assert_eq!(profile.ca_pem.as_deref(), Some(pem.as_str()));
     }
 
     #[tokio::test]
     async fn stored_ca_differs_allow_rotation_false_fails() {
-        with_temp_home(|| async {
-            let pem = make_test_cert_pem();
-            let new_pem = make_test_cert_pem();
-            let new_fp = fingerprint_of_pem(&new_pem);
+        let pem = make_test_cert_pem();
+        let new_pem = make_test_cert_pem();
+        let new_fp = fingerprint_of_pem(&new_pem);
 
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(200).body(new_pem.as_str());
-            });
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(new_pem.as_str());
+        });
 
-            let mut config = Config {
-                ca_pem: Some(pem.clone()),
-                ..Default::default()
-            };
-            let err = establish_ca_trust(&server.base_url(), Some(&new_fp), false, &mut config)
-                .await
-                .unwrap_err();
-            assert!(err.to_string().contains("Controller CA has changed"));
-            assert_eq!(config.ca_pem.as_deref(), Some(pem.as_str()));
-        })
-        .await;
+        let mut profile = ProfileConfig::new(
+            "https://placeholder.example.com".into(),
+            None,
+            Some(pem.clone()),
+        );
+        let err = establish_ca_trust(&server.base_url(), Some(&new_fp), false, &mut profile)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Controller CA has changed"));
+        assert_eq!(profile.ca_pem.as_deref(), Some(pem.as_str()));
     }
 
     #[tokio::test]
     async fn stored_ca_differs_allow_rotation_true_updates() {
-        with_temp_home(|| async {
-            let pem = make_test_cert_pem();
-            let new_pem = make_test_cert_pem();
-            let new_fp = fingerprint_of_pem(&new_pem);
+        let pem = make_test_cert_pem();
+        let new_pem = make_test_cert_pem();
+        let new_fp = fingerprint_of_pem(&new_pem);
 
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(200).body(new_pem.as_str());
-            });
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(new_pem.as_str());
+        });
 
-            let mut config = Config {
-                ca_pem: Some(pem.clone()),
-                ..Default::default()
-            };
-            establish_ca_trust(&server.base_url(), Some(&new_fp), true, &mut config)
-                .await
-                .expect("should succeed — rotation allowed");
-            assert_eq!(config.ca_pem.as_deref(), Some(new_pem.as_str()));
-        })
-        .await;
+        let mut profile = ProfileConfig::new(
+            "https://placeholder.example.com".into(),
+            None,
+            Some(pem.clone()),
+        );
+        establish_ca_trust(&server.base_url(), Some(&new_fp), true, &mut profile)
+            .await
+            .expect("should succeed — rotation allowed");
+        assert_eq!(profile.ca_pem.as_deref(), Some(new_pem.as_str()));
     }
 
     #[tokio::test]
     async fn non_200_response_returns_clear_error() {
-        with_temp_home(|| async {
-            let server = MockServer::start_async().await;
-            server.mock(|when, then| {
-                when.method(GET).path("/api/v1/pki/ca.crt");
-                then.status(404).body("Not Found");
-            });
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(404).body("Not Found");
+        });
 
-            let mut config = Config::default();
-            let err = establish_ca_trust(
-                &server.base_url(),
-                Some(&"a".repeat(64)),
-                false,
-                &mut config,
-            )
-            .await
-            .unwrap_err();
-            // Should get HTTP error, not "failed to parse CA certificate PEM"
-            let msg = err.to_string();
-            assert!(
-                !msg.contains("failed to parse"),
-                "got misleading parse error: {msg}"
-            );
-        })
-        .await;
+        let mut profile = blank_profile();
+        let err = establish_ca_trust(
+            &server.base_url(),
+            Some(&"a".repeat(64)),
+            false,
+            &mut profile,
+        )
+        .await
+        .unwrap_err();
+        // Should get HTTP error, not "failed to parse CA certificate PEM"
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("failed to parse"),
+            "got misleading parse error: {msg}"
+        );
     }
 }

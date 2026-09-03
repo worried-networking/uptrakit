@@ -50,6 +50,7 @@ base64 = { workspace = true }
 rcgen = { workspace = true }
 httpmock = { workspace = true }
 parking_lot = { workspace = true }
+tempfile = { workspace = true }
 
 [build-dependencies]
 uptrakit-build-info = { workspace = true }
