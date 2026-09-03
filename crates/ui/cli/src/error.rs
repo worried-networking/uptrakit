@@ -24,6 +24,9 @@ pub enum CliError {
     #[error("directory error: {0}")]
     Directory(#[from] uptrakit_directories::DirectoryError),
 
+    #[error("{0}")]
+    Store(#[from] crate::store::StoreError),
+
     #[error("YAML serialization error: {0}")]
     Yaml(String),
 
@@ -38,6 +41,7 @@ impl_report_conversion! {
     std::io::Error                        => CliError::Io,
     serde_json::Error                     => CliError::Json,
     uptrakit_directories::DirectoryError  => CliError::Directory,
+    crate::store::StoreError              => CliError::Store,
 }
 
 impl_report_conversion!(serde_yaml_ng::Error => CliError, |e| CliError::Yaml(e.to_string()));

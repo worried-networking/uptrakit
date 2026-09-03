@@ -7,15 +7,23 @@
 //! `&AppDirs` handle rather than resolving one internally, so callers (and
 //! tests) control exactly which directories are touched.
 //!
-//! Locking, fail-closed shape gates, and other store-integrity rules from
-//! the design spec are out of scope here — they land in a later task. A
-//! legacy scalar file (the pre-profile shape) deserializes as an *empty*
-//! profile set: unknown top-level fields (`server`, `ca_pem`, `token`) are
-//! silently ignored by serde, and `#[serde(default)]` fills the `profiles`/
-//! `tokens` maps and `default_profile` with their empty defaults. This is
-//! proven by a real deserialization test below, not merely asserted.
+//! Locking is out of scope here — it lands in a later task. What *is* in
+//! scope: the fail-closed **unlocked read primitive**
+//! ([`read_store_unlocked`]), the single layer every load (and, later, every
+//! locked re-read) goes through. For each file it gates the parsed JSON's
+//! untyped shape before trusting it, then runs every profile-map key (and
+//! `config.json`'s `default_profile` value) through [`ProfileName::from_str`],
+//! and only then deserializes into the typed [`Config`]/[`Credentials`]
+//! structs — see the module-level docs on [`gate_store_shape`] for why the
+//! shape gate cannot be skipped. A legacy scalar file (the pre-profile shape)
+//! deserializes as an *empty* profile set: unknown top-level fields
+//! (`server`, `ca_pem`, `token`) are silently ignored by serde, and
+//! `#[serde(default)]` fills the `profiles`/`tokens` maps and
+//! `default_profile` with their empty defaults. This is proven by a real
+//! deserialization test below, not merely asserted.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use rootcause::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -82,13 +90,218 @@ pub struct Credentials {
     pub tokens: BTreeMap<ProfileName, ProfileCredential>,
 }
 
-pub fn load_config(dirs: &AppDirs) -> Result<Config> {
-    let path = dirs.config_path("config.json").context_to()?;
+// ---------------------------------------------------------------------
+// Fail-closed unlocked read primitive
+// ---------------------------------------------------------------------
+
+/// Field name of the profile map inside `config.json`.
+const CONFIG_MAP_FIELD: &str = "profiles";
+
+/// Field name of the token map inside `credentials.json`.
+const CREDENTIALS_MAP_FIELD: &str = "tokens";
+
+/// Errors raised by the store's untyped shape gate and key pre-pass, before
+/// any typed deserialization is attempted. Every variant names the file path
+/// and (where applicable) the offending key or field — never a value: a
+/// `credentials.json` entry value holds token material, and this error type
+/// must never carry it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StoreError {
+    /// The file's top-level JSON value is not an object (e.g. an array).
+    #[error("store file '{path}' is not a JSON object at the top level")]
+    TopLevelNotObject { path: String },
+
+    /// The `profiles`/`tokens` field is present but is not a JSON object.
+    #[error("store file '{path}' field '{field}' is not a JSON object")]
+    FieldNotObject { path: String, field: String },
+
+    /// `default_profile` is present but is neither a JSON string nor `null`.
+    #[error("store file '{path}' field 'default_profile' is not a JSON string or null")]
+    DefaultProfileNotStringOrNull { path: String },
+
+    /// A map-entry value is present but is not a JSON object.
+    #[error("store file '{path}' entry '{key}' is not a JSON object")]
+    EntryValueNotObject { path: String, key: String },
+
+    /// A profile-map key failed [`ProfileName::from_str`].
+    #[error("store file '{path}' has an invalid profile key '{key}': {reason}")]
+    InvalidKey {
+        path: String,
+        key: String,
+        reason: String,
+    },
+
+    /// The `default_profile` string value failed [`ProfileName::from_str`].
+    #[error("store file '{path}' has an invalid 'default_profile' value: {reason}")]
+    InvalidDefaultProfile { path: String, reason: String },
+}
+
+/// Result alias for the shape-gate and key-pre-pass helpers below, whose
+/// errors are always [`StoreError`] before [`crate::error::Result`]'s
+/// `.context_to()` folds them into [`crate::error::CliError::Store`].
+type StoreResult<T> = std::result::Result<T, rootcause::prelude::Report<StoreError>>;
+
+/// Gate a parsed store file's untyped shape before any key parsing or typed
+/// deserialization is attempted.
+///
+/// Load-bearing, not belt-and-braces: serde's derived struct `Deserialize`
+/// also accepts the JSON **sequence** form and silently ignores unknown
+/// fields, so a top-level array (`[]`, or a populated
+/// `[{...}, "name"]`) deserializes *cleanly* into [`Config`]/[`Credentials`]
+/// — an empty array would be indistinguishable from the legacy-file "no
+/// profiles" outcome, and a one-element array as a profile value would
+/// populate [`ProfileConfig`]/[`ProfileCredential`] positionally. Typed
+/// deserialization alone cannot produce this error; this gate must run
+/// first, on the untyped [`serde_json::Value`].
+///
+/// Checks, in order: the top-level value is a JSON object; the named
+/// `map_field` (when present) is a JSON object; `default_profile` (when
+/// `check_default_profile` and present) is a JSON string or `null`; every
+/// map-entry value is a JSON object (naming the offending key, never the
+/// value — a `credentials.json` entry value holds token material).
+fn gate_store_shape(
+    value: &serde_json::Value,
+    path: &str,
+    map_field: &str,
+    check_default_profile: bool,
+) -> StoreResult<()> {
+    let top = value.as_object().ok_or_else(|| {
+        report!(StoreError::TopLevelNotObject {
+            path: path.to_string(),
+        })
+    })?;
+
+    if let Some(map_value) = top.get(map_field) {
+        let map_obj = map_value.as_object().ok_or_else(|| {
+            report!(StoreError::FieldNotObject {
+                path: path.to_string(),
+                field: map_field.to_string(),
+            })
+        })?;
+        for (key, entry) in map_obj {
+            if !entry.is_object() {
+                bail!(StoreError::EntryValueNotObject {
+                    path: path.to_string(),
+                    key: key.clone(),
+                });
+            }
+        }
+    }
+
+    if check_default_profile
+        && let Some(default_profile) = top.get("default_profile")
+        && !default_profile.is_string()
+        && !default_profile.is_null()
+    {
+        bail!(StoreError::DefaultProfileNotStringOrNull {
+            path: path.to_string(),
+        });
+    }
+
+    Ok(())
+}
+
+/// Run every key of the `map_field` map through [`ProfileName::from_str`].
+/// Must run only after [`gate_store_shape`] has confirmed the field, when
+/// present, is an object.
+fn validate_map_keys(value: &serde_json::Value, path: &str, map_field: &str) -> StoreResult<()> {
+    let Some(map_obj) = value.get(map_field).and_then(serde_json::Value::as_object) else {
+        return Ok(());
+    };
+    for key in map_obj.keys() {
+        key.parse::<ProfileName>().map_err(|e| {
+            report!(StoreError::InvalidKey {
+                path: path.to_string(),
+                key: key.clone(),
+                reason: e.to_string(),
+            })
+        })?;
+    }
+    Ok(())
+}
+
+/// Run `config.json`'s `default_profile` string value (when present and
+/// non-null) through [`ProfileName::from_str`]. Must run only after
+/// [`gate_store_shape`] has confirmed the field, when present, is a string
+/// or `null`.
+fn validate_default_profile_value(value: &serde_json::Value, path: &str) -> StoreResult<()> {
+    let Some(default_profile) = value
+        .get("default_profile")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(());
+    };
+    default_profile.parse::<ProfileName>().map_err(|e| {
+        report!(StoreError::InvalidDefaultProfile {
+            path: path.to_string(),
+            reason: e.to_string(),
+        })
+    })?;
+    Ok(())
+}
+
+/// Read and fail-closed-validate `config.json` at `path`, or [`Config::default`]
+/// when the file does not exist.
+fn read_config_unlocked(path: &Path) -> Result<Config> {
     if !path.exists() {
         return Ok(Config::default());
     }
-    let data = std::fs::read_to_string(&path).context_to()?;
+    let data = std::fs::read_to_string(path).context_to()?;
+    let path_display = path.display().to_string();
+
+    let untyped: serde_json::Value = serde_json::from_str(&data).context_to()?;
+    gate_store_shape(&untyped, &path_display, CONFIG_MAP_FIELD, true).context_to()?;
+    validate_map_keys(&untyped, &path_display, CONFIG_MAP_FIELD).context_to()?;
+    validate_default_profile_value(&untyped, &path_display).context_to()?;
+    drop(untyped);
+
     serde_json::from_str(&data).context_to()
+}
+
+/// Read and fail-closed-validate `credentials.json` at `path`, or
+/// [`Credentials::default`] when the file does not exist.
+///
+/// The untyped [`serde_json::Value`] parsed here holds token material in a
+/// plain, `Debug`-printing type — the opposite of [`SecretString`]. It is
+/// dropped as soon as the shape gate and key pre-pass are done and is never
+/// carried into an error, a `rootcause` attachment, or a log; only the typed
+/// [`Credentials`] (whose token fields are `SecretString`) survives past
+/// this function.
+fn read_credentials_unlocked(path: &Path) -> Result<Credentials> {
+    if !path.exists() {
+        return Ok(Credentials::default());
+    }
+    let data = std::fs::read_to_string(path).context_to()?;
+    let path_display = path.display().to_string();
+
+    let untyped: serde_json::Value = serde_json::from_str(&data).context_to()?;
+    gate_store_shape(&untyped, &path_display, CREDENTIALS_MAP_FIELD, false).context_to()?;
+    validate_map_keys(&untyped, &path_display, CREDENTIALS_MAP_FIELD).context_to()?;
+    drop(untyped);
+
+    serde_json::from_str(&data).context_to()
+}
+
+/// Fail-closed unlocked read of both store files: `config.json` and
+/// `credentials.json`.
+///
+/// The single layer every load — and, once locking lands, every locked
+/// re-read — goes through. Reads both files even when only one half is
+/// needed (see [`load_config`]/[`load_credentials`]) so a load fails closed
+/// on either corrupt file. A missing file yields that file's `Default`.
+pub fn read_store_unlocked(dirs: &AppDirs) -> Result<(Config, Credentials)> {
+    let config_path = dirs.config_path("config.json").context_to()?;
+    let credentials_path = dirs.state_path("credentials.json").context_to()?;
+
+    let config = read_config_unlocked(&config_path)?;
+    let credentials = read_credentials_unlocked(&credentials_path)?;
+
+    Ok((config, credentials))
+}
+
+pub fn load_config(dirs: &AppDirs) -> Result<Config> {
+    Ok(read_store_unlocked(dirs)?.0)
 }
 
 pub async fn save_config(dirs: &AppDirs, config: &Config) -> Result<()> {
@@ -101,12 +314,7 @@ pub async fn save_config(dirs: &AppDirs, config: &Config) -> Result<()> {
 }
 
 pub fn load_credentials(dirs: &AppDirs) -> Result<Credentials> {
-    let path = dirs.state_path("credentials.json").context_to()?;
-    if !path.exists() {
-        return Ok(Credentials::default());
-    }
-    let data = std::fs::read_to_string(&path).context_to()?;
-    serde_json::from_str(&data).context_to()
+    Ok(read_store_unlocked(dirs)?.1)
 }
 
 pub async fn save_credentials(dirs: &AppDirs, creds: &Credentials) -> Result<()> {
@@ -286,5 +494,179 @@ mod tests {
 
         let loaded_a = load_config(&dirs_a).expect("load a");
         assert_eq!(loaded_a.profiles.len(), 1);
+    }
+
+    // -- fail-closed unlocked read primitive --------------------------------
+
+    fn write_raw_config(dirs: &AppDirs, raw: &str) {
+        let path = dirs.config_path("config.json").expect("config path");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, raw).expect("write raw config");
+    }
+
+    fn write_raw_credentials(dirs: &AppDirs, raw: &str) {
+        let path = dirs.state_path("credentials.json").expect("state path");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, raw).expect("write raw credentials");
+    }
+
+    #[test]
+    fn invalid_profile_name_key_in_config_names_path_and_key() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let bad_key = format!("alice{}bob", '\u{200B}');
+        write_raw_config(
+            &dirs,
+            &format!(r#"{{"profiles":{{"{bad_key}":{{"server":"https://x"}}}}}}"#),
+        );
+
+        let err = load_config(&dirs).expect_err("must fail closed");
+        let msg = err.to_string();
+        assert!(msg.contains("config.json"), "got: {msg}");
+        assert!(msg.contains(&bad_key), "got: {msg}");
+    }
+
+    #[test]
+    fn invalid_profile_name_key_in_credentials_names_path_and_key_no_token_leak() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let bad_key = format!("alice{}bob", '\u{200B}');
+        write_raw_credentials(
+            &dirs,
+            &format!(r#"{{"tokens":{{"{bad_key}":{{"token":"super-secret-token"}}}}}}"#),
+        );
+
+        let err = load_credentials(&dirs).expect_err("must fail closed");
+        let msg = err.to_string();
+        assert!(msg.contains("credentials.json"), "got: {msg}");
+        assert!(msg.contains(&bad_key), "got: {msg}");
+        assert!(
+            !msg.contains("super-secret-token"),
+            "token material leaked into error: {msg}"
+        );
+    }
+
+    #[test]
+    fn malformed_default_profile_name_names_path_and_reason() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let bad_name = format!("alice{}bob", '\u{200B}');
+        write_raw_config(&dirs, &format!(r#"{{"default_profile":"{bad_name}"}}"#));
+
+        let err = load_config(&dirs).expect_err("must fail closed");
+        let msg = err.to_string();
+        assert!(msg.contains("config.json"), "got: {msg}");
+        assert!(msg.contains("default_profile"), "got: {msg}");
+    }
+
+    #[test]
+    fn top_level_array_in_config_is_rejected_not_empty_store() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_config(&dirs, "[]");
+
+        let err = load_config(&dirs).expect_err("a top-level array must not load as empty store");
+        assert!(err.to_string().contains("config.json"));
+    }
+
+    #[test]
+    fn top_level_array_in_credentials_is_rejected_not_empty_store() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_credentials(&dirs, "[]");
+
+        let err =
+            load_credentials(&dirs).expect_err("a top-level array must not load as empty store");
+        assert!(err.to_string().contains("credentials.json"));
+    }
+
+    #[test]
+    fn populated_top_level_array_in_config_is_rejected() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_config(&dirs, r#"[{"server":"https://x"}, "name"]"#);
+
+        let err = load_config(&dirs).expect_err("must fail closed");
+        assert!(err.to_string().contains("config.json"));
+    }
+
+    #[test]
+    fn non_object_profile_value_names_path_shape_reason_and_key() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_config(&dirs, r#"{"profiles":{"k":["https://x"]}}"#);
+
+        let err = load_config(&dirs).expect_err("must fail closed");
+        let msg = err.to_string();
+        assert!(msg.contains("config.json"), "got: {msg}");
+        assert!(msg.contains('k'), "got: {msg}");
+    }
+
+    #[test]
+    fn plain_string_profile_value_is_rejected() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_config(&dirs, r#"{"profiles":{"k":"https://x"}}"#);
+
+        let err = load_config(&dirs).expect_err("must fail closed");
+        assert!(err.to_string().contains("config.json"));
+    }
+
+    #[test]
+    fn non_object_token_value_names_path_shape_reason_key_no_token_leak() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_credentials(&dirs, r#"{"tokens":{"k":["opaquetoken"]}}"#);
+
+        let err = load_credentials(&dirs).expect_err("must fail closed");
+        let msg = err.to_string();
+        assert!(msg.contains("credentials.json"), "got: {msg}");
+        assert!(msg.contains('k'), "got: {msg}");
+        assert!(
+            !msg.contains("opaquetoken"),
+            "token material leaked into error: {msg}"
+        );
+    }
+
+    #[test]
+    fn wrong_typed_default_profile_fails_at_shape_gate() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        for raw_value in ["[]", "{}", "42"] {
+            write_raw_config(&dirs, &format!(r#"{{"default_profile":{raw_value}}}"#));
+            let err = load_config(&dirs)
+                .expect_err("wrong-typed default_profile must fail at the shape gate");
+            assert!(err.to_string().contains("config.json"), "got: {err}");
+        }
+    }
+
+    #[test]
+    fn legacy_scalar_files_still_load_empty_through_primitive() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        write_raw_config(
+            &dirs,
+            r#"{"server":"https://example.com","ca_pem":"-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n"}"#,
+        );
+        write_raw_credentials(&dirs, r#"{"token":"some-old-token"}"#);
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("loads through primitive");
+        assert!(config.profiles.is_empty());
+        assert_eq!(config.default_profile, None);
+        assert!(credentials.tokens.is_empty());
+    }
+
+    #[tokio::test]
+    async fn valid_files_roundtrip_through_read_store_unlocked() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let original_config = sample_config();
+        let original_credentials = sample_credentials();
+        save_config(&dirs, &original_config)
+            .await
+            .expect("save config");
+        save_credentials(&dirs, &original_credentials)
+            .await
+            .expect("save credentials");
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read via primitive");
+        assert_eq!(config.default_profile, original_config.default_profile);
+        assert_eq!(config.profiles.len(), original_config.profiles.len());
+        assert_eq!(credentials.tokens.len(), original_credentials.tokens.len());
+        for (name, cred) in &original_credentials.tokens {
+            let loaded_cred = credentials.tokens.get(name).expect("present");
+            assert_eq!(
+                loaded_cred.token.expose_secret(),
+                cred.token.expose_secret()
+            );
+        }
     }
 }
