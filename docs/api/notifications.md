@@ -440,14 +440,15 @@ are passed to the plugin's `handle_callback` action for verification and process
 The `NotificationEventType` enum (`#[non_exhaustive]`) defines which system events can trigger
 notifications:
 
-| Value                     | Description                                            |
-| ------------------------- | ------------------------------------------------------ |
-| `update_available`        | A new version is available for a software item         |
-| `update_completed`        | An update finished successfully                        |
-| `update_failed`           | An update failed                                       |
-| `new_software_discovered` | A new software item was discovered by autodiscovery    |
-| `new_service_enrolled`    | A new service (agent, MQTT bridge, SSH agent) enrolled |
-| `ca_rotated`              | The CA certificate was rotated                         |
+| Value                     | Description                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `update_available`        | A new version is available for a software item                                                                           |
+| `update_completed`        | An update finished successfully                                                                                          |
+| `update_failed`           | An update failed                                                                                                         |
+| `new_software_discovered` | A new software item was discovered by autodiscovery                                                                      |
+| `discovery_failed`        | A discovery plugin started a failure episode on a host; the event carries an `error` detail field and sets `plugin_type` |
+| `new_service_enrolled`    | A new service (agent, MQTT bridge, SSH agent) enrolled                                                                   |
+| `ca_rotated`              | The CA certificate was rotated                                                                                           |
 
 ### Channel Types
 

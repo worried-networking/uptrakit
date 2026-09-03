@@ -500,10 +500,18 @@ pub enum NotificationEventDetails {
     UpdateCompleted { from_version: Option<String>, to_version: String, update_history_id: Uuid },
     UpdateFailed { from_version: Option<String>, to_version: String, error: Option<String>, update_history_id: Uuid },
     NewSoftwareDiscovered { discovered_count: u32 },
+    DiscoveryFailed { error: String },
     NewServiceEnrolled { service_id: Uuid, service_label: String },
     CaRotated { reason: String },
 }
 ```
+
+`DiscoveryFailed` is deduplicated per `(host, plugin type)` failure episode, tracked in-memory: it is emitted only
+on the final page of a discovery report, and only when the episode starts (the plugin type had no open failure for
+that host); a subsequent report with a changed error message updates the stored episode silently, without a
+re-emit; a subsequent same-type success on that host closes the episode. Because the episode table is in-memory,
+a controller restart clears it, so a still-failing `(host, plugin type)` pair may emit one more `DiscoveryFailed`
+notification after restart before dedup resumes.
 
 Only `UpdateAvailable` is actionable (produces `MessageAction` buttons via `event.action_params()`). Action parameters
 require both `host_id` and `software_item_id` to be present.
@@ -565,15 +573,16 @@ the Telegram and email plugin implementations for consistency.
 Event hooks are wired into existing handlers. Each call site constructs a `NotificationEvent` and calls
 `state.notification_dispatcher.dispatch(...)`:
 
-| Event                                                    | File                                         | Handler                                                                     |
-| -------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------- |
-| `UpdateAvailable`                                        | `routes/service_ws/handler/messages.rs`      | `handle_version_check_results()`                                            |
-| `NewSoftwareDiscovered`                                  | `routes/service_ws/handler/messages.rs`      | `handle_discovery_results()`                                                |
-| `UpdateCompleted` / `UpdateFailed`                       | `routes/service_ws/handler/updates.rs`       | `handle_update_result()`                                                    |
-| `NewServiceEnrolled`                                     | `routes/services.rs`                         | `approve_service()`                                                         |
-| `CaRotated`                                              | `routes/settings_ca.rs`                      | `rotate_ca()`                                                               |
-| `BatchUpdateCompleted` / `BatchUpdatePartiallyCompleted` | `routes/service_ws/handler/updates/batch.rs` | batch completion handling                                                   |
-| `StdinAttention`                                         | `routes/service_ws/handler/updates/stdin.rs` | dispatched when an interactive update appears to be waiting for stdin input |
+| Event                                                    | File                                              | Handler                                                                     |
+| -------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------- |
+| `UpdateAvailable`                                        | `routes/service_ws/handler/messages.rs`           | `handle_version_check_results()`                                            |
+| `NewSoftwareDiscovered`                                  | `routes/service_ws/handler/messages/discovery.rs` | `handle_discovery_results()`                                                |
+| `DiscoveryFailed`                                        | `routes/service_ws/handler/messages/discovery.rs` | `handle_discovery_results()`                                                |
+| `UpdateCompleted` / `UpdateFailed`                       | `routes/service_ws/handler/updates.rs`            | `handle_update_result()`                                                    |
+| `NewServiceEnrolled`                                     | `routes/services.rs`                              | `approve_service()`                                                         |
+| `CaRotated`                                              | `routes/settings_ca.rs`                           | `rotate_ca()`                                                               |
+| `BatchUpdateCompleted` / `BatchUpdatePartiallyCompleted` | `routes/service_ws/handler/updates/batch.rs`      | batch completion handling                                                   |
+| `StdinAttention`                                         | `routes/service_ws/handler/updates/stdin.rs`      | dispatched when an interactive update appears to be waiting for stdin input |
 
 Example pattern:
 

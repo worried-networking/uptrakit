@@ -228,7 +228,9 @@ uptrakit ALL=(root) NOPASSWD: /usr/bin/systemctl stop *
 ```
 
 The `*` wildcard allows any service name but the subcommand is fixed. This is safe because
-sudoers argument matching is positional — `stop *` does not match `disable myservice`.
+sudoers argument matching is positional — `stop *` does not match `disable myservice`. `args_suffix`
+can also be a fixed path with no wildcard at all — e.g. `Some(std::borrow::Cow::Borrowed("/usr/bin/update"))`
+on `cat` — in which case the grant covers exactly that one invocation and nothing else.
 
 ## Per-plugin sudo entries
 
@@ -255,6 +257,7 @@ appear in the middle or at the end of a command spec.
 | **GitHub Releases**        | `/usr/bin/systemctl start *`                                                                    | Start services after asset installation                                                                     |
 | **Proxmox Helper Scripts** | `/usr/local/bin/uptrakit-phs-version`                                                           | Version detection helper script                                                                             |
 | **Proxmox Helper Scripts** | `SETENV: /usr/bin/update`                                                                       | PHS update execution                                                                                        |
+| **Proxmox Helper Scripts** | `/usr/bin/cat /usr/bin/update`                                                                  | Privileged fallback read of the 0711 root:root new-format update entrypoint                                 |
 
 > [!NOTE]
 > Note on APT batch upgrade: `apt-get upgrade` is used (not `apt-get install pkg=version`)

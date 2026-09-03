@@ -40,14 +40,15 @@ include **scope filters** to narrow the set of events they match (see [Scoping R
 
 ### Event types
 
-| Event type                | Fires when                                                            |
-| ------------------------- | --------------------------------------------------------------------- |
-| `update_available`        | A new upstream version is detected for a software item.               |
-| `update_completed`        | An update finishes successfully.                                      |
-| `update_failed`           | An update fails.                                                      |
-| `new_software_discovered` | Autodiscovery finds a new software package.                           |
-| `new_service_enrolled`    | A new service (agent, MQTT, SSH agent) registers with the controller. |
-| `ca_rotated`              | The controller's internal CA is rotated.                              |
+| Event type                | Fires when                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update_available`        | A new upstream version is detected for a software item.                                                                                                                                                                          |
+| `update_completed`        | An update finishes successfully.                                                                                                                                                                                                 |
+| `update_failed`           | An update fails.                                                                                                                                                                                                                 |
+| `new_software_discovered` | Autodiscovery finds a new software package.                                                                                                                                                                                      |
+| `discovery_failed`        | Software discovery on a host fails for a plugin. You get one notification when the failure starts, not one per discovery cycle; once discovery succeeds again for that plugin on that host, the next failure notifies you again. |
+| `new_service_enrolled`    | A new service (agent, MQTT, SSH agent) registers with the controller.                                                                                                                                                            |
+| `ca_rotated`              | The controller's internal CA is rotated.                                                                                                                                                                                         |
 
 ### Actionable notifications
 

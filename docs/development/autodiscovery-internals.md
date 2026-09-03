@@ -109,6 +109,21 @@ APT, the `GH_REPO=`/`CODEBERG_REPO=` variable forms) still sees the original, un
 structure. The PHS shell constants live in
 `crates/plugins/discovery/proxmox-helper-scripts/src/plugin.rs`.
 
+**Reading `/usr/bin/update`.** The community-scripts `core` generator writes this entrypoint mode
+0711, owned by `root:root`, and its body no longer carries a literal CT-script URL — the update
+flow composes one at runtime. The plugin first attempts an unprivileged read; when that fails with
+a non-zero exit other than the file-absent sentinel, it retries via a privileged `cat
+/usr/bin/update` (the sole grant behind `required_sudo_commands`, see
+[Sudoers Management](../security/sudoers-management.md)). Whichever read succeeds, the content then
+runs a first parse pass for literal CT-script URLs (the legacy format); when that pass finds none,
+a second pass extracts literal `export COMMUNITY_SCRIPTS_URL` / `export UPDATE_SCRIPT_NAME` lines
+and matches the URL base by exact equality against the canonical base forms derived from the
+`SOURCES` table (`base_forms()` in `discovery.rs`), then emits the canonical `ct_url(slug)` from
+that table — never the file's own text. Shell content is never evaluated at any stage; an unknown
+base yields no match, because the source allowlist is a security control, not a convenience lookup.
+`community-scripts/core` (the generator) is deliberately not itself a discovery source — only the
+per-app CT scripts it points at are.
+
 **GitHub-managed apps** emit **two** `DiscoveryTarget` values:
 
 1. `plugin_type: ReleasesGithub`, roles `[FetchReleases]`, config without `owner`/`repo` (only
