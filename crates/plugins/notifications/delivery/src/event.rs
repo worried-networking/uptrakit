@@ -42,6 +42,12 @@ pub enum NotificationEventDetails {
     NewSoftwareDiscovered {
         discovered_count: u32,
     },
+    /// A discovery plugin reported an error for a host. Deduplicated at the
+    /// emit site per `(host, plugin type)` failure episode; the enclosing
+    /// event's `plugin_type` field identifies the failing plugin.
+    DiscoveryFailed {
+        error: String,
+    },
     NewServiceEnrolled {
         service_id: Uuid,
         service_label: String,
@@ -110,6 +116,9 @@ impl NotificationEvent {
             NotificationEventDetails::UpdateFailed { .. } => NotificationEventType::UpdateFailed,
             NotificationEventDetails::NewSoftwareDiscovered { .. } => {
                 NotificationEventType::NewSoftwareDiscovered
+            }
+            NotificationEventDetails::DiscoveryFailed { .. } => {
+                NotificationEventType::DiscoveryFailed
             }
             NotificationEventDetails::NewServiceEnrolled { .. } => {
                 NotificationEventType::NewServiceEnrolled
@@ -183,6 +192,23 @@ mod tests {
             },
         };
         assert_eq!(event.event_type(), NotificationEventType::UpdateCompleted);
+        assert!(event.action_params().is_none());
+    }
+
+    #[test]
+    fn event_type_discovery_failed() {
+        let event = NotificationEvent {
+            tenant_id: Uuid::nil(),
+            host_id: None,
+            host_name: None,
+            software_item_id: None,
+            software_item_name: None,
+            plugin_type: None,
+            details: NotificationEventDetails::DiscoveryFailed {
+                error: "boom".to_string(),
+            },
+        };
+        assert_eq!(event.event_type(), NotificationEventType::DiscoveryFailed);
         assert!(event.action_params().is_none());
     }
 

@@ -1292,6 +1292,7 @@ export const NotificationEventType = {
     UPDATE_COMPLETED: 'update_completed',
     UPDATE_FAILED: 'update_failed',
     NEW_SOFTWARE_DISCOVERED: 'new_software_discovered',
+    DISCOVERY_FAILED: 'discovery_failed',
     NEW_SERVICE_ENROLLED: 'new_service_enrolled',
     CA_ROTATED: 'ca_rotated',
     BATCH_UPDATE_COMPLETED: 'batch_update_completed',

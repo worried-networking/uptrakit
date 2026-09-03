@@ -140,6 +140,21 @@ fn build_content(event: &NotificationEvent) -> (String, String, String) {
             );
             (title, body, body_html)
         }
+        NotificationEventDetails::DiscoveryFailed { error } => {
+            let plugin_label = event.plugin_type.as_deref().unwrap_or("unknown plugin");
+            let title = format!("Discovery Failed on {host_label}");
+            let body = format!(
+                "Software discovery via {plugin_label} failed on {host_label}.\n\
+                 Error: {error}"
+            );
+            let plugin_html = escape_html(plugin_label);
+            let error_html = escape_html(error);
+            let body_html = format!(
+                "Software discovery via <b>{plugin_html}</b> failed on <b>{host_html}</b>.\n\
+                 Error: <code>{error_html}</code>"
+            );
+            (title, body, body_html)
+        }
         NotificationEventDetails::NewServiceEnrolled { service_label, .. } => {
             let title = format!("New Service Enrolled: {service_label}");
             let body = format!("Service \"{service_label}\" has been enrolled and approved.");
@@ -273,6 +288,46 @@ mod tests {
         assert!(msg.body.contains("1.25.0"));
         assert_eq!(msg.actions.len(), 1);
         assert!(msg.actions[0].label.contains("1.25.0"));
+    }
+
+    #[test]
+    fn build_discovery_failed_message() {
+        let event = NotificationEvent {
+            tenant_id: Uuid::nil(),
+            host_id: Some(Uuid::nil()),
+            host_name: Some("paperless".to_string()),
+            software_item_id: None,
+            software_item_name: None,
+            plugin_type: Some("discovery.proxmox-helper-scripts".to_string()),
+            details: NotificationEventDetails::DiscoveryFailed {
+                error: "failed to read /usr/bin/update (exit 1)".to_string(),
+            },
+        };
+
+        let (title, body, body_html) = build_content(&event);
+        assert_eq!(title, "Discovery Failed on paperless");
+        assert!(body.contains("discovery.proxmox-helper-scripts"));
+        assert!(body.contains("failed to read /usr/bin/update (exit 1)"));
+        assert!(body_html.contains("<b>paperless</b>"));
+    }
+
+    #[test]
+    fn build_discovery_failed_escapes_html() {
+        let event = NotificationEvent {
+            tenant_id: Uuid::nil(),
+            host_id: None,
+            host_name: Some("h".to_string()),
+            software_item_id: None,
+            software_item_name: None,
+            plugin_type: None,
+            details: NotificationEventDetails::DiscoveryFailed {
+                error: "<script>alert(1)</script>".to_string(),
+            },
+        };
+
+        let (_, _, body_html) = build_content(&event);
+        assert!(!body_html.contains("<script>"));
+        assert!(body_html.contains("&lt;script&gt;"));
     }
 
     #[test]

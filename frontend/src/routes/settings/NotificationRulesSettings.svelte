@@ -28,6 +28,7 @@
 		update_completed: 'Update Completed',
 		update_failed: 'Update Failed',
 		new_software_discovered: 'New Software Discovered',
+		discovery_failed: 'Discovery Failed',
 		new_service_enrolled: 'New Service Enrolled',
 		ca_rotated: 'CA Rotated',
 		batch_update_completed: 'Batch Update Completed',
