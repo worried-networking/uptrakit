@@ -383,7 +383,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<PluginConf
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let pagination = PaginationParams {
         page: params.page,
         per_page: params.per_page,
@@ -397,7 +398,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<PluginConfigResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let (resp, _etag) = client.get_plugin_config(params.id).await.context_to()?;
     Ok(resp)
 }
@@ -408,7 +410,8 @@ pub async fn create(params: CreateParams<'_>) -> Result<PluginConfigResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreatePluginConfigRequest {
         name: params.name,
         plugin_type: params.plugin_type,
@@ -424,7 +427,8 @@ pub async fn update(params: UpdateParams<'_>) -> Result<PluginConfigResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let (_current, etag) = client.get_plugin_config(params.id).await.context_to()?;
     let req = UpdatePluginConfigRequest {
         name: params.name,
@@ -444,7 +448,8 @@ pub async fn delete(params: DeleteParams<'_>) -> Result<DeletedOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.delete_plugin_config(params.id).await.context_to()?;
     Ok(DeletedOutput {
         message: format!("Plugin config {} deleted.", params.id),
@@ -457,7 +462,8 @@ pub async fn discover(params: DiscoverParams<'_>) -> Result<TriggerDiscoveryResp
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.discover_plugin_config(params.id).await.context_to()
 }
 
@@ -470,7 +476,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),
@@ -484,7 +490,8 @@ pub async fn test_config(params: TestConfigParams<'_>) -> Result<TestPluginConfi
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = TestPluginConfigRequest::new(params.plugin_type, params.config)
         .with_plugin_config_id(params.plugin_config_id)
         .with_host_id(params.host_id)

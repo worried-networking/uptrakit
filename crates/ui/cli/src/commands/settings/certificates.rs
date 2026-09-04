@@ -52,7 +52,7 @@ pub async fn certificates_show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AgentCertificateSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_agent_certificate_settings().await.context_to()
 }
 
@@ -65,7 +65,7 @@ pub async fn certificates_update(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AgentCertificateSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateAgentCertificateSettingsRequest {
         lifetime_hours,
         renewal_window_hours,

@@ -263,7 +263,8 @@ pub async fn list(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let query = ListSystemEnrollmentTokensQuery {
         page: params.page,
         per_page: params.per_page,
@@ -281,7 +282,8 @@ pub async fn create(params: CreateParams<'_>) -> Result<SystemEnrollmentTokenCre
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateSystemEnrollmentTokenRequest {
         name: params.name.to_string(),
         max_uses: params.max_uses,
@@ -300,7 +302,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<SystemEnrollmentTokenRespons
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .get_system_enrollment_token(params.id)
         .await
@@ -314,7 +317,8 @@ pub async fn revoke(params: RevokeParams<'_>) -> Result<DeletedOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .revoke_system_enrollment_token(params.id)
         .await

@@ -402,7 +402,7 @@ pub async fn show_combined(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<CombinedSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_combined_settings().await.context_to()
 }
 
@@ -413,7 +413,7 @@ pub async fn rotate_ca(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<RotateCaResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.rotate_ca().await.context_to()
 }
 
@@ -424,7 +424,7 @@ pub async fn renew_server_cert(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<RenewServerCertResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.renew_server_certificate().await.context_to()
 }
 
@@ -435,7 +435,7 @@ pub async fn reset_data(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<ResetDataResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = ResetDataRequest {
         confirm: "RESET".to_string(),
     };
@@ -449,7 +449,7 @@ pub async fn alerts(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<SystemAlertsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_system_alerts().await.context_to()
 }
 

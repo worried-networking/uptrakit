@@ -187,7 +187,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<UpdateHist
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let query = UpdateHistoryQuery::new(
         params.host_id,
@@ -212,7 +213,7 @@ pub async fn show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UpdateHistoryResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_update_history(id).await.context_to()
 }
 

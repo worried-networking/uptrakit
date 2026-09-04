@@ -265,7 +265,7 @@ pub async fn list(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<Vec<UserWithRolesResponse>> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.list_users().await.context_to()
 }
 
@@ -277,7 +277,7 @@ pub async fn show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_user(id).await.context_to()
 }
 
@@ -290,7 +290,7 @@ pub async fn set_roles(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateUserRolesRequest {
         role_ids: role_ids.to_vec(),
     };
@@ -307,7 +307,7 @@ pub async fn set_roles_by_names(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let roles = client.list_roles().await.context_to()?;
     let mut role_ids = Vec::with_capacity(names.len());
     let mut unknown = Vec::new();
@@ -336,7 +336,7 @@ pub async fn set_active(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateUserActiveRequest { is_active };
     client.update_user_active(id, &req).await.context_to()
 }
@@ -348,7 +348,7 @@ pub async fn list_roles(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<Vec<RoleResponse>> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.list_roles().await.context_to()
 }
 
@@ -360,7 +360,7 @@ pub async fn show_role(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<RoleResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_role(id).await.context_to()
 }
 

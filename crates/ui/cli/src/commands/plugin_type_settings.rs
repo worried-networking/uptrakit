@@ -168,7 +168,8 @@ pub async fn list(params: ListParams<'_>) -> Result<Vec<PluginTypeSettingsRespon
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.list_plugin_type_settings().await.context_to()
 }
 
@@ -179,7 +180,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<PluginTypeSettingsResponse> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .get_plugin_type_settings(params.plugin_type)
         .await
@@ -193,7 +195,8 @@ pub async fn set(params: SetParams<'_>) -> Result<PluginTypeSettingsResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = UpsertPluginTypeSettingsRequest {
         config: params.config,
     };
@@ -210,7 +213,8 @@ pub async fn reset(params: ResetParams<'_>) -> Result<DeletedOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .delete_plugin_type_settings(params.plugin_type)
         .await

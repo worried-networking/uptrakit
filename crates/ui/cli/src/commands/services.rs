@@ -387,7 +387,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<ServiceRes
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let query = ListServicesQuery {
         capability: params.capability.map(|s| s.to_string()),
         status: params
@@ -409,7 +410,7 @@ pub async fn show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_service(id).await.context_to()
 }
 
@@ -423,7 +424,7 @@ pub async fn update(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateServiceRequest {
         ping_interval_seconds: ping_interval,
         cert_lifetime_hours,
@@ -439,7 +440,7 @@ pub async fn approve(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.approve_service(id).await.context_to()
 }
 
@@ -451,7 +452,7 @@ pub async fn reject(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.reject_service(id).await.context_to()
 }
 
@@ -463,7 +464,7 @@ pub async fn remove(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<MessageResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.remove_service(id).await.context_to()?;
     Ok(MessageResponse {
         message: "Service deactivated.".to_string(),
@@ -479,7 +480,7 @@ pub async fn merge(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<MergeServiceOutput> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = MergeAgentRequest {
         source_id: *source_id,
     };
@@ -499,7 +500,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),
@@ -517,7 +518,7 @@ pub async fn update_freeze(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<MessageResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = SetUpdateFreezeRequest {
         enabled,
         reason: reason.map(|s| s.to_string()),

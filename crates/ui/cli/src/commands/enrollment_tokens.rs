@@ -291,7 +291,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<Enrollment
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let query = ListEnrollmentTokensQuery {
         page: params.page,
         per_page: params.per_page,
@@ -306,7 +307,8 @@ pub async fn create(params: CreateParams<'_>) -> Result<EnrollmentTokenCreatedRe
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateEnrollmentTokenRequest {
         name: params.name.to_string(),
         allowed_capabilities: params.allowed_capabilities,
@@ -323,7 +325,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<EnrollmentTokenResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.get_enrollment_token(params.id).await.context_to()
 }
 
@@ -334,7 +337,8 @@ pub async fn revoke(params: RevokeParams<'_>) -> Result<DeletedOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .revoke_enrollment_token(params.id)
         .await

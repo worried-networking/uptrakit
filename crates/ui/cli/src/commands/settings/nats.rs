@@ -47,7 +47,7 @@ pub async fn nats_show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NatsSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_nats_settings().await.context_to()
 }
 
@@ -59,7 +59,7 @@ pub async fn nats_set(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NatsSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateNatsSettingsRequest {
         url: Some(serde_json::Value::String(url)),
     };
@@ -73,7 +73,7 @@ pub async fn nats_clear(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NatsSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateNatsSettingsRequest {
         url: Some(serde_json::Value::Null),
     };

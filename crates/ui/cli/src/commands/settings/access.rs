@@ -84,7 +84,8 @@ pub async fn access_show(params: AccessShowParams<'_>) -> Result<AccessSettingsR
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let (resp, _etag) = client.get_access_settings().await.context_to()?;
     Ok(resp)
 }
@@ -95,7 +96,8 @@ pub async fn access_update(params: AccessUpdateParams<'_>) -> Result<AccessSetti
         params.auth_token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let (_current, etag) = client.get_access_settings().await.context_to()?;
     let req = UpdateAccessSettingsRequest {
         mode: params.mode,

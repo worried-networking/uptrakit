@@ -24,13 +24,14 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use rootcause::prelude::*;
 use serde::{Deserialize, Serialize};
 use uptrakit_directories::AppDirs;
 use uptrakit_shared_types::SecretString;
 
-use crate::error::Result;
+use crate::error::{CliError, Result};
 use crate::profile::ProfileName;
 
 /// Non-secret, per-profile connection settings (`config.json`).
@@ -135,6 +136,12 @@ pub enum StoreError {
     /// The `default_profile` string value failed [`ProfileName::from_str`].
     #[error("store file '{path}' has an invalid 'default_profile' value: {reason}")]
     InvalidDefaultProfile { path: String, reason: String },
+
+    /// Bounded, non-blocking lock acquisition (exclusive or shared) exceeded
+    /// its retry budget. Names only the lock file path — never token
+    /// material, which this variant never carries.
+    #[error("timed out acquiring a lock on '{path}' after {budget_secs}s")]
+    LockTimeout { path: String, budget_secs: u64 },
 }
 
 /// Result alias for the shape-gate and key-pre-pass helpers below, whose
@@ -300,10 +307,6 @@ pub fn read_store_unlocked(dirs: &AppDirs) -> Result<(Config, Credentials)> {
     Ok((config, credentials))
 }
 
-pub fn load_config(dirs: &AppDirs) -> Result<Config> {
-    Ok(read_store_unlocked(dirs)?.0)
-}
-
 pub async fn save_config(dirs: &AppDirs, config: &Config) -> Result<()> {
     dirs.ensure_config_dir().await.context_to()?;
     let path = dirs.config_path("config.json").context_to()?;
@@ -313,10 +316,6 @@ pub async fn save_config(dirs: &AppDirs, config: &Config) -> Result<()> {
         .context_to()
 }
 
-pub fn load_credentials(dirs: &AppDirs) -> Result<Credentials> {
-    Ok(read_store_unlocked(dirs)?.1)
-}
-
 pub async fn save_credentials(dirs: &AppDirs, creds: &Credentials) -> Result<()> {
     dirs.ensure_state_dir().await.context_to()?;
     let path = dirs.state_path("credentials.json").context_to()?;
@@ -324,6 +323,186 @@ pub async fn save_credentials(dirs: &AppDirs, creds: &Credentials) -> Result<()>
     uptrakit_directories::write_secure_file_str(&path, &data)
         .await
         .context_to()
+}
+
+// ---------------------------------------------------------------------
+// Advisory locking: bounded acquisition, locked RMW, degraded reads
+// ---------------------------------------------------------------------
+
+/// Advisory lock file name, held in the CONFIG directory. Never holds any
+/// content of interest itself — only its presence/lock-state matters.
+const LOCK_FILE_NAME: &str = ".profiles.lock";
+
+/// Interval between non-blocking `try_lock`/`try_lock_shared` retries.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Total budget for a single bounded lock-acquisition attempt.
+const LOCK_ACQUIRE_BUDGET: Duration = Duration::from_secs(5);
+
+/// Which kind of advisory lock to acquire on `.profiles.lock`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LockKind {
+    /// Exclusive (writer) lock: serializes against every other exclusive
+    /// and shared holder.
+    Exclusive,
+    /// Shared (reader) lock: serializes only against exclusive holders;
+    /// any number of shared holders may coexist.
+    Shared,
+}
+
+/// Open (creating if absent) the advisory lock file at `lock_path`.
+fn open_lock_file(lock_path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+}
+
+/// Bounded, non-blocking acquisition of `kind` on `file`.
+///
+/// Retries `try_lock()`/`try_lock_shared()` every [`LOCK_RETRY_INTERVAL`] via
+/// `tokio::time::sleep` (never a blocking `lock()`/`lock_shared()` call,
+/// never `spawn_blocking`) until either the lock is acquired or
+/// [`LOCK_ACQUIRE_BUDGET`] elapses, at which point acquisition fails with a
+/// [`StoreError::LockTimeout`] naming `lock_path_display` (never token
+/// material — this path is always `.profiles.lock`'s own path).
+async fn acquire_lock(file: &std::fs::File, kind: LockKind, lock_path_display: &str) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + LOCK_ACQUIRE_BUDGET;
+    loop {
+        let attempt = match kind {
+            LockKind::Exclusive => file.try_lock(),
+            LockKind::Shared => file.try_lock_shared(),
+        };
+        match attempt {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if tokio::time::Instant::now() >= deadline {
+                    bail!(CliError::Store(StoreError::LockTimeout {
+                        path: lock_path_display.to_string(),
+                        budget_secs: LOCK_ACQUIRE_BUDGET.as_secs(),
+                    }));
+                }
+                tokio::time::sleep(LOCK_RETRY_INTERVAL).await;
+            }
+            Err(std::fs::TryLockError::Error(source)) => return Err(source).context_to(),
+        }
+    }
+}
+
+/// Write preamble: unconditionally ensure both the config and state
+/// directories exist (with secure `0o700` permissions) before any lock
+/// acquisition. Unlike the read preamble, a write always needs both
+/// directories to exist, so there is no degradation path here — a failure
+/// here is a genuine, propagated error.
+async fn write_preamble(dirs: &AppDirs) -> Result<()> {
+    dirs.ensure_dirs().await.context_to()
+}
+
+/// Read preamble: existence-check-first directory handling, then open the
+/// lock file for create.
+///
+/// [`uptrakit_directories::create_secure_dir`] unconditionally re-chmods its
+/// target to `0o700` even when the directory already exists, so this
+/// preamble only calls it when the config directory is *absent* — an
+/// operator-narrowed config directory must never be silently widened back to
+/// `0o700` by a plain read.
+///
+/// Returns `Some((file, lock_path_display))` on success. Returns `None` when
+/// either step fails (directory creation, or opening the lock file for
+/// create) — this is the read path's fail-open **degradation** trigger: the
+/// caller falls back to a plain [`read_store_unlocked`] so a raw-token
+/// invocation over a read-only `HOME` keeps working. A missing `AppDirs`
+/// (`DirectoryError::NoProjectDirs`) fails upstream, before this preamble
+/// ever runs.
+async fn read_preamble(dirs: &AppDirs) -> Option<(std::fs::File, String)> {
+    let config_dir = dirs.config_dir();
+    if tokio::fs::metadata(config_dir).await.is_err()
+        && uptrakit_directories::create_secure_dir(config_dir)
+            .await
+            .is_err()
+    {
+        return None;
+    }
+
+    let lock_path = dirs.config_path(LOCK_FILE_NAME).ok()?;
+    let lock_path_display = lock_path.display().to_string();
+    let file = open_lock_file(&lock_path).ok()?;
+    Some((file, lock_path_display))
+}
+
+/// Shared-locked load: the counterpart of [`read_store_unlocked`] that
+/// serializes against concurrent exclusive writers via
+/// [`with_locked_store`].
+///
+/// Readers never block each other (any number of shared holders may
+/// coexist); an exclusive writer serializes against all of them, so a load
+/// through this function observes only a pre- or post-write state, never a
+/// torn one. The shared lock is always released (the lock file descriptor
+/// is dropped) before returning, well before any exclusive acquisition the
+/// caller might subsequently perform.
+///
+/// Degradation: when the [read preamble](read_preamble) itself fails (a
+/// read-only `HOME`, most notably), this degrades to a plain
+/// [`read_store_unlocked`] rather than failing the load — a raw-token CI
+/// invocation must keep working. A **bounded acquisition timeout** is not a
+/// degradation trigger: the lock file exists and could be held by a wedged
+/// writer, so it fails closed with a typed [`StoreError::LockTimeout`]
+/// instead of silently reading unlocked.
+pub async fn load_store_locked(dirs: &AppDirs) -> Result<(Config, Credentials)> {
+    let Some((file, lock_path_display)) = read_preamble(dirs).await else {
+        return read_store_unlocked(dirs);
+    };
+
+    acquire_lock(&file, LockKind::Shared, &lock_path_display).await?;
+    let result = read_store_unlocked(dirs);
+    drop(file);
+    result
+}
+
+pub async fn load_config(dirs: &AppDirs) -> Result<Config> {
+    Ok(load_store_locked(dirs).await?.0)
+}
+
+pub async fn load_credentials(dirs: &AppDirs) -> Result<Credentials> {
+    Ok(load_store_locked(dirs).await?.1)
+}
+
+/// Exclusive locked read-modify-write over both store files.
+///
+/// Acquires the exclusive lock on `.profiles.lock` **exactly once** — the
+/// delta closure runs against a *fresh* re-read of both files taken inside
+/// this same critical section, never through [`load_store_locked`], since
+/// `File::lock`/`try_lock` block between two descriptors of the same
+/// process in both directions (EX→SH and EX→EX): a nested acquisition here
+/// would deadlock against itself.
+///
+/// Sequence: [write preamble](write_preamble) (unconditionally ensures both
+/// directories exist) → open + exclusively acquire `.profiles.lock` → fresh
+/// re-read via [`read_store_unlocked`] → `delta(config, credentials)` (the
+/// caller re-validates any precondition against this fresh state; a stale
+/// precondition fails with the caller's own typed error) → write both files
+/// → release (the lock file descriptor drops when this function returns).
+pub async fn with_locked_store<F>(dirs: &AppDirs, delta: F) -> Result<()>
+where
+    F: FnOnce(Config, Credentials) -> Result<(Config, Credentials)>,
+{
+    write_preamble(dirs).await?;
+
+    let lock_path = dirs.config_path(LOCK_FILE_NAME).context_to()?;
+    let lock_path_display = lock_path.display().to_string();
+    let file = open_lock_file(&lock_path).context_to()?;
+
+    acquire_lock(&file, LockKind::Exclusive, &lock_path_display).await?;
+
+    let (config, credentials) = read_store_unlocked(dirs)?;
+    let (config, credentials) = delta(config, credentials)?;
+
+    save_config(dirs, &config).await?;
+    save_credentials(dirs, &credentials).await?;
+
+    drop(file);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -440,11 +619,13 @@ mod tests {
     #[tokio::test]
     async fn missing_files_load_as_default() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
-        let config = load_config(&dirs).expect("load missing config");
+        let config = load_config(&dirs).await.expect("load missing config");
         assert!(config.profiles.is_empty());
         assert_eq!(config.default_profile, None);
 
-        let creds = load_credentials(&dirs).expect("load missing credentials");
+        let creds = load_credentials(&dirs)
+            .await
+            .expect("load missing credentials");
         assert!(creds.tokens.is_empty());
     }
 
@@ -453,7 +634,7 @@ mod tests {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let original = sample_config();
         save_config(&dirs, &original).await.expect("save config");
-        let loaded = load_config(&dirs).expect("load config");
+        let loaded = load_config(&dirs).await.expect("load config");
         assert_eq!(loaded.default_profile, original.default_profile);
         assert_eq!(loaded.profiles.len(), original.profiles.len());
     }
@@ -465,7 +646,7 @@ mod tests {
         save_credentials(&dirs, &original)
             .await
             .expect("save credentials");
-        let loaded = load_credentials(&dirs).expect("load credentials");
+        let loaded = load_credentials(&dirs).await.expect("load credentials");
         assert_eq!(loaded.tokens.len(), original.tokens.len());
     }
 
@@ -486,13 +667,13 @@ mod tests {
         save_config(&dirs_a, &config_a).await.expect("save a");
 
         // dirs_b never had anything written to it — must still load empty.
-        let loaded_b = load_config(&dirs_b).expect("load b");
+        let loaded_b = load_config(&dirs_b).await.expect("load b");
         assert!(
             loaded_b.profiles.is_empty(),
             "handle b observed handle a's on-disk state"
         );
 
-        let loaded_a = load_config(&dirs_a).expect("load a");
+        let loaded_a = load_config(&dirs_a).await.expect("load a");
         assert_eq!(loaded_a.profiles.len(), 1);
     }
 
@@ -510,8 +691,8 @@ mod tests {
         std::fs::write(&path, raw).expect("write raw credentials");
     }
 
-    #[test]
-    fn invalid_profile_name_key_in_config_names_path_and_key() {
+    #[tokio::test]
+    async fn invalid_profile_name_key_in_config_names_path_and_key() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let bad_key = format!("alice{}bob", '\u{200B}');
         write_raw_config(
@@ -519,14 +700,14 @@ mod tests {
             &format!(r#"{{"profiles":{{"{bad_key}":{{"server":"https://x"}}}}}}"#),
         );
 
-        let err = load_config(&dirs).expect_err("must fail closed");
+        let err = load_config(&dirs).await.expect_err("must fail closed");
         let msg = err.to_string();
         assert!(msg.contains("config.json"), "got: {msg}");
         assert!(msg.contains(&bad_key), "got: {msg}");
     }
 
-    #[test]
-    fn invalid_profile_name_key_in_credentials_names_path_and_key_no_token_leak() {
+    #[tokio::test]
+    async fn invalid_profile_name_key_in_credentials_names_path_and_key_no_token_leak() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let bad_key = format!("alice{}bob", '\u{200B}');
         write_raw_credentials(
@@ -534,7 +715,7 @@ mod tests {
             &format!(r#"{{"tokens":{{"{bad_key}":{{"token":"super-secret-token"}}}}}}"#),
         );
 
-        let err = load_credentials(&dirs).expect_err("must fail closed");
+        let err = load_credentials(&dirs).await.expect_err("must fail closed");
         let msg = err.to_string();
         assert!(msg.contains("credentials.json"), "got: {msg}");
         assert!(msg.contains(&bad_key), "got: {msg}");
@@ -544,72 +725,75 @@ mod tests {
         );
     }
 
-    #[test]
-    fn malformed_default_profile_name_names_path_and_reason() {
+    #[tokio::test]
+    async fn malformed_default_profile_name_names_path_and_reason() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let bad_name = format!("alice{}bob", '\u{200B}');
         write_raw_config(&dirs, &format!(r#"{{"default_profile":"{bad_name}"}}"#));
 
-        let err = load_config(&dirs).expect_err("must fail closed");
+        let err = load_config(&dirs).await.expect_err("must fail closed");
         let msg = err.to_string();
         assert!(msg.contains("config.json"), "got: {msg}");
         assert!(msg.contains("default_profile"), "got: {msg}");
     }
 
-    #[test]
-    fn top_level_array_in_config_is_rejected_not_empty_store() {
+    #[tokio::test]
+    async fn top_level_array_in_config_is_rejected_not_empty_store() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         write_raw_config(&dirs, "[]");
 
-        let err = load_config(&dirs).expect_err("a top-level array must not load as empty store");
+        let err = load_config(&dirs)
+            .await
+            .expect_err("a top-level array must not load as empty store");
         assert!(err.to_string().contains("config.json"));
     }
 
-    #[test]
-    fn top_level_array_in_credentials_is_rejected_not_empty_store() {
+    #[tokio::test]
+    async fn top_level_array_in_credentials_is_rejected_not_empty_store() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         write_raw_credentials(&dirs, "[]");
 
-        let err =
-            load_credentials(&dirs).expect_err("a top-level array must not load as empty store");
+        let err = load_credentials(&dirs)
+            .await
+            .expect_err("a top-level array must not load as empty store");
         assert!(err.to_string().contains("credentials.json"));
     }
 
-    #[test]
-    fn populated_top_level_array_in_config_is_rejected() {
+    #[tokio::test]
+    async fn populated_top_level_array_in_config_is_rejected() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         write_raw_config(&dirs, r#"[{"server":"https://x"}, "name"]"#);
 
-        let err = load_config(&dirs).expect_err("must fail closed");
+        let err = load_config(&dirs).await.expect_err("must fail closed");
         assert!(err.to_string().contains("config.json"));
     }
 
-    #[test]
-    fn non_object_profile_value_names_path_shape_reason_and_key() {
+    #[tokio::test]
+    async fn non_object_profile_value_names_path_shape_reason_and_key() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         write_raw_config(&dirs, r#"{"profiles":{"k":["https://x"]}}"#);
 
-        let err = load_config(&dirs).expect_err("must fail closed");
+        let err = load_config(&dirs).await.expect_err("must fail closed");
         let msg = err.to_string();
         assert!(msg.contains("config.json"), "got: {msg}");
         assert!(msg.contains('k'), "got: {msg}");
     }
 
-    #[test]
-    fn plain_string_profile_value_is_rejected() {
+    #[tokio::test]
+    async fn plain_string_profile_value_is_rejected() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         write_raw_config(&dirs, r#"{"profiles":{"k":"https://x"}}"#);
 
-        let err = load_config(&dirs).expect_err("must fail closed");
+        let err = load_config(&dirs).await.expect_err("must fail closed");
         assert!(err.to_string().contains("config.json"));
     }
 
-    #[test]
-    fn non_object_token_value_names_path_shape_reason_key_no_token_leak() {
+    #[tokio::test]
+    async fn non_object_token_value_names_path_shape_reason_key_no_token_leak() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         write_raw_credentials(&dirs, r#"{"tokens":{"k":["opaquetoken"]}}"#);
 
-        let err = load_credentials(&dirs).expect_err("must fail closed");
+        let err = load_credentials(&dirs).await.expect_err("must fail closed");
         let msg = err.to_string();
         assert!(msg.contains("credentials.json"), "got: {msg}");
         assert!(msg.contains('k'), "got: {msg}");
@@ -619,12 +803,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wrong_typed_default_profile_fails_at_shape_gate() {
+    #[tokio::test]
+    async fn wrong_typed_default_profile_fails_at_shape_gate() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         for raw_value in ["[]", "{}", "42"] {
             write_raw_config(&dirs, &format!(r#"{{"default_profile":{raw_value}}}"#));
             let err = load_config(&dirs)
+                .await
                 .expect_err("wrong-typed default_profile must fail at the shape gate");
             assert!(err.to_string().contains("config.json"), "got: {err}");
         }
@@ -668,5 +853,291 @@ mod tests {
                 cred.token.expose_secret()
             );
         }
+    }
+
+    // -- advisory locking: bounded acquisition, locked RMW, degradation -----
+
+    /// Spawns a dedicated OS thread — outside the Tokio runtime, never
+    /// `spawn_blocking` — that opens `lock_path` and takes `kind` via the
+    /// *blocking* `File::lock`/`lock_shared`, to simulate a wedged holder.
+    /// Blocks (via a real channel `recv`, not a Tokio timer) until the
+    /// thread has actually acquired the lock before returning, so the caller
+    /// never probes contention before it genuinely exists. Returns a sender
+    /// to signal release and the thread's `JoinHandle`.
+    fn spawn_wedged_holder(
+        lock_path: std::path::PathBuf,
+        kind: LockKind,
+    ) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let join = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)
+                .expect("open lock file for wedged holder");
+            match kind {
+                LockKind::Exclusive => file.lock().expect("blocking exclusive lock"),
+                LockKind::Shared => file.lock_shared().expect("blocking shared lock"),
+            }
+            ready_tx.send(()).expect("signal holder ready");
+            match release_rx.recv() {
+                Ok(()) | Err(_) => {}
+            }
+            drop(file);
+        });
+        ready_rx.recv().expect("wait for wedged holder to acquire");
+        (release_tx, join)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bounded_shared_acquisition_against_wedged_exclusive_holder_times_out() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        dirs.ensure_dirs().await.expect("ensure dirs");
+        let lock_path = dirs.config_path(LOCK_FILE_NAME).expect("lock path");
+
+        let (release_tx, join) = spawn_wedged_holder(lock_path, LockKind::Exclusive);
+
+        let err = load_store_locked(&dirs)
+            .await
+            .expect_err("bounded shared acquisition against a wedged exclusive holder must fail");
+        let msg = err.to_string();
+        assert!(msg.contains(LOCK_FILE_NAME), "got: {msg}");
+
+        release_tx.send(()).expect("release wedged holder");
+        join.join().expect("holder thread panicked");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bounded_exclusive_acquisition_against_wedged_holder_times_out() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        dirs.ensure_dirs().await.expect("ensure dirs");
+        let lock_path = dirs.config_path(LOCK_FILE_NAME).expect("lock path");
+
+        let (release_tx, join) = spawn_wedged_holder(lock_path, LockKind::Exclusive);
+
+        let err = with_locked_store(&dirs, |config, creds| Ok((config, creds)))
+            .await
+            .expect_err("bounded exclusive acquisition against a wedged holder must fail");
+        let msg = err.to_string();
+        assert!(msg.contains(LOCK_FILE_NAME), "got: {msg}");
+
+        release_tx.send(()).expect("release wedged holder");
+        join.join().expect("holder thread panicked");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_run_write_creates_missing_dirs_before_locking() {
+        // `tempfile::tempdir()` itself creates its directory, so nest one
+        // level further to get genuinely-absent config/state directories —
+        // proving the write preamble creates them, not merely that they
+        // pre-exist as empty temp dirs.
+        let (cfg_root, state_root, _dirs) = test_dirs();
+        let config_dir = cfg_root.path().join("fresh-config");
+        let state_dir = state_root.path().join("fresh-state");
+        let dirs = AppDirs::resolve("cli", Some(&config_dir), Some(&state_dir))
+            .expect("resolve AppDirs over not-yet-created dirs");
+        assert!(!dirs.config_dir().exists());
+        assert!(!dirs.state_dir().exists());
+
+        with_locked_store(&dirs, |mut config, creds| {
+            let name: ProfileName = "fresh".parse().expect("valid name");
+            config.profiles.insert(
+                name.clone(),
+                ProfileConfig::new("https://fresh.example.com".into(), None, None),
+            );
+            config.default_profile = Some(name);
+            Ok((config, creds))
+        })
+        .await
+        .expect("locked rmw on fresh home");
+
+        assert!(dirs.config_dir().is_dir());
+        assert!(dirs.state_dir().is_dir());
+        let loaded = load_config(&dirs)
+            .await
+            .expect("load after first-run write");
+        assert_eq!(loaded.profiles.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_write_before_locked_rmw_survives_via_reread() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+
+        // The caller's "initial load", taken before it decided to write —
+        // deliberately stale by the time the locked RMW below re-reads.
+        let stale = load_config(&dirs).await.expect("initial load");
+        assert!(stale.profiles.is_empty());
+
+        // A racing writer lands a profile directly, unlocked, in between.
+        let existing: ProfileName = "existing".parse().expect("valid name");
+        let mut concurrent_config = Config::default();
+        concurrent_config.profiles.insert(
+            existing.clone(),
+            ProfileConfig::new("https://existing.example.com".into(), None, None),
+        );
+        save_config(&dirs, &concurrent_config)
+            .await
+            .expect("concurrent save");
+
+        let new_name: ProfileName = "new".parse().expect("valid name");
+        let existing_for_delta = existing.clone();
+        with_locked_store(&dirs, move |mut config, creds| {
+            assert!(
+                config.profiles.contains_key(&existing_for_delta),
+                "delta must observe the fresh re-read, not the caller's stale initial load"
+            );
+            config.profiles.insert(
+                new_name,
+                ProfileConfig::new("https://new.example.com".into(), None, None),
+            );
+            Ok((config, creds))
+        })
+        .await
+        .expect("locked rmw");
+
+        let final_config = load_config(&dirs).await.expect("final load");
+        assert_eq!(final_config.profiles.len(), 2);
+        assert!(final_config.profiles.contains_key(&existing));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn locked_write_and_shared_load_do_not_deadlock() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        dirs.ensure_dirs().await.expect("ensure dirs");
+
+        let write_fut = with_locked_store(&dirs, |config, creds| Ok((config, creds)));
+        let read_fut = load_store_locked(&dirs);
+        let (write_res, read_res) = tokio::join!(write_fut, read_fut);
+        write_res.expect("locked write must complete");
+        read_res.expect("shared load must complete");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shared_load_never_observes_torn_write() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        dirs.ensure_dirs().await.expect("ensure dirs");
+        let lock_path = dirs.config_path(LOCK_FILE_NAME).expect("lock path");
+        let config_path = dirs.config_path("config.json").expect("config path");
+        let creds_path = dirs.state_path("credentials.json").expect("state path");
+
+        let name: ProfileName = "torn".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            ProfileConfig::new("https://torn.example.com".into(), None, None),
+        );
+        let config_json = serde_json::to_string_pretty(&config).expect("serialize config");
+
+        let mut creds = Credentials::default();
+        creds.tokens.insert(
+            name.clone(),
+            ProfileCredential::new(SecretString::new("torn-token")),
+        );
+        let creds_json = serde_json::to_string_pretty(&creds).expect("serialize credentials");
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let join = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)
+                .expect("open lock file");
+            file.lock().expect("blocking exclusive lock");
+            // Write only `config.json` first: on disk, right now, the store
+            // is genuinely torn (a profile with no matching credential).
+            std::fs::write(&config_path, &config_json).expect("write config (torn state)");
+            ready_tx.send(()).expect("signal torn state is on disk");
+            release_rx.recv().expect("wait for release");
+            std::fs::write(&creds_path, &creds_json).expect("write credentials");
+            drop(file);
+        });
+
+        ready_rx
+            .recv()
+            .expect("wait for torn write to land on disk");
+
+        let dirs_for_read = dirs.clone();
+        let read_handle = tokio::spawn(async move { load_store_locked(&dirs_for_read).await });
+
+        release_tx.send(()).expect("release wedged holder");
+        tokio::task::spawn_blocking(move || join.join().expect("holder thread panicked"))
+            .await
+            .expect("join task");
+
+        let (config, credentials) = read_handle
+            .await
+            .expect("read task")
+            .expect("locked read must succeed");
+        assert!(config.profiles.contains_key(&name));
+        assert!(
+            credentials.tokens.contains_key(&name),
+            "shared-locked load must never observe a token-less profile mid-write"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_over_read_only_home_degrades_to_unlocked_read() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        dirs.ensure_dirs().await.expect("ensure dirs");
+        let original = sample_config();
+        save_config(&dirs, &original).await.expect("save config");
+
+        let config_dir = dirs.config_dir().to_path_buf();
+        let probe_path = config_dir.join(".rootcheck");
+
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o500))
+            .expect("chmod config dir to 0o500");
+
+        // Root ignores directory permissions; skip gracefully when so.
+        if std::fs::File::create(&probe_path).is_ok() {
+            match std::fs::remove_file(&probe_path) {
+                Ok(()) | Err(_) => {}
+            }
+            std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))
+                .expect("restore config dir permissions");
+            eprintln!(
+                "skipping read_over_read_only_home_degrades_to_unlocked_read: \
+                 running as root, directory permissions are not enforced"
+            );
+            return;
+        }
+
+        let result = load_store_locked(&dirs).await;
+        std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("restore config dir permissions");
+
+        let (config, _credentials) = result.expect("read-only HOME must degrade, not fail");
+        assert_eq!(config.default_profile, original.default_profile);
+        assert_eq!(config.profiles.len(), original.profiles.len());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn load_over_preexisting_dirs_never_changes_their_permissions() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        dirs.ensure_dirs().await.expect("ensure dirs");
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode_before = std::fs::metadata(dirs.config_dir())
+            .expect("config dir metadata")
+            .permissions()
+            .mode();
+
+        load_store_locked(&dirs)
+            .await
+            .expect("load over pre-existing dirs");
+
+        let mode_after = std::fs::metadata(dirs.config_dir())
+            .expect("config dir metadata")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode_before, mode_after,
+            "a load over pre-existing dirs must never change their permissions"
+        );
     }
 }

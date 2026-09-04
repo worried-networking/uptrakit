@@ -336,7 +336,7 @@ pub async fn oidc_list(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<Vec<OidcProviderResponse>> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.list_oidc_providers().await.context_to()
 }
 
@@ -348,7 +348,7 @@ pub async fn oidc_show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_oidc_provider(id).await.context_to()
 }
 
@@ -359,7 +359,8 @@ pub async fn oidc_create(params: OidcCreateParams<'_>) -> Result<OidcProviderRes
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateOidcProviderRequest {
         name: params.name,
         slug: params.slug,
@@ -385,7 +386,8 @@ pub async fn oidc_update(params: OidcUpdateParams<'_>) -> Result<OidcProviderRes
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = UpdateOidcProviderRequest {
         name: params.name,
         slug: params.slug,
@@ -413,7 +415,7 @@ pub async fn oidc_delete(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<DeletedOutput> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.delete_oidc_provider(id).await.context_to()?;
     Ok(DeletedOutput {
         message: format!("OIDC provider {id} deleted."),
@@ -428,7 +430,7 @@ pub async fn oidc_activate(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.activate_oidc_provider(id).await.context_to()
 }
 
@@ -440,7 +442,7 @@ pub async fn oidc_deactivate(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.deactivate_oidc_provider(id).await.context_to()
 }
 

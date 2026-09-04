@@ -336,7 +336,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<AuditLogRe
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let mut query = AuditLogListParams::default();
     query.actor_type = params.actor_type.map(|s| s.to_string());
@@ -364,7 +365,8 @@ pub async fn list_system(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let mut query = AuditLogListParams::default();
     query.actor_type = params.actor_type.map(|s| s.to_string());

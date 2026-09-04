@@ -202,7 +202,8 @@ pub async fn trigger(params: TriggerParams<'_>) -> Result<TriggerUpdateResponse>
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let release_info = if params.release_tag.is_some() || params.release_url.is_some() {
         Some(ReleaseInfoRequest {

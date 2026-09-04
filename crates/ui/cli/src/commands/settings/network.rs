@@ -101,7 +101,7 @@ pub async fn network_show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NetworkSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_network_settings().await.context_to()
 }
 
@@ -112,7 +112,8 @@ pub async fn network_update(params: NetworkUpdateParams<'_>) -> Result<NetworkSe
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = UpdateNetworkSettingsRequest {
         trusted_proxies: params.trusted_proxies,
         real_ip_header: params.real_ip_header,

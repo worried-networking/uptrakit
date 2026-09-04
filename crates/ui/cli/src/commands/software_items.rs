@@ -536,7 +536,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<SoftwareIt
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let list_params = ListSoftwareItemsParams {
         page: params.page,
         per_page: params.per_page,
@@ -556,7 +557,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<SoftwareItemDetailResponse> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.get_software_item(params.id).await.context_to()
 }
 
@@ -566,7 +568,8 @@ pub async fn create(params: CreateParams<'_>) -> Result<SoftwareItemResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateSoftwareItemRequest {
         name: params.name,
         featured: params.featured.unwrap_or(true),
@@ -581,7 +584,8 @@ pub async fn update(params: UpdateParams<'_>) -> Result<SoftwareItemResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let icon_url = if params.clear_icon_url {
         IconUrlPatch::Clear
     } else if let Some(url) = params.icon_url {
@@ -606,7 +610,8 @@ pub async fn delete(params: DeleteParams<'_>) -> Result<DeletedOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.delete_software_item(params.id).await.context_to()?;
     Ok(DeletedOutput {
         message: format!("Software item {} deleted.", params.id),
@@ -619,7 +624,8 @@ pub async fn approve(params: ApproveParams<'_>) -> Result<SoftwareItemResponse> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.approve_software_item(params.id).await.context_to()
 }
 
@@ -629,7 +635,8 @@ pub async fn assign(params: AssignParams<'_>) -> Result<SoftwareItemDetailRespon
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     // Build a role assignment for each of the three lifecycle roles using the
     // same plugin config and package identifier. Users who need finer-grained
     // per-role configuration can use the HTTP API directly.
@@ -665,7 +672,8 @@ pub async fn unassign(params: UnassignParams<'_>) -> Result<DeletedOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     if params.ignore {
         client
             .unassign_host_with_ignore(params.id, params.host_id)
@@ -695,7 +703,8 @@ pub async fn update_latest(params: UpdateLatestParams<'_>) -> Result<TriggerUpda
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let detail = client.get_software_item(params.id).await.context_to()?;
 
@@ -736,7 +745,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),

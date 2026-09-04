@@ -320,7 +320,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<HostTagRes
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let query = ListHostTagsQuery {
         page: params.page,
         per_page: params.per_page,
@@ -336,7 +337,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<HostTagResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.get_host_tag(params.id).await.context_to()
 }
 
@@ -347,7 +349,8 @@ pub async fn create(params: CreateParams<'_>) -> Result<HostTagResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateHostTagRequest {
         name: params.name,
         color: params.color,
@@ -363,7 +366,8 @@ pub async fn update(params: UpdateParams<'_>) -> Result<HostTagResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let description = if params.clear_description {
         Some(serde_json::Value::Null)
     } else {
@@ -384,7 +388,8 @@ pub async fn delete(params: DeleteParams<'_>) -> Result<HostMessageResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.delete_host_tag(params.id).await.context_to()?;
     Ok(HostMessageResponse {
         message: "Host tag deleted.".to_string(),
@@ -398,7 +403,8 @@ pub async fn set_tags(params: SetParams<'_>) -> Result<Vec<HostTagSummary>> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = SetHostTagsRequest {
         tag_ids: params.tag_ids,
     };
@@ -417,7 +423,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),

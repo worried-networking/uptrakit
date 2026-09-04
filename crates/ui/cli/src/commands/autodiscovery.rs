@@ -179,7 +179,8 @@ pub async fn ignores_list(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let list_params = ListIgnoresParams {
         page: params.page,
         per_page: params.per_page,
@@ -196,7 +197,8 @@ pub async fn ignores_create(params: IgnoresCreateParams<'_>) -> Result<SoftwareI
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateSoftwareIgnoreRequest {
         name: params.name,
         host_id: None,
@@ -210,7 +212,8 @@ pub async fn ignores_delete(params: IgnoresDeleteParams<'_>) -> Result<DeletedOu
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .delete_software_ignore(params.id)
         .await
@@ -229,7 +232,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),

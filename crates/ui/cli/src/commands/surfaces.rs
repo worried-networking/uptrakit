@@ -316,7 +316,8 @@ pub async fn list(params: ListParams<'_>) -> Result<Vec<SurfaceResponse>> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .list_surfaces(params.slot.as_deref(), params.page.as_deref())
         .await
@@ -329,7 +330,8 @@ pub async fn providers(params: ProvidersParams<'_>) -> Result<Vec<SurfaceProvide
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .list_surface_providers(&params.surface_id)
         .await
@@ -342,7 +344,8 @@ pub async fn read(params: ReadParams<'_>) -> Result<SurfaceReadResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.read_surface(&params.surface_id).await.context_to()
 }
 
@@ -352,7 +355,8 @@ pub async fn invoke(params: InvokeParams<'_>) -> Result<InvokeOutput> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let surface = client.read_surface(&params.surface_id).await.context_to()?;
     let interaction = select_interaction(&surface, &params.interaction_id, params.method)?;
     if surface.descriptor.targeting == Targeting::Targeted && params.target_provider_id.is_none() {
@@ -404,7 +408,7 @@ pub async fn dynamic_invoke(
         })?
         .to_string();
 
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let surface = client.read_surface(&surface_id).await.context_to()?;
 
     // Pre-resolve (not arg-union, see Task 1b): clap subcommands must be

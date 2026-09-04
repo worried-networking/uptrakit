@@ -24,7 +24,8 @@ pub async fn execute(params: ExecuteParams<'_>) -> Result<()> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let method = params.method;
     let data = params.data;
     let format = params.format;

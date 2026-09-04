@@ -44,7 +44,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 uptrakit-openapi-client = { workspace = true, features = ["mock"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 serde_json = { workspace = true }
 base64 = { workspace = true }
 rcgen = { workspace = true }

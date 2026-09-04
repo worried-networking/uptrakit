@@ -43,7 +43,7 @@ impl TailResult {
 /// closes. Ctrl+C detaches without aborting the update.
 pub async fn tail(params: TailParams<'_>) -> Result<TailResult> {
     // For SSE we don't want a request timeout — the connection is long-lived.
-    let client = authenticated_client(params.server, params.token, params.insecure, None)?;
+    let client = authenticated_client(params.server, params.token, params.insecure, None).await?;
 
     eprintln!("Tailing update output for {} ...", params.update_history_id);
 

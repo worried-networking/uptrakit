@@ -361,7 +361,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                 ca_trust(&ctx.dirs, ctx.server.as_deref(), tofu).await?;
             }
             CaCommands::Status => {
-                ca_status(&ctx.dirs)?;
+                ca_status(&ctx.dirs).await?;
             }
             CaCommands::Forget => {
                 ca_forget(&ctx.dirs).await?;
@@ -531,7 +531,7 @@ pub async fn login(
     insecure: bool,
     tofu: Option<String>,
 ) -> Result<()> {
-    let mut config = load_config(dirs)?;
+    let mut config = load_config(dirs).await?;
     use std::io::IsTerminal as _;
 
     let stored_server = crate::client::default_profile_server_and_ca(&config).0;
@@ -588,7 +588,7 @@ pub async fn login(
         tofu
     };
 
-    let creds = load_credentials(dirs)?;
+    let creds = load_credentials(dirs).await?;
     let name = profile_name_for_server(&config, &creds, &server)?;
 
     if let Some(raw) = effective_tofu {
@@ -720,7 +720,7 @@ async fn poll_for_token(
                 config.default_profile = Some(name.clone());
                 save_config(dirs, config).await?;
 
-                let mut creds = load_credentials(dirs)?;
+                let mut creds = load_credentials(dirs).await?;
                 creds.tokens.insert(
                     name.clone(),
                     ProfileCredential::new(SecretString::new(resp.access_token)),
@@ -800,9 +800,10 @@ pub async fn status(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AuthStatusOutput> {
-    let config = load_config(dirs)?;
+    let config = load_config(dirs).await?;
     let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
+    let (server, token) =
+        resolve_server_and_token_with(dirs, server_override, token_override).await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -851,9 +852,10 @@ pub async fn token_create(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenCreateOutput> {
-    let config = load_config(dirs)?;
+    let config = load_config(dirs).await?;
     let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
+    let (server, token) =
+        resolve_server_and_token_with(dirs, server_override, token_override).await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -887,9 +889,10 @@ pub async fn token_list(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenListOutput> {
-    let config = load_config(dirs)?;
+    let config = load_config(dirs).await?;
     let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
+    let (server, token) =
+        resolve_server_and_token_with(dirs, server_override, token_override).await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -931,9 +934,10 @@ pub async fn token_revoke(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenRevokeOutput> {
-    let config = load_config(dirs)?;
+    let config = load_config(dirs).await?;
     let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) = resolve_server_and_token_with(dirs, server_override, token_override)?;
+    let (server, token) =
+        resolve_server_and_token_with(dirs, server_override, token_override).await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -957,7 +961,7 @@ pub async fn ca_trust(
     server_override: Option<&str>,
     tofu: Option<String>,
 ) -> Result<()> {
-    let mut config = load_config(dirs)?;
+    let mut config = load_config(dirs).await?;
     let (stored_server, _stored_ca_pem) = crate::client::default_profile_server_and_ca(&config);
 
     let server = server_override
@@ -976,7 +980,7 @@ pub async fn ca_trust(
         Some(s) => Some(parse_fingerprint(&s)?),
     };
 
-    let creds = load_credentials(dirs)?;
+    let creds = load_credentials(dirs).await?;
     let name = profile_name_for_server(&config, &creds, &server)?;
     let profile_entry = config
         .profiles
@@ -987,8 +991,8 @@ pub async fn ca_trust(
 }
 
 /// `auth ca status` — print stored CA fingerprint or "system roots".
-pub fn ca_status(dirs: &AppDirs) -> Result<()> {
-    let config = load_config(dirs)?;
+pub async fn ca_status(dirs: &AppDirs) -> Result<()> {
+    let config = load_config(dirs).await?;
     let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
     match &ca_pem {
         None => println!("CA trust:    system roots"),
@@ -1002,7 +1006,7 @@ pub fn ca_status(dirs: &AppDirs) -> Result<()> {
 
 /// `auth ca forget` — clear stored CA trust, revert to system roots.
 pub async fn ca_forget(dirs: &AppDirs) -> Result<()> {
-    let mut config = load_config(dirs)?;
+    let mut config = load_config(dirs).await?;
     if let Some(name) = config.default_profile.clone()
         && let Some(profile) = config.profiles.get_mut(&name)
     {

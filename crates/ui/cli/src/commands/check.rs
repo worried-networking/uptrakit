@@ -98,7 +98,8 @@ pub async fn all(params: AllParams<'_>) -> Result<TriggerScheduledTaskResponse> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     // Find the fetch_releases scheduler task.
     let tasks = client.list_scheduled_tasks().await.context_to()?;
@@ -126,7 +127,8 @@ pub async fn item(params: ItemParams<'_>) -> Result<TriggerVersionCheckResponse>
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     match params.host_id {
         Some(hid) => client

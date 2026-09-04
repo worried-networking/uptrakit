@@ -284,7 +284,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<SystemServ
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let query = ListSystemServicesQuery {
         capability: params.capability.map(|s| s.to_string()),
         status: params
@@ -306,7 +307,7 @@ pub async fn show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_system_service(id).await.context_to()
 }
 
@@ -320,7 +321,7 @@ pub async fn update(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateSystemServiceRequest {
         ping_interval_seconds: ping_interval,
         cert_lifetime_hours,
@@ -336,7 +337,7 @@ pub async fn approve(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.approve_system_service(id).await.context_to()
 }
 
@@ -348,7 +349,7 @@ pub async fn reject(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.reject_system_service(id).await.context_to()
 }
 
@@ -360,7 +361,7 @@ pub async fn remove(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<MessageResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.remove_system_service(id).await.context_to()?;
     Ok(MessageResponse {
         message: "System service deactivated.".to_string(),
@@ -376,7 +377,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),

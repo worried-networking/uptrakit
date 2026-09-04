@@ -41,7 +41,7 @@ pub async fn provider_github_show(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<GitHubProviderSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     client.get_github_provider_settings().await.context_to()
 }
 
@@ -53,7 +53,7 @@ pub async fn provider_github_set(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<GitHubProviderSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateGitHubProviderSettingsRequest {
         auth_token,
         api_base_url,
@@ -70,7 +70,7 @@ pub async fn provider_github_clear(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<GitHubProviderSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = UpdateGitHubProviderSettingsRequest {
         auth_token: Some(String::new()),
         api_base_url: Some(String::new()),

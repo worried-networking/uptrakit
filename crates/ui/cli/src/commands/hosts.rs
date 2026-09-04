@@ -334,7 +334,8 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<HostRespon
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let pagination = PaginationParams {
         page: params.page,
         per_page: params.per_page,
@@ -349,7 +350,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<HostResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.get_host(params.id).await.context_to()
 }
 
@@ -359,7 +361,8 @@ pub async fn update(params: UpdateParams<'_>) -> Result<HostResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = UpdateHostRequest {
         friendly_name: params.friendly_name,
     };
@@ -372,7 +375,8 @@ pub async fn deactivate(params: DeactivateParams<'_>) -> Result<HostMessageRespo
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.deactivate_host(params.id).await.context_to()?;
     Ok(HostMessageResponse {
         message: "Host deactivated.".to_string(),
@@ -385,7 +389,8 @@ pub async fn discover(params: DiscoverParams<'_>) -> Result<TriggerDiscoveryResp
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.discover_host(params.id).await.context_to()
 }
 
@@ -398,7 +403,7 @@ pub async fn batch(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout)?;
+    let client = authenticated_client(server, token, insecure, request_timeout).await?;
     let req = BatchActionRequest {
         action: action.to_string(),
         ids: ids.to_vec(),

@@ -280,7 +280,8 @@ pub async fn trigger_host_batch(params: HostBatchParams<'_>) -> Result<BatchUpda
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let exclude = if params.exclude.is_empty() {
         None
@@ -306,7 +307,8 @@ pub async fn trigger_item_batch(params: ItemBatchParams<'_>) -> Result<BatchUpda
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let host_ids = if params.host_ids.is_empty() {
         None
@@ -334,7 +336,8 @@ pub async fn list_batches(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     let query = UpdateBatchListQuery {
         status: params.status.map(str::to_string),
@@ -352,7 +355,8 @@ pub async fn show_batch(params: ShowBatchParams<'_>) -> Result<UpdateBatchDetail
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
 
     client.get_update_batch(params.batch_id).await.context_to()
 }
@@ -363,7 +367,7 @@ pub async fn show_batch(params: ShowBatchParams<'_>) -> Result<UpdateBatchDetail
 /// Ctrl+C detaches without affecting the batch.
 pub async fn follow_batch(params: FollowBatchParams<'_>) -> Result<FollowResult> {
     // SSE connections are long-lived — no request timeout.
-    let client = authenticated_client(params.server, params.token, params.insecure, None)?;
+    let client = authenticated_client(params.server, params.token, params.insecure, None).await?;
 
     eprintln!("Following batch progress for {} ...", params.batch_id);
 

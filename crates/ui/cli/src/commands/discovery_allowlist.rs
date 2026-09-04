@@ -189,7 +189,8 @@ pub async fn tenant_list(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.list_discovery_allowlist().await.context_to()
 }
 
@@ -200,7 +201,8 @@ pub async fn tenant_add(params: AddTenantParams<'_>) -> Result<TenantDiscoveryAl
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateDiscoveryAllowlistEntryRequest {
         plugin_type: params.plugin_type,
     };
@@ -217,7 +219,8 @@ pub async fn tenant_remove(params: RemoveTenantParams<'_>) -> Result<DeletedOutp
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .remove_discovery_allowlist_entry(params.id)
         .await
@@ -234,7 +237,8 @@ pub async fn host_list(params: ListHostParams<'_>) -> Result<Vec<HostDiscoveryAl
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .list_host_discovery_allowlist(params.host_id)
         .await
@@ -248,7 +252,8 @@ pub async fn host_add(params: AddHostParams<'_>) -> Result<HostDiscoveryAllowlis
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateDiscoveryAllowlistEntryRequest {
         plugin_type: params.plugin_type,
     };
@@ -265,7 +270,8 @@ pub async fn host_remove(params: RemoveHostParams<'_>) -> Result<DeletedOutput> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .remove_host_discovery_allowlist_entry(params.host_id, params.entry_id)
         .await

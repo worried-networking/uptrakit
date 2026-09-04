@@ -200,7 +200,8 @@ pub async fn list(params: ListParams<'_>) -> Result<Vec<ScheduledTaskResponse>> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.list_scheduled_tasks().await.context_to()
 }
 
@@ -211,7 +212,8 @@ pub async fn show(params: ShowParams<'_>) -> Result<ScheduledTaskResponse> {
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.get_scheduled_task(params.id).await.context_to()
 }
 
@@ -222,7 +224,8 @@ pub async fn trigger(params: TriggerParams<'_>) -> Result<TriggerScheduledTaskRe
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.trigger_scheduled_task(params.id).await.context_to()
 }
 

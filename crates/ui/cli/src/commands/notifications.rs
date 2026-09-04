@@ -636,7 +636,8 @@ pub async fn channel_list(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let pagination = PaginationParams {
         page: params.page,
         per_page: params.per_page,
@@ -654,7 +655,8 @@ pub async fn channel_get(params: ChannelGetParams<'_>) -> Result<NotificationCha
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .get_notification_channel(params.id)
         .await
@@ -670,7 +672,8 @@ pub async fn channel_create(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateNotificationChannelRequest {
         name: params.name,
         channel_type: params.channel_type,
@@ -690,7 +693,8 @@ pub async fn channel_update(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = UpdateNotificationChannelRequest {
         name: params.name,
         config: params
@@ -713,7 +717,8 @@ pub async fn channel_delete(params: ChannelDeleteParams<'_>) -> Result<DeletedOu
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .delete_notification_channel(params.id)
         .await
@@ -730,7 +735,8 @@ pub async fn channel_test(params: ChannelTestParams<'_>) -> Result<TestNotificat
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .test_notification_channel(params.id)
         .await
@@ -748,7 +754,8 @@ pub async fn rule_list(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let pagination = PaginationParams {
         page: params.page,
         per_page: params.per_page,
@@ -766,7 +773,8 @@ pub async fn rule_get(params: RuleGetParams<'_>) -> Result<NotificationRuleRespo
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client.get_notification_rule(params.id).await.context_to()
 }
 
@@ -777,7 +785,8 @@ pub async fn rule_create(params: RuleCreateParams<'_>) -> Result<NotificationRul
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = CreateNotificationRuleRequest {
         channel_id: params.channel_id,
         event_type: params.event_type,
@@ -796,7 +805,8 @@ pub async fn rule_update(params: RuleUpdateParams<'_>) -> Result<NotificationRul
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let req = UpdateNotificationRuleRequest {
         event_type: params.event_type,
         host_id: None,
@@ -817,7 +827,8 @@ pub async fn rule_delete(params: RuleDeleteParams<'_>) -> Result<DeletedOutput> 
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     client
         .delete_notification_rule(params.id)
         .await
@@ -838,7 +849,8 @@ pub async fn log_list(
         params.token,
         params.insecure,
         params.request_timeout,
-    )?;
+    )
+    .await?;
     let pagination = PaginationParams {
         page: params.page,
         per_page: params.per_page,

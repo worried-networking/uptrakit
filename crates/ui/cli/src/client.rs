@@ -43,13 +43,13 @@ fn default_profile_token(
 ///
 /// Priority: explicit override > stored default-profile value. Returns
 /// `CliError::NotLoggedIn` if either value is missing.
-pub fn resolve_server_and_token_with(
+pub async fn resolve_server_and_token_with(
     dirs: &AppDirs,
     server_override: Option<&str>,
     token_override: Option<&str>,
 ) -> Result<(String, String)> {
-    let config = load_config(dirs)?;
-    let creds = load_credentials(dirs)?;
+    let config = load_config(dirs).await?;
+    let creds = load_credentials(dirs).await?;
 
     let (stored_server, _stored_ca_pem) = default_profile_server_and_ca(&config);
     let stored_token = default_profile_token(&creds, &config);
@@ -75,12 +75,12 @@ pub fn resolve_server_and_token_with(
 ///
 /// Priority: explicit override > stored config/credentials. Returns
 /// `CliError::NotLoggedIn` if either value is missing.
-pub fn resolve_server_and_token(
+pub async fn resolve_server_and_token(
     server_override: Option<&str>,
     token_override: Option<&str>,
 ) -> Result<(String, String)> {
     let dirs = AppDirs::resolve("cli", None, None).context_to()?;
-    resolve_server_and_token_with(&dirs, server_override, token_override)
+    resolve_server_and_token_with(&dirs, server_override, token_override).await
 }
 
 /// Build an authenticated API client from a store loaded via the given
@@ -91,16 +91,16 @@ pub fn resolve_server_and_token(
 /// trust` succeed. When the connection fails and a custom CA is configured,
 /// a recovery hint is attached to the error pointing users toward
 /// `uptrakit auth ca trust` / `uptrakit auth ca forget`.
-pub fn authenticated_client_with(
+pub async fn authenticated_client_with(
     dirs: &AppDirs,
     server: Option<&str>,
     token: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UptrakitClient> {
-    let config = load_config(dirs)?;
+    let config = load_config(dirs).await?;
     let (_stored_server, ca_pem) = default_profile_server_and_ca(&config);
-    let (server, token) = resolve_server_and_token_with(dirs, server, token)?;
+    let (server, token) = resolve_server_and_token_with(dirs, server, token).await?;
 
     UptrakitClient::new(
         &server,
@@ -128,14 +128,14 @@ pub fn authenticated_client_with(
 /// // SHIM(cli-auth-profiles Plan 2): resolves `AppDirs` internally and
 /// delegates to [`authenticated_client_with`]; Plan 2 threads a caller-
 /// supplied handle through every call site instead.
-pub fn authenticated_client(
+pub async fn authenticated_client(
     server: Option<&str>,
     token: Option<&str>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UptrakitClient> {
     let dirs = AppDirs::resolve("cli", None, None).context_to()?;
-    authenticated_client_with(&dirs, server, token, insecure, request_timeout)
+    authenticated_client_with(&dirs, server, token, insecure, request_timeout).await
 }
 
 #[cfg(test)]
@@ -150,10 +150,12 @@ mod tests {
         (config_dir, state_dir, dirs)
     }
 
-    #[test]
-    fn resolve_server_and_token_with_returns_not_logged_in_when_both_absent() {
+    #[tokio::test]
+    async fn resolve_server_and_token_with_returns_not_logged_in_when_both_absent() {
         let (_cfg, _state, dirs) = temp_dirs();
-        resolve_server_and_token_with(&dirs, None, None).unwrap_err();
+        resolve_server_and_token_with(&dirs, None, None)
+            .await
+            .unwrap_err();
     }
 
     #[tokio::test]
@@ -182,7 +184,9 @@ mod tests {
             .await
             .expect("save credentials");
 
-        let (server, token) = resolve_server_and_token_with(&dirs, None, None).expect("ok");
+        let (server, token) = resolve_server_and_token_with(&dirs, None, None)
+            .await
+            .expect("ok");
         assert_eq!(server, "https://stored.example.com");
         assert_eq!(token, "stored-tok");
     }
@@ -218,6 +222,7 @@ mod tests {
             Some("https://override.example.com"),
             Some("override-tok"),
         )
+        .await
         .expect("ok");
         assert_eq!(server, "https://override.example.com");
         assert_eq!(token, "override-tok");
@@ -227,11 +232,12 @@ mod tests {
     /// overrides masked whatever the operator's real on-disk config held.
     /// With an explicit temp handle, it now genuinely proves override
     /// precedence in isolation from any real directory.
-    #[test]
-    fn resolve_server_and_token_uses_overrides() {
+    #[tokio::test]
+    async fn resolve_server_and_token_uses_overrides() {
         let (_cfg, _state, dirs) = temp_dirs();
         let (server, token) =
             resolve_server_and_token_with(&dirs, Some("https://example.com"), Some("tok"))
+                .await
                 .expect("ok");
         assert_eq!(server, "https://example.com");
         assert_eq!(token, "tok");
