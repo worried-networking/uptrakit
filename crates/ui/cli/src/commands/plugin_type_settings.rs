@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::commands::settings::DeletedOutput;
 use crate::error::{CliError, Result};
@@ -34,8 +34,11 @@ pub async fn dispatch(command: PluginTypeSettingsCommands, ctx: &CliContext) -> 
     match command {
         PluginTypeSettingsCommands::List => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -45,8 +48,11 @@ pub async fn dispatch(command: PluginTypeSettingsCommands, ctx: &CliContext) -> 
         PluginTypeSettingsCommands::Show { plugin_type } => {
             let resp = show(ShowParams {
                 plugin_type: &plugin_type,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -62,8 +68,11 @@ pub async fn dispatch(command: PluginTypeSettingsCommands, ctx: &CliContext) -> 
             let resp = set(SetParams {
                 plugin_type: &plugin_type,
                 config,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -73,8 +82,11 @@ pub async fn dispatch(command: PluginTypeSettingsCommands, ctx: &CliContext) -> 
         PluginTypeSettingsCommands::Reset { plugin_type } => {
             let resp = reset(ResetParams {
                 plugin_type: &plugin_type,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -128,16 +140,22 @@ impl HumanOutput for PluginTypeSettingsResponse {
 // ── Params ───────────────────────────────────────────────────────────────────
 
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ShowParams<'a> {
     pub plugin_type: &'a str,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -145,16 +163,22 @@ pub struct ShowParams<'a> {
 pub struct SetParams<'a> {
     pub plugin_type: &'a str,
     pub config: serde_json::Value,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ResetParams<'a> {
     pub plugin_type: &'a str,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -163,9 +187,12 @@ pub struct ResetParams<'a> {
 
 /// List all plugin-type-level settings.
 pub async fn list(params: ListParams<'_>) -> Result<Vec<PluginTypeSettingsResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -175,9 +202,12 @@ pub async fn list(params: ListParams<'_>) -> Result<Vec<PluginTypeSettingsRespon
 
 /// Get plugin-type-level settings for a specific plugin type.
 pub async fn show(params: ShowParams<'_>) -> Result<PluginTypeSettingsResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -190,9 +220,12 @@ pub async fn show(params: ShowParams<'_>) -> Result<PluginTypeSettingsResponse> 
 
 /// Create or update plugin-type-level settings for a specific plugin type.
 pub async fn set(params: SetParams<'_>) -> Result<PluginTypeSettingsResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -208,9 +241,12 @@ pub async fn set(params: SetParams<'_>) -> Result<PluginTypeSettingsResponse> {
 
 /// Delete plugin-type-level settings for a specific plugin type.
 pub async fn reset(params: ResetParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

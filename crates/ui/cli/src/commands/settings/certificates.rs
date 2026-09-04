@@ -1,4 +1,5 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
+use crate::commands::ProfileSelection;
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -47,28 +48,56 @@ impl HumanOutput for AgentCertificateSettingsResponse {
 
 /// Show agent certificate settings.
 pub async fn certificates_show(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AgentCertificateSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_agent_certificate_settings().await.context_to()
+}
+
+/// Parameters for [`certificates_update`].
+pub struct CertificatesUpdateParams<'a> {
+    pub lifetime_hours: Option<u32>,
+    pub renewal_window_hours: Option<u16>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
 }
 
 /// Update agent certificate settings.
 pub async fn certificates_update(
-    lifetime_hours: Option<u32>,
-    renewal_window_hours: Option<u16>,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
+    params: CertificatesUpdateParams<'_>,
 ) -> Result<AgentCertificateSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = UpdateAgentCertificateSettingsRequest {
-        lifetime_hours,
-        renewal_window_hours,
+        lifetime_hours: params.lifetime_hours,
+        renewal_window_hours: params.renewal_window_hours,
     };
     client
         .update_agent_certificate_settings(&req)

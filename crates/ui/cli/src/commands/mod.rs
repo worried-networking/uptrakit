@@ -45,6 +45,15 @@ pub struct CliContext {
     pub dirs: AppDirs,
 }
 
+/// Bundles the raw `--profile` selection with its [`GlobalOrigins`]
+/// provenance into a single parameter, keeping call sites that already
+/// carry several other parameters under the `clippy::too_many_arguments`
+/// threshold.
+pub struct ProfileSelection<'a> {
+    pub profile: Option<&'a str>,
+    pub origins: GlobalOrigins,
+}
+
 /// Resolve `--ca-pem` (inline string) or `--ca-pem-file` (file path) into a single
 /// `Option<String>`. Clap's `conflicts_with` ensures at most one is provided.
 pub fn resolve_ca_pem(

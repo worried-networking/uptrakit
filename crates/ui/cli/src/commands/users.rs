@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
@@ -59,8 +59,11 @@ pub async fn dispatch_users(command: UsersCommands, ctx: &CliContext) -> Result<
     match command {
         UsersCommands::List => {
             let resp = list(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -68,13 +71,16 @@ pub async fn dispatch_users(command: UsersCommands, ctx: &CliContext) -> Result<
             crate::output::print_output(ctx.format, &resp)?;
         }
         UsersCommands::Show { id } => {
-            let resp = show(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = show(ShowParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -84,49 +90,61 @@ pub async fn dispatch_users(command: UsersCommands, ctx: &CliContext) -> Result<
             names,
         } => {
             let resp = if let Some(names) = names {
-                set_roles_by_names(
-                    &id,
-                    &names,
-                    ctx.server.as_deref(),
-                    ctx.token.as_deref(),
-                    ctx.insecure,
-                    ctx.request_timeout,
-                )
+                set_roles_by_names(SetRolesByNamesParams {
+                    id: &id,
+                    names: &names,
+                    dirs: &ctx.dirs,
+                    server: ctx.server.as_deref(),
+                    token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                    insecure: ctx.insecure,
+                    request_timeout: ctx.request_timeout,
+                })
                 .await?
             } else {
-                set_roles(
-                    &id,
-                    &role_ids,
-                    ctx.server.as_deref(),
-                    ctx.token.as_deref(),
-                    ctx.insecure,
-                    ctx.request_timeout,
-                )
+                set_roles(SetRolesParams {
+                    id: &id,
+                    role_ids: &role_ids,
+                    dirs: &ctx.dirs,
+                    server: ctx.server.as_deref(),
+                    token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                    insecure: ctx.insecure,
+                    request_timeout: ctx.request_timeout,
+                })
                 .await?
             };
             crate::output::print_output(ctx.format, &resp)?;
         }
         UsersCommands::Activate { id } => {
-            let resp = set_active(
-                &id,
-                true,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = set_active(SetActiveParams {
+                id: &id,
+                is_active: true,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         UsersCommands::Deactivate { id } => {
-            let resp = set_active(
-                &id,
-                false,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = set_active(SetActiveParams {
+                id: &id,
+                is_active: false,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -138,8 +156,11 @@ pub async fn dispatch_roles(command: RolesCommands, ctx: &CliContext) -> Result<
     match command {
         RolesCommands::List => {
             let resp = list_roles(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -147,13 +168,16 @@ pub async fn dispatch_roles(command: RolesCommands, ctx: &CliContext) -> Result<
             crate::output::print_output(ctx.format, &resp)?;
         }
         RolesCommands::Show { id } => {
-            let resp = show_role(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = show_role(ShowRoleParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -260,58 +284,117 @@ impl HumanOutput for RoleResponse {
 
 /// List all users with roles.
 pub async fn list(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<Vec<UserWithRolesResponse>> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.list_users().await.context_to()
 }
 
+/// Parameters for [`show`].
+pub struct ShowParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Show details for a single user.
-pub async fn show(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.get_user(id).await.context_to()
+pub async fn show(params: ShowParams<'_>) -> Result<UserWithRolesResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.get_user(params.id).await.context_to()
+}
+
+/// Parameters for [`set_roles`].
+pub struct SetRolesParams<'a> {
+    pub id: &'a Uuid,
+    pub role_ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
 }
 
 /// Replace a user's roles.
-pub async fn set_roles(
-    id: &Uuid,
-    role_ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn set_roles(params: SetRolesParams<'_>) -> Result<UserWithRolesResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = UpdateUserRolesRequest {
-        role_ids: role_ids.to_vec(),
+        role_ids: params.role_ids.to_vec(),
     };
-    client.update_user_roles(id, &req).await.context_to()
+    client.update_user_roles(params.id, &req).await.context_to()
+}
+
+/// Parameters for [`set_roles_by_names`].
+pub struct SetRolesByNamesParams<'a> {
+    pub id: &'a Uuid,
+    pub names: &'a [String],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
 }
 
 /// Resolve role names to ids via the roles list, then replace the user's
 /// roles through the same `update_user_roles` path as the UUID form.
 pub async fn set_roles_by_names(
-    id: &Uuid,
-    names: &[String],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
+    params: SetRolesByNamesParams<'_>,
 ) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let roles = client.list_roles().await.context_to()?;
-    let mut role_ids = Vec::with_capacity(names.len());
+    let mut role_ids = Vec::with_capacity(params.names.len());
     let mut unknown = Vec::new();
-    for name in names {
+    for name in params.names {
         match roles.iter().find(|role| &role.name == name) {
             Some(role) => role_ids.push(role.id),
             None => unknown.push(name.clone()),
@@ -324,44 +407,91 @@ pub async fn set_roles_by_names(
         ))));
     }
     let req = UpdateUserRolesRequest { role_ids };
-    client.update_user_roles(id, &req).await.context_to()
+    client.update_user_roles(params.id, &req).await.context_to()
+}
+
+/// Parameters for [`set_active`].
+pub struct SetActiveParams<'a> {
+    pub id: &'a Uuid,
+    pub is_active: bool,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
 }
 
 /// Activate or deactivate a user.
-pub async fn set_active(
-    id: &Uuid,
-    is_active: bool,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<UserWithRolesResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    let req = UpdateUserActiveRequest { is_active };
-    client.update_user_active(id, &req).await.context_to()
+pub async fn set_active(params: SetActiveParams<'_>) -> Result<UserWithRolesResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    let req = UpdateUserActiveRequest {
+        is_active: params.is_active,
+    };
+    client
+        .update_user_active(params.id, &req)
+        .await
+        .context_to()
 }
 
 /// List all roles.
 pub async fn list_roles(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<Vec<RoleResponse>> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.list_roles().await.context_to()
 }
 
+/// Parameters for [`show_role`].
+pub struct ShowRoleParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Show details for a single role.
-pub async fn show_role(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<RoleResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.get_role(id).await.context_to()
+pub async fn show_role(params: ShowRoleParams<'_>) -> Result<RoleResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.get_role(params.id).await.context_to()
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

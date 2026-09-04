@@ -1,9 +1,9 @@
 // TODO: cover slow_down / access_denied / verification_uri_complete flows via mock server once the harness lands
 use crate::client::{UptrakitClient, resolve_server_and_token_with};
-use crate::commands::CliContext;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
-use crate::profile::{ProfileName, derive_host_form_name};
+use crate::profile::{GlobalOrigins, ProfileName, derive_host_form_name};
 use crate::store::{
     Config, Credentials, ProfileConfig, ProfileCredential, load_config, load_credentials,
     save_config, save_credentials,
@@ -313,6 +313,8 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                 &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -326,6 +328,10 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     &name,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ProfileSelection {
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
+                    },
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -337,6 +343,8 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -349,6 +357,10 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     &id,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ProfileSelection {
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
+                    },
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -797,13 +809,20 @@ pub async fn status(
     dirs: &AppDirs,
     server_override: Option<&str>,
     token_override: Option<&str>,
+    profile: Option<&str>,
+    origins: GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AuthStatusOutput> {
+    // NOTE: the fingerprint below is intentionally read from the default
+    // profile's stored pin (not the resolver's `ca_pem`) — carrying full
+    // profile-aware fingerprint reporting is deferred to a later task.
     let config = load_config(dirs).await?;
-    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) =
-        resolve_server_and_token_with(dirs, server_override, token_override).await?;
+    let (_stored_server, default_ca_pem) = crate::client::default_profile_server_and_ca(&config);
+
+    let (server, token, ca_pem) =
+        resolve_server_and_token_with(dirs, server_override, token_override, profile, origins)
+            .await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -821,7 +840,7 @@ pub async fn status(
     let ca_fingerprint = if insecure {
         None
     } else {
-        match ca_pem.as_deref() {
+        match default_ca_pem.as_deref() {
             None => None,
             Some(pem) => Some(pem_fingerprint(pem).map_err(|e| {
                 e.attach(
@@ -849,13 +868,18 @@ pub async fn token_create(
     name: &str,
     server_override: Option<&str>,
     token_override: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenCreateOutput> {
-    let config = load_config(dirs).await?;
-    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) =
-        resolve_server_and_token_with(dirs, server_override, token_override).await?;
+    let (server, token, ca_pem) = resolve_server_and_token_with(
+        dirs,
+        server_override,
+        token_override,
+        selection.profile,
+        selection.origins,
+    )
+    .await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -886,13 +910,14 @@ pub async fn token_list(
     dirs: &AppDirs,
     server_override: Option<&str>,
     token_override: Option<&str>,
+    profile: Option<&str>,
+    origins: GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenListOutput> {
-    let config = load_config(dirs).await?;
-    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) =
-        resolve_server_and_token_with(dirs, server_override, token_override).await?;
+    let (server, token, ca_pem) =
+        resolve_server_and_token_with(dirs, server_override, token_override, profile, origins)
+            .await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),
@@ -931,13 +956,18 @@ pub async fn token_revoke(
     id: &Uuid,
     server_override: Option<&str>,
     token_override: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenRevokeOutput> {
-    let config = load_config(dirs).await?;
-    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    let (server, token) =
-        resolve_server_and_token_with(dirs, server_override, token_override).await?;
+    let (server, token, ca_pem) = resolve_server_and_token_with(
+        dirs,
+        server_override,
+        token_override,
+        selection.profile,
+        selection.origins,
+    )
+    .await?;
     let client = UptrakitClient::new(
         &server,
         Some(&token),

@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -24,8 +24,11 @@ pub async fn dispatch(command: CheckCommands, ctx: &CliContext) -> Result<()> {
     match command {
         CheckCommands::All => {
             let resp = all(AllParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -36,8 +39,11 @@ pub async fn dispatch(command: CheckCommands, ctx: &CliContext) -> Result<()> {
             let resp = item(ItemParams {
                 item_id: &item_id,
                 host_id: host.as_ref(),
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -73,8 +79,11 @@ impl HumanOutput for TriggerVersionCheckResponse {
 
 /// Parameters for triggering a bulk version check.
 pub struct AllParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -83,8 +92,11 @@ pub struct AllParams<'a> {
 pub struct ItemParams<'a> {
     pub item_id: &'a Uuid,
     pub host_id: Option<&'a Uuid>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -93,9 +105,12 @@ pub struct ItemParams<'a> {
 
 /// Trigger a bulk release fetch by finding and triggering the `fetch_releases` scheduler task.
 pub async fn all(params: AllParams<'_>) -> Result<TriggerScheduledTaskResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -122,9 +137,12 @@ pub async fn all(params: AllParams<'_>) -> Result<TriggerScheduledTaskResponse> 
 
 /// Trigger a version check for a specific software item.
 pub async fn item(params: ItemParams<'_>) -> Result<TriggerVersionCheckResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

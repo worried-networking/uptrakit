@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -119,8 +119,11 @@ pub async fn dispatch(command: AuditLogsCommands, ctx: &CliContext) -> Result<()
             per_page,
         } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 actor_type: actor_type.as_deref(),
@@ -155,8 +158,11 @@ pub async fn dispatch(command: AuditLogsCommands, ctx: &CliContext) -> Result<()
                 per_page,
             } => {
                 let resp = list_system(ListParams {
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                     actor_type: actor_type.as_deref(),
@@ -309,8 +315,11 @@ impl HumanOutput for PaginatedResponse<SystemAuditLogResponse> {
 
 /// Parameters for listing audit log entries (tenant or system).
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub actor_type: Option<&'a str>,
@@ -331,9 +340,12 @@ pub struct ListParams<'a> {
 
 /// List tenant-scoped audit log entries (paginated, with optional filters).
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<AuditLogResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -360,9 +372,12 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<AuditLogRe
 pub async fn list_system(
     params: ListParams<'_>,
 ) -> Result<PaginatedResponse<SystemAuditLogResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

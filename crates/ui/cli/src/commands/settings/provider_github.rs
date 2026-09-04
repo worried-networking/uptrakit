@@ -1,4 +1,5 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
+use crate::commands::ProfileSelection;
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -36,27 +37,55 @@ impl HumanOutput for GitHubProviderSettingsResponse {
 }
 
 pub async fn provider_github_show(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<GitHubProviderSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_github_provider_settings().await.context_to()
 }
 
+/// Parameters for [`provider_github_set`].
+pub struct ProviderGitHubSetParams<'a> {
+    pub auth_token: Option<String>,
+    pub api_base_url: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 pub async fn provider_github_set(
-    auth_token: Option<String>,
-    api_base_url: Option<String>,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
+    params: ProviderGitHubSetParams<'_>,
 ) -> Result<GitHubProviderSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = UpdateGitHubProviderSettingsRequest {
-        auth_token,
-        api_base_url,
+        auth_token: params.auth_token,
+        api_base_url: params.api_base_url,
     };
     client
         .update_github_provider_settings(&req)
@@ -65,12 +94,24 @@ pub async fn provider_github_set(
 }
 
 pub async fn provider_github_clear(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<GitHubProviderSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     let req = UpdateGitHubProviderSettingsRequest {
         auth_token: Some(String::new()),
         api_base_url: Some(String::new()),

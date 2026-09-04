@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -71,8 +71,11 @@ pub async fn dispatch(command: SurfacesCommands, ctx: &CliContext) -> Result<()>
             let resp = list(ListParams {
                 slot,
                 page,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -82,8 +85,11 @@ pub async fn dispatch(command: SurfacesCommands, ctx: &CliContext) -> Result<()>
         SurfacesCommands::Providers { surface_id } => {
             let resp = providers(ProvidersParams {
                 surface_id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -93,8 +99,11 @@ pub async fn dispatch(command: SurfacesCommands, ctx: &CliContext) -> Result<()>
         SurfacesCommands::Read { surface_id } => {
             let resp = read(ReadParams {
                 surface_id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -118,8 +127,11 @@ pub async fn dispatch(command: SurfacesCommands, ctx: &CliContext) -> Result<()>
                 method,
                 target_provider_id,
                 timeout_seconds,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -127,13 +139,16 @@ pub async fn dispatch(command: SurfacesCommands, ctx: &CliContext) -> Result<()>
             crate::output::print_output(ctx.format, &resp)?;
         }
         SurfacesCommands::Dynamic(args) => {
-            let resp = dynamic_invoke(
+            let resp = dynamic_invoke(DynamicInvokeParams {
                 args,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -272,24 +287,33 @@ fn typed_field_kind(field: &FormFieldDescriptor) -> std::result::Result<TypedFie
 pub struct ListParams<'a> {
     pub slot: Option<String>,
     pub page: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ProvidersParams<'a> {
     pub surface_id: String,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ReadParams<'a> {
     pub surface_id: String,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -304,16 +328,22 @@ pub struct InvokeParams<'a> {
     pub method: Option<InteractionHttpMethod>,
     pub target_provider_id: Option<String>,
     pub timeout_seconds: Option<u16>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub async fn list(params: ListParams<'_>) -> Result<Vec<SurfaceResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -325,9 +355,12 @@ pub async fn list(params: ListParams<'_>) -> Result<Vec<SurfaceResponse>> {
 }
 
 pub async fn providers(params: ProvidersParams<'_>) -> Result<Vec<SurfaceProviderInfo>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -339,9 +372,12 @@ pub async fn providers(params: ProvidersParams<'_>) -> Result<Vec<SurfaceProvide
 }
 
 pub async fn read(params: ReadParams<'_>) -> Result<SurfaceReadResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -350,9 +386,12 @@ pub async fn read(params: ReadParams<'_>) -> Result<SurfaceReadResponse> {
 }
 
 pub async fn invoke(params: InvokeParams<'_>) -> Result<InvokeOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -384,14 +423,31 @@ pub async fn invoke(params: InvokeParams<'_>) -> Result<InvokeOutput> {
     Ok(InvokeOutput(result))
 }
 
-pub async fn dynamic_invoke(
-    args: Vec<OsString>,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<InvokeOutput> {
+/// Parameters for [`dynamic_invoke`].
+pub struct DynamicInvokeParams<'a> {
+    pub args: Vec<OsString>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+pub async fn dynamic_invoke(params: DynamicInvokeParams<'_>) -> Result<InvokeOutput> {
     use crate::error::CliError;
+
+    let DynamicInvokeParams {
+        args,
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    } = params;
 
     let Some(first_arg) = args.first() else {
         return Err(report!(CliError::Other(
@@ -408,7 +464,16 @@ pub async fn dynamic_invoke(
         })?
         .to_string();
 
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     let surface = client.read_surface(&surface_id).await.context_to()?;
 
     // Pre-resolve (not arg-union, see Task 1b): clap subcommands must be

@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::commands::settings::DeletedOutput;
 use crate::error::Result;
@@ -29,8 +29,11 @@ pub async fn dispatch(command: DiscoveryAllowlistCommands, ctx: &CliContext) -> 
     match command {
         DiscoveryAllowlistCommands::List => {
             let resp = tenant_list(ListTenantParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -40,8 +43,11 @@ pub async fn dispatch(command: DiscoveryAllowlistCommands, ctx: &CliContext) -> 
         DiscoveryAllowlistCommands::Add { plugin_type } => {
             let resp = tenant_add(AddTenantParams {
                 plugin_type,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -51,8 +57,11 @@ pub async fn dispatch(command: DiscoveryAllowlistCommands, ctx: &CliContext) -> 
         DiscoveryAllowlistCommands::Remove { id } => {
             let resp = tenant_remove(RemoveTenantParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -130,32 +139,44 @@ impl HumanOutput for HostDiscoveryAllowlistEntry {
 // ── Params ───────────────────────────────────────────────────────────────────
 
 pub struct ListTenantParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct AddTenantParams<'a> {
     pub plugin_type: PluginTypeId,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct RemoveTenantParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ListHostParams<'a> {
     pub host_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -163,8 +184,11 @@ pub struct ListHostParams<'a> {
 pub struct AddHostParams<'a> {
     pub host_id: &'a Uuid,
     pub plugin_type: PluginTypeId,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -172,8 +196,11 @@ pub struct AddHostParams<'a> {
 pub struct RemoveHostParams<'a> {
     pub host_id: &'a Uuid,
     pub entry_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -184,9 +211,12 @@ pub struct RemoveHostParams<'a> {
 pub async fn tenant_list(
     params: ListTenantParams<'_>,
 ) -> Result<Vec<TenantDiscoveryAllowlistEntry>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -196,9 +226,12 @@ pub async fn tenant_list(
 
 /// Add a plugin type to the tenant-wide discovery allowlist.
 pub async fn tenant_add(params: AddTenantParams<'_>) -> Result<TenantDiscoveryAllowlistEntry> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -214,9 +247,12 @@ pub async fn tenant_add(params: AddTenantParams<'_>) -> Result<TenantDiscoveryAl
 
 /// Remove a tenant-wide discovery allowlist entry.
 pub async fn tenant_remove(params: RemoveTenantParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -232,9 +268,12 @@ pub async fn tenant_remove(params: RemoveTenantParams<'_>) -> Result<DeletedOutp
 
 /// List host-specific discovery allowlist entries.
 pub async fn host_list(params: ListHostParams<'_>) -> Result<Vec<HostDiscoveryAllowlistEntry>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -247,9 +286,12 @@ pub async fn host_list(params: ListHostParams<'_>) -> Result<Vec<HostDiscoveryAl
 
 /// Add a plugin type to a host's discovery allowlist.
 pub async fn host_add(params: AddHostParams<'_>) -> Result<HostDiscoveryAllowlistEntry> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -265,9 +307,12 @@ pub async fn host_add(params: AddHostParams<'_>) -> Result<HostDiscoveryAllowlis
 
 /// Remove a host-specific discovery allowlist entry.
 pub async fn host_remove(params: RemoveHostParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

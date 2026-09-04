@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -43,8 +43,11 @@ pub async fn dispatch(command: UpdateBatchesCommands, ctx: &CliContext) -> Resul
                 status: status.as_deref(),
                 page,
                 per_page,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -54,8 +57,11 @@ pub async fn dispatch(command: UpdateBatchesCommands, ctx: &CliContext) -> Resul
         UpdateBatchesCommands::Show { id } => {
             let resp = show_batch(ShowBatchParams {
                 batch_id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -65,8 +71,11 @@ pub async fn dispatch(command: UpdateBatchesCommands, ctx: &CliContext) -> Resul
         UpdateBatchesCommands::Follow { id } => {
             let result = follow_batch(FollowBatchParams {
                 batch_id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
             })
             .await?;
@@ -209,8 +218,11 @@ pub struct HostBatchParams<'a> {
     pub host_id: &'a Uuid,
     pub category: Option<&'a str>,
     pub exclude: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -219,8 +231,11 @@ pub struct ItemBatchParams<'a> {
     pub item_id: &'a Uuid,
     pub to_version: &'a str,
     pub host_ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -229,24 +244,33 @@ pub struct ListBatchParams<'a> {
     pub status: Option<&'a str>,
     pub page: Option<u64>,
     pub per_page: Option<u64>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ShowBatchParams<'a> {
     pub batch_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct FollowBatchParams<'a> {
     pub batch_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
 }
 
@@ -275,9 +299,12 @@ impl FollowResult {
 
 /// Trigger a host-wide batch update.
 pub async fn trigger_host_batch(params: HostBatchParams<'_>) -> Result<BatchUpdateResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -302,9 +329,12 @@ pub async fn trigger_host_batch(params: HostBatchParams<'_>) -> Result<BatchUpda
 
 /// Trigger an item-wide batch update.
 pub async fn trigger_item_batch(params: ItemBatchParams<'_>) -> Result<BatchUpdateResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -331,9 +361,12 @@ pub async fn trigger_item_batch(params: ItemBatchParams<'_>) -> Result<BatchUpda
 pub async fn list_batches(
     params: ListBatchParams<'_>,
 ) -> Result<PaginatedResponse<UpdateBatchSummaryResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -350,9 +383,12 @@ pub async fn list_batches(
 
 /// Show a single update batch with details.
 pub async fn show_batch(params: ShowBatchParams<'_>) -> Result<UpdateBatchDetailResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -367,7 +403,16 @@ pub async fn show_batch(params: ShowBatchParams<'_>) -> Result<UpdateBatchDetail
 /// Ctrl+C detaches without affecting the batch.
 pub async fn follow_batch(params: FollowBatchParams<'_>) -> Result<FollowResult> {
     // SSE connections are long-lived — no request timeout.
-    let client = authenticated_client(params.server, params.token, params.insecure, None).await?;
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        None,
+    )
+    .await?;
 
     eprintln!("Following batch progress for {} ...", params.batch_id);
 

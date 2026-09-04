@@ -1,6 +1,6 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
 use crate::commands::settings::DeletedOutput;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -107,8 +107,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
     match command {
         SoftwareItemsCommands::List { page, per_page } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 page,
                 per_page,
@@ -121,8 +124,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
         SoftwareItemsCommands::Show { id } => {
             let resp = show(ShowParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -138,8 +144,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
                 name,
                 featured,
                 icon_url,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -159,8 +168,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
                 featured,
                 icon_url,
                 clear_icon_url,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -170,8 +182,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
         SoftwareItemsCommands::Delete { id } => {
             let resp = delete(DeleteParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -181,8 +196,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
         SoftwareItemsCommands::Approve { id } => {
             let resp = approve(ApproveParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -200,8 +218,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
                 host_id: &host,
                 plugin_config_id: plugin_config.as_ref(),
                 package_identifier: package,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -213,8 +234,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
                 id: &id,
                 host_id: &host,
                 ignore,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -225,8 +249,11 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
             let resp = update_latest(UpdateLatestParams {
                 id: &id,
                 host_id: &host,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -234,14 +261,19 @@ pub async fn dispatch(command: SoftwareItemsCommands, ctx: &CliContext) -> Resul
             crate::output::print_output(ctx.format, &resp)?;
         }
         SoftwareItemsCommands::Batch { action, ids } => {
-            let resp = batch(
-                &action,
-                &ids,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = batch(BatchParams {
+                action: &action,
+                ids: &ids,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                selection: ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -440,8 +472,11 @@ impl HumanOutput for SoftwareItemResponse {
 
 /// Parameters for listing software items.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -452,8 +487,11 @@ pub struct ListParams<'a> {
 /// Parameters for showing a single software item.
 pub struct ShowParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -462,8 +500,11 @@ pub struct CreateParams<'a> {
     pub name: String,
     pub featured: Option<bool>,
     pub icon_url: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -474,24 +515,33 @@ pub struct UpdateParams<'a> {
     pub featured: Option<bool>,
     pub icon_url: Option<String>,
     pub clear_icon_url: bool,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct DeleteParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ApproveParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -501,8 +551,11 @@ pub struct AssignParams<'a> {
     pub host_id: &'a Uuid,
     pub plugin_config_id: Option<&'a Uuid>,
     pub package_identifier: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -511,8 +564,11 @@ pub struct UnassignParams<'a> {
     pub id: &'a Uuid,
     pub host_id: &'a Uuid,
     pub ignore: bool,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -521,8 +577,11 @@ pub struct UnassignParams<'a> {
 pub struct UpdateLatestParams<'a> {
     pub id: &'a Uuid,
     pub host_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -531,9 +590,12 @@ pub struct UpdateLatestParams<'a> {
 
 /// List all software items (paginated).
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<SoftwareItemResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -552,9 +614,12 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<SoftwareIt
 
 /// Show details for a single software item.
 pub async fn show(params: ShowParams<'_>) -> Result<SoftwareItemDetailResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -563,9 +628,12 @@ pub async fn show(params: ShowParams<'_>) -> Result<SoftwareItemDetailResponse> 
 }
 
 pub async fn create(params: CreateParams<'_>) -> Result<SoftwareItemResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -579,9 +647,12 @@ pub async fn create(params: CreateParams<'_>) -> Result<SoftwareItemResponse> {
 }
 
 pub async fn update(params: UpdateParams<'_>) -> Result<SoftwareItemResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -605,9 +676,12 @@ pub async fn update(params: UpdateParams<'_>) -> Result<SoftwareItemResponse> {
 }
 
 pub async fn delete(params: DeleteParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -619,9 +693,12 @@ pub async fn delete(params: DeleteParams<'_>) -> Result<DeletedOutput> {
 }
 
 pub async fn approve(params: ApproveParams<'_>) -> Result<SoftwareItemResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -630,9 +707,12 @@ pub async fn approve(params: ApproveParams<'_>) -> Result<SoftwareItemResponse> 
 }
 
 pub async fn assign(params: AssignParams<'_>) -> Result<SoftwareItemDetailResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -667,9 +747,12 @@ pub async fn assign(params: AssignParams<'_>) -> Result<SoftwareItemDetailRespon
 }
 
 pub async fn unassign(params: UnassignParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -698,9 +781,12 @@ pub async fn unassign(params: UnassignParams<'_>) -> Result<DeletedOutput> {
 /// Loads the software item detail to obtain `latest_version`, then calls the update
 /// trigger API. Errors if no latest version is known yet (run `check item <id>` first).
 pub async fn update_latest(params: UpdateLatestParams<'_>) -> Result<TriggerUpdateResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -736,19 +822,33 @@ pub async fn update_latest(params: UpdateLatestParams<'_>) -> Result<TriggerUpda
         .context_to()
 }
 
+/// Parameters for a batch action on multiple software items.
+pub struct BatchParams<'a> {
+    pub action: &'a str,
+    pub ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: crate::commands::ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Perform a batch action on multiple software items.
-pub async fn batch(
-    action: &str,
-    ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn batch(params: BatchParams<'_>) -> Result<BatchActionResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = BatchActionRequest {
-        action: action.to_string(),
-        ids: ids.to_vec(),
+        action: params.action.to_string(),
+        ids: params.ids.to_vec(),
     };
     client.batch_software_items(&req).await.context_to()
 }

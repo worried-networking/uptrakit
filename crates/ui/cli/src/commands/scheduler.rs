@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -26,8 +26,11 @@ pub async fn dispatch(command: SchedulerCommands, ctx: &CliContext) -> Result<()
     match command {
         SchedulerCommands::List => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -37,8 +40,11 @@ pub async fn dispatch(command: SchedulerCommands, ctx: &CliContext) -> Result<()
         SchedulerCommands::Show { id } => {
             let resp = show(ShowParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -48,8 +54,11 @@ pub async fn dispatch(command: SchedulerCommands, ctx: &CliContext) -> Result<()
         SchedulerCommands::Trigger { id } => {
             let resp = trigger(TriggerParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -167,8 +176,11 @@ impl HumanOutput for TriggerScheduledTaskResponse {
 
 /// Parameters for listing scheduled tasks.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -176,8 +188,11 @@ pub struct ListParams<'a> {
 /// Parameters for showing a single scheduled task.
 pub struct ShowParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -185,8 +200,11 @@ pub struct ShowParams<'a> {
 /// Parameters for triggering a scheduled task.
 pub struct TriggerParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -195,9 +213,12 @@ pub struct TriggerParams<'a> {
 
 /// List all scheduled tasks.
 pub async fn list(params: ListParams<'_>) -> Result<Vec<ScheduledTaskResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -207,9 +228,12 @@ pub async fn list(params: ListParams<'_>) -> Result<Vec<ScheduledTaskResponse>> 
 
 /// Show details for a single scheduled task.
 pub async fn show(params: ShowParams<'_>) -> Result<ScheduledTaskResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -219,9 +243,12 @@ pub async fn show(params: ShowParams<'_>) -> Result<ScheduledTaskResponse> {
 
 /// Trigger immediate execution of a scheduled task.
 pub async fn trigger(params: TriggerParams<'_>) -> Result<TriggerScheduledTaskResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

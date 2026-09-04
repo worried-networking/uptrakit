@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::error::{CliError, Result};
 use crate::output::{OutputFormat, print_value};
 use rootcause::prelude::*;
@@ -7,14 +7,13 @@ use uptrakit_openapi_client::StatusCode;
 
 /// Parameters for executing a raw API call.
 pub struct ExecuteParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub method: &'a str,
     pub path: &'a str,
     pub data: Option<&'a str>,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
-    /// Raw `--profile`/`UPTRAKIT_PROFILE` selection; unparsed. Not yet
-    /// consumed here — carried through so the resolver can use it once
-    /// profile-aware resolution lands.
+    /// Raw `--profile`/`UPTRAKIT_PROFILE` selection; unparsed.
     pub profile: Option<&'a str>,
     /// Source provenance for `server`/`token`/`profile`.
     pub origins: crate::commands::GlobalOrigins,
@@ -25,9 +24,12 @@ pub struct ExecuteParams<'a> {
 
 /// Execute a raw API call and print the response in the requested format.
 pub async fn execute(params: ExecuteParams<'_>) -> Result<()> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

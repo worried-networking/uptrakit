@@ -246,6 +246,7 @@ async fn run(cli: Cli, origins: commands::GlobalOrigins) -> error::Result<()> {
         Commands::Auth { command } => commands::auth::dispatch(command, &ctx).await?,
         Commands::Api { method, path, data } => {
             commands::api::execute(commands::api::ExecuteParams {
+                dirs: &ctx.dirs,
                 method: &method,
                 path: &path,
                 data: data.as_deref(),

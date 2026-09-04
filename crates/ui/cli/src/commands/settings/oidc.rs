@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -112,8 +112,11 @@ pub enum OidcCommands {
 
 /// Parameters for creating an OIDC provider.
 pub struct OidcCreateParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub name: String,
@@ -130,8 +133,11 @@ pub struct OidcCreateParams<'a> {
 
 /// Parameters for updating an OIDC provider.
 pub struct OidcUpdateParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub id: Uuid,
@@ -207,8 +213,11 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
     match command {
         OidcCommands::List => {
             let resp = oidc_list(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -218,8 +227,13 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
         OidcCommands::Show { id } => {
             let resp = oidc_show(
                 &id,
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -239,8 +253,11 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
             role_claim_path,
         } => {
             let resp = oidc_create(OidcCreateParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 name,
                 slug,
@@ -271,8 +288,11 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
             role_claim_path,
         } => {
             let resp = oidc_update(OidcUpdateParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 id,
                 name,
@@ -293,8 +313,13 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
         OidcCommands::Delete { id } => {
             let resp = oidc_delete(
                 &id,
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -304,8 +329,13 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
         OidcCommands::Activate { id } => {
             let resp = oidc_activate(
                 &id,
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -315,8 +345,13 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
         OidcCommands::Deactivate { id } => {
             let resp = oidc_deactivate(
                 &id,
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -331,32 +366,58 @@ pub async fn dispatch_oidc(command: OidcCommands, ctx: &CliContext) -> Result<()
 
 /// List all OIDC providers.
 pub async fn oidc_list(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<Vec<OidcProviderResponse>> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.list_oidc_providers().await.context_to()
 }
 
 /// Show a single OIDC provider.
 pub async fn oidc_show(
     id: &Uuid,
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        selection.profile,
+        selection.origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_oidc_provider(id).await.context_to()
 }
 
 /// Create a new OIDC provider.
 pub async fn oidc_create(params: OidcCreateParams<'_>) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -381,9 +442,12 @@ pub async fn oidc_create(params: OidcCreateParams<'_>) -> Result<OidcProviderRes
 
 /// Update an existing OIDC provider.
 pub async fn oidc_update(params: OidcUpdateParams<'_>) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -410,12 +474,23 @@ pub async fn oidc_update(params: OidcUpdateParams<'_>) -> Result<OidcProviderRes
 /// Delete an OIDC provider.
 pub async fn oidc_delete(
     id: &Uuid,
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<DeletedOutput> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        selection.profile,
+        selection.origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.delete_oidc_provider(id).await.context_to()?;
     Ok(DeletedOutput {
         message: format!("OIDC provider {id} deleted."),
@@ -425,24 +500,46 @@ pub async fn oidc_delete(
 /// Activate an OIDC provider.
 pub async fn oidc_activate(
     id: &Uuid,
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        selection.profile,
+        selection.origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.activate_oidc_provider(id).await.context_to()
 }
 
 /// Deactivate an OIDC provider.
 pub async fn oidc_deactivate(
     id: &Uuid,
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<OidcProviderResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        selection.profile,
+        selection.origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.deactivate_oidc_provider(id).await.context_to()
 }
 

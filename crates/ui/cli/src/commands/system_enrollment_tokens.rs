@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -53,8 +53,11 @@ pub async fn dispatch(command: SystemEnrollmentTokensCommands, ctx: &CliContext)
     match command {
         SystemEnrollmentTokensCommands::List { page, per_page } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 page,
@@ -69,8 +72,11 @@ pub async fn dispatch(command: SystemEnrollmentTokensCommands, ctx: &CliContext)
             expires_in,
         } => {
             let resp = create(CreateParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 name: &name,
@@ -83,8 +89,11 @@ pub async fn dispatch(command: SystemEnrollmentTokensCommands, ctx: &CliContext)
         SystemEnrollmentTokensCommands::Show { id } => {
             let resp = show(ShowParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -94,8 +103,11 @@ pub async fn dispatch(command: SystemEnrollmentTokensCommands, ctx: &CliContext)
         SystemEnrollmentTokensCommands::Revoke { id } => {
             let resp = revoke(RevokeParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -215,8 +227,11 @@ impl HumanOutput for SystemEnrollmentTokenCreatedResponse {
 
 /// Parameters for listing system enrollment tokens.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -225,8 +240,11 @@ pub struct ListParams<'a> {
 
 /// Parameters for creating a system enrollment token.
 pub struct CreateParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub name: &'a str,
@@ -237,8 +255,11 @@ pub struct CreateParams<'a> {
 /// Parameters for showing a system enrollment token.
 pub struct ShowParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -246,8 +267,11 @@ pub struct ShowParams<'a> {
 /// Parameters for revoking a system enrollment token.
 pub struct RevokeParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -258,9 +282,12 @@ pub struct RevokeParams<'a> {
 pub async fn list(
     params: ListParams<'_>,
 ) -> Result<PaginatedResponse<SystemEnrollmentTokenResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -277,9 +304,12 @@ pub async fn list(
 
 /// Create a new system enrollment token.
 pub async fn create(params: CreateParams<'_>) -> Result<SystemEnrollmentTokenCreatedResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -297,9 +327,12 @@ pub async fn create(params: CreateParams<'_>) -> Result<SystemEnrollmentTokenCre
 
 /// Show a single system enrollment token by ID.
 pub async fn show(params: ShowParams<'_>) -> Result<SystemEnrollmentTokenResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -312,9 +345,12 @@ pub async fn show(params: ShowParams<'_>) -> Result<SystemEnrollmentTokenRespons
 
 /// Revoke a system enrollment token by ID.
 pub async fn revoke(params: RevokeParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

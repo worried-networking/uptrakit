@@ -1,5 +1,5 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -84,8 +84,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
     match command {
         HostsCommands::List { page, per_page } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 page,
                 per_page,
@@ -97,8 +100,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
         HostsCommands::Show { id } => {
             let resp = show(ShowParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -109,8 +115,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
             let resp = update(UpdateParams {
                 id: &id,
                 friendly_name,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -120,8 +129,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
         HostsCommands::Deactivate { id } => {
             let resp = deactivate(DeactivateParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -131,8 +143,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
         HostsCommands::Discover { id } => {
             let resp = discover(DiscoverParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -144,8 +159,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
                 let resp = super::discovery_allowlist::host_list(
                     super::discovery_allowlist::ListHostParams {
                         host_id: &id,
+                        dirs: &ctx.dirs,
                         server: ctx.server.as_deref(),
                         token: ctx.token.as_deref(),
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
                         insecure: ctx.insecure,
                         request_timeout: ctx.request_timeout,
                     },
@@ -158,8 +176,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
                     super::discovery_allowlist::AddHostParams {
                         host_id: &id,
                         plugin_type,
+                        dirs: &ctx.dirs,
                         server: ctx.server.as_deref(),
                         token: ctx.token.as_deref(),
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
                         insecure: ctx.insecure,
                         request_timeout: ctx.request_timeout,
                     },
@@ -172,8 +193,11 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
                     super::discovery_allowlist::RemoveHostParams {
                         host_id: &id,
                         entry_id: &entry_id,
+                        dirs: &ctx.dirs,
                         server: ctx.server.as_deref(),
                         token: ctx.token.as_deref(),
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
                         insecure: ctx.insecure,
                         request_timeout: ctx.request_timeout,
                     },
@@ -183,14 +207,19 @@ pub async fn dispatch(command: HostsCommands, ctx: &CliContext) -> Result<()> {
             }
         },
         HostsCommands::Batch { action, ids } => {
-            let resp = batch(
-                &action,
-                &ids,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = batch(BatchParams {
+                action: &action,
+                ids: &ids,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                selection: ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -283,8 +312,11 @@ impl HumanOutput for TriggerDiscoveryResponse {
 
 /// Parameters for listing hosts.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -294,8 +326,11 @@ pub struct ListParams<'a> {
 /// Parameters for showing a single host.
 pub struct ShowParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -303,24 +338,33 @@ pub struct ShowParams<'a> {
 pub struct UpdateParams<'a> {
     pub id: &'a Uuid,
     pub friendly_name: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct DeactivateParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct DiscoverParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -329,9 +373,12 @@ pub struct DiscoverParams<'a> {
 
 /// List all hosts (paginated).
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<HostResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -345,9 +392,12 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<HostRespon
 
 /// Show details for a single host.
 pub async fn show(params: ShowParams<'_>) -> Result<HostResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -356,9 +406,12 @@ pub async fn show(params: ShowParams<'_>) -> Result<HostResponse> {
 }
 
 pub async fn update(params: UpdateParams<'_>) -> Result<HostResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -370,9 +423,12 @@ pub async fn update(params: UpdateParams<'_>) -> Result<HostResponse> {
 }
 
 pub async fn deactivate(params: DeactivateParams<'_>) -> Result<HostMessageResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -384,9 +440,12 @@ pub async fn deactivate(params: DeactivateParams<'_>) -> Result<HostMessageRespo
 }
 
 pub async fn discover(params: DiscoverParams<'_>) -> Result<TriggerDiscoveryResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -394,19 +453,32 @@ pub async fn discover(params: DiscoverParams<'_>) -> Result<TriggerDiscoveryResp
     client.discover_host(params.id).await.context_to()
 }
 
+pub struct BatchParams<'a> {
+    pub action: &'a str,
+    pub ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Perform a batch action on multiple hosts.
-pub async fn batch(
-    action: &str,
-    ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn batch(params: BatchParams<'_>) -> Result<BatchActionResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = BatchActionRequest {
-        action: action.to_string(),
-        ids: ids.to_vec(),
+        action: params.action.to_string(),
+        ids: params.ids.to_vec(),
     };
     client.batch_hosts(&req).await.context_to()
 }

@@ -12,7 +12,7 @@ pub use network::NetworkCommands;
 pub use oidc::OidcCommands;
 pub use provider_github::ProviderGithubCommands;
 
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -26,11 +26,13 @@ use uptrakit_openapi_client::types::settings_reset::{ResetDataRequest, ResetData
 use uptrakit_openapi_client::types::system_alerts::SystemAlertsResponse;
 
 use self::access::{AccessShowParams, AccessUpdateParams, access_show, access_update};
-use self::certificates::{certificates_show, certificates_update};
+use self::certificates::{CertificatesUpdateParams, certificates_show, certificates_update};
 use self::nats::{nats_clear, nats_set, nats_show};
 use self::network::{NetworkUpdateParams, network_show, network_update};
 use self::oidc::dispatch_oidc;
-use self::provider_github::{provider_github_clear, provider_github_set, provider_github_show};
+use self::provider_github::{
+    ProviderGitHubSetParams, provider_github_clear, provider_github_set, provider_github_show,
+};
 
 #[derive(Debug, Subcommand)]
 pub enum SettingsCommands {
@@ -160,8 +162,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
     match command {
         SettingsCommands::Show => {
             let resp = show_combined(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -171,8 +176,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         SettingsCommands::Access { command } => match command {
             AccessCommands::Show => {
                 let resp = access_show(AccessShowParams {
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                 })
@@ -187,8 +195,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
                 two_factor_required,
             } => {
                 let resp = access_update(AccessUpdateParams {
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     auth_token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                     mode,
@@ -204,8 +215,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         SettingsCommands::Certificates { command } => match command {
             CertificateCommands::Show => {
                 let resp = certificates_show(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -216,14 +230,19 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
                 lifetime_hours,
                 renewal_window_hours,
             } => {
-                let resp = certificates_update(
+                let resp = certificates_update(CertificatesUpdateParams {
                     lifetime_hours,
                     renewal_window_hours,
-                    ctx.server.as_deref(),
-                    ctx.token.as_deref(),
-                    ctx.insecure,
-                    ctx.request_timeout,
-                )
+                    dirs: &ctx.dirs,
+                    server: ctx.server.as_deref(),
+                    token: ctx.token.as_deref(),
+                    selection: crate::commands::ProfileSelection {
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
+                    },
+                    insecure: ctx.insecure,
+                    request_timeout: ctx.request_timeout,
+                })
                 .await?;
                 crate::output::print_output(ctx.format, &resp)?;
             }
@@ -231,8 +250,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         SettingsCommands::Network { command } => match command {
             NetworkCommands::Show => {
                 let resp = network_show(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -249,8 +271,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
                 pki_addr,
             } => {
                 let resp = network_update(NetworkUpdateParams {
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     trusted_proxies: trusted_proxies
                         .map(|s| s.split(',').map(|v| v.trim().to_string()).collect()),
@@ -268,8 +293,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         },
         SettingsCommands::RotateCa => {
             let resp = rotate_ca(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -278,8 +306,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         }
         SettingsCommands::RenewServerCert => {
             let resp = renew_server_cert(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -289,8 +320,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         SettingsCommands::Oidc { command } => dispatch_oidc(command, ctx).await?,
         SettingsCommands::Alerts => {
             let resp = alerts(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -300,8 +334,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         SettingsCommands::Nats { command } => match command {
             NatsCommands::Show => {
                 let resp = nats_show(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -311,8 +348,13 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
             NatsCommands::Set { url } => {
                 let resp = nats_set(
                     url,
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    crate::commands::ProfileSelection {
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
+                    },
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -324,8 +366,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
             }
             NatsCommands::Clear => {
                 let resp = nats_clear(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -339,8 +384,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
         SettingsCommands::ProviderGithub { command } => match command {
             ProviderGithubCommands::Show => {
                 let resp = provider_github_show(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -351,21 +399,29 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
                 auth_token,
                 api_base_url,
             } => {
-                let resp = provider_github_set(
+                let resp = provider_github_set(ProviderGitHubSetParams {
                     auth_token,
                     api_base_url,
-                    ctx.server.as_deref(),
-                    ctx.token.as_deref(),
-                    ctx.insecure,
-                    ctx.request_timeout,
-                )
+                    dirs: &ctx.dirs,
+                    server: ctx.server.as_deref(),
+                    token: ctx.token.as_deref(),
+                    selection: crate::commands::ProfileSelection {
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
+                    },
+                    insecure: ctx.insecure,
+                    request_timeout: ctx.request_timeout,
+                })
                 .await?;
                 crate::output::print_output(ctx.format, &resp)?;
             }
             ProviderGithubCommands::Clear => {
                 let resp = provider_github_clear(
+                    &ctx.dirs,
                     ctx.server.as_deref(),
                     ctx.token.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
                     ctx.insecure,
                     ctx.request_timeout,
                 )
@@ -381,8 +437,11 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
                 std::process::exit(1);
             }
             let resp = reset_data(
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -397,45 +456,93 @@ pub async fn dispatch(command: SettingsCommands, ctx: &CliContext) -> Result<()>
 
 /// Show combined settings overview.
 pub async fn show_combined(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<CombinedSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_combined_settings().await.context_to()
 }
 
 /// Rotate the CA certificate.
 pub async fn rotate_ca(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<RotateCaResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.rotate_ca().await.context_to()
 }
 
 /// Renew the server TLS certificate.
 pub async fn renew_server_cert(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<RenewServerCertResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.renew_server_certificate().await.context_to()
 }
 
 /// Reset all tenant-scoped data.
 pub async fn reset_data(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<ResetDataResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     let req = ResetDataRequest {
         confirm: "RESET".to_string(),
     };
@@ -444,12 +551,24 @@ pub async fn reset_data(
 
 /// Show system alerts.
 pub async fn alerts(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<SystemAlertsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_system_alerts().await.context_to()
 }
 

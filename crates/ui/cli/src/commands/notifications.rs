@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
@@ -141,8 +141,11 @@ pub async fn dispatch(command: NotificationsCommands, ctx: &CliContext) -> Resul
         NotificationsCommands::Rules { command } => dispatch_rules(command, ctx).await?,
         NotificationsCommands::Log { page, per_page } => {
             let resp = log_list(LogListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 page,
@@ -159,8 +162,11 @@ async fn dispatch_channels(command: ChannelsCommands, ctx: &CliContext) -> Resul
     match command {
         ChannelsCommands::List { page, per_page } => {
             let resp = channel_list(ChannelListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 page,
@@ -172,8 +178,11 @@ async fn dispatch_channels(command: ChannelsCommands, ctx: &CliContext) -> Resul
         ChannelsCommands::Get { id } => {
             let resp = channel_get(ChannelGetParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -196,8 +205,11 @@ async fn dispatch_channels(command: ChannelsCommands, ctx: &CliContext) -> Resul
                 name,
                 channel_type,
                 config: config_value,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -221,8 +233,11 @@ async fn dispatch_channels(command: ChannelsCommands, ctx: &CliContext) -> Resul
                 name,
                 config: config_value,
                 enabled,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -232,8 +247,11 @@ async fn dispatch_channels(command: ChannelsCommands, ctx: &CliContext) -> Resul
         ChannelsCommands::Delete { id } => {
             let resp = channel_delete(ChannelDeleteParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -243,8 +261,11 @@ async fn dispatch_channels(command: ChannelsCommands, ctx: &CliContext) -> Resul
         ChannelsCommands::Test { id } => {
             let resp = channel_test(ChannelTestParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -263,8 +284,11 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
     match command {
         RulesCommands::List { page, per_page } => {
             let resp = rule_list(RuleListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 page,
@@ -276,8 +300,11 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
         RulesCommands::Get { id } => {
             let resp = rule_get(RuleGetParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -303,8 +330,11 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
                 host_id,
                 software_item_id,
                 plugin_type,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -329,8 +359,11 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
                 id: &id,
                 event_type,
                 enabled,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -340,8 +373,11 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
         RulesCommands::Delete { id } => {
             let resp = rule_delete(RuleDeleteParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -512,8 +548,11 @@ impl HumanOutput for DeletedOutput {
 // ── Channel params ──────────────────────────────────────────────────────────
 
 pub struct ChannelListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -522,8 +561,11 @@ pub struct ChannelListParams<'a> {
 
 pub struct ChannelGetParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -532,8 +574,11 @@ pub struct ChannelCreateParams<'a> {
     pub name: String,
     pub channel_type: String,
     pub config: serde_json::Value,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -543,24 +588,33 @@ pub struct ChannelUpdateParams<'a> {
     pub name: Option<String>,
     pub config: Option<serde_json::Value>,
     pub enabled: Option<bool>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ChannelDeleteParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct ChannelTestParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -568,8 +622,11 @@ pub struct ChannelTestParams<'a> {
 // ── Rule params ─────────────────────────────────────────────────────────────
 
 pub struct RuleListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -578,8 +635,11 @@ pub struct RuleListParams<'a> {
 
 pub struct RuleGetParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -590,8 +650,11 @@ pub struct RuleCreateParams<'a> {
     pub host_id: Option<Uuid>,
     pub software_item_id: Option<Uuid>,
     pub plugin_type: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -600,16 +663,22 @@ pub struct RuleUpdateParams<'a> {
     pub id: &'a Uuid,
     pub event_type: Option<NotificationEventType>,
     pub enabled: Option<bool>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct RuleDeleteParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -617,8 +686,11 @@ pub struct RuleDeleteParams<'a> {
 // ── Log params ──────────────────────────────────────────────────────────────
 
 pub struct LogListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -631,9 +703,12 @@ pub struct LogListParams<'a> {
 pub async fn channel_list(
     params: ChannelListParams<'_>,
 ) -> Result<PaginatedResponse<NotificationChannelResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -650,9 +725,12 @@ pub async fn channel_list(
 
 /// Get a single notification channel by ID.
 pub async fn channel_get(params: ChannelGetParams<'_>) -> Result<NotificationChannelResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -667,9 +745,12 @@ pub async fn channel_get(params: ChannelGetParams<'_>) -> Result<NotificationCha
 pub async fn channel_create(
     params: ChannelCreateParams<'_>,
 ) -> Result<NotificationChannelResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -688,9 +769,12 @@ pub async fn channel_create(
 pub async fn channel_update(
     params: ChannelUpdateParams<'_>,
 ) -> Result<NotificationChannelResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -712,9 +796,12 @@ pub async fn channel_update(
 
 /// Delete a notification channel.
 pub async fn channel_delete(params: ChannelDeleteParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -730,9 +817,12 @@ pub async fn channel_delete(params: ChannelDeleteParams<'_>) -> Result<DeletedOu
 
 /// Send a test notification through a channel.
 pub async fn channel_test(params: ChannelTestParams<'_>) -> Result<TestNotificationResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -749,9 +839,12 @@ pub async fn channel_test(params: ChannelTestParams<'_>) -> Result<TestNotificat
 pub async fn rule_list(
     params: RuleListParams<'_>,
 ) -> Result<PaginatedResponse<NotificationRuleResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -768,9 +861,12 @@ pub async fn rule_list(
 
 /// Get a single notification rule by ID.
 pub async fn rule_get(params: RuleGetParams<'_>) -> Result<NotificationRuleResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -780,9 +876,12 @@ pub async fn rule_get(params: RuleGetParams<'_>) -> Result<NotificationRuleRespo
 
 /// Create a new notification rule.
 pub async fn rule_create(params: RuleCreateParams<'_>) -> Result<NotificationRuleResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -800,9 +899,12 @@ pub async fn rule_create(params: RuleCreateParams<'_>) -> Result<NotificationRul
 
 /// Update an existing notification rule.
 pub async fn rule_update(params: RuleUpdateParams<'_>) -> Result<NotificationRuleResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -822,9 +924,12 @@ pub async fn rule_update(params: RuleUpdateParams<'_>) -> Result<NotificationRul
 
 /// Delete a notification rule.
 pub async fn rule_delete(params: RuleDeleteParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -844,9 +949,12 @@ pub async fn rule_delete(params: RuleDeleteParams<'_>) -> Result<DeletedOutput> 
 pub async fn log_list(
     params: LogListParams<'_>,
 ) -> Result<PaginatedResponse<NotificationLogResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

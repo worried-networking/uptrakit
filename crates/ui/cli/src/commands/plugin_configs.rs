@@ -1,6 +1,6 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
 use crate::commands::settings::DeletedOutput;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -95,8 +95,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
     match command {
         PluginConfigsCommands::List { page, per_page } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 page,
                 per_page,
@@ -108,8 +111,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
         PluginConfigsCommands::Show { id } => {
             let resp = show(ShowParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -134,8 +140,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
                 plugin_type,
                 config: config_value,
                 enabled,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -159,8 +168,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
                 name,
                 config: config_value,
                 enabled,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -170,8 +182,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
         PluginConfigsCommands::Delete { id } => {
             let resp = delete(DeleteParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -181,8 +196,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
         PluginConfigsCommands::Discover { id } => {
             let resp = discover(DiscoverParams {
                 id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -190,14 +208,19 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
             crate::output::print_output(ctx.format, &resp)?;
         }
         PluginConfigsCommands::Batch { action, ids } => {
-            let resp = batch(
-                &action,
-                &ids,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = batch(BatchParams {
+                action: &action,
+                ids: &ids,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                selection: ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -218,8 +241,11 @@ pub async fn dispatch(command: PluginConfigsCommands, ctx: &CliContext) -> Resul
                 host_id,
                 test_kind,
                 package_identifier,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
             })
@@ -308,8 +334,11 @@ impl HumanOutput for TestPluginConfigResponse {
 // ── Params ───────────────────────────────────────────────────────────────────
 
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -318,8 +347,11 @@ pub struct ListParams<'a> {
 
 pub struct ShowParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -329,8 +361,11 @@ pub struct CreateParams<'a> {
     pub plugin_type: PluginTypeId,
     pub config: Value,
     pub enabled: Option<bool>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -340,24 +375,33 @@ pub struct UpdateParams<'a> {
     pub name: Option<String>,
     pub config: Option<Value>,
     pub enabled: Option<bool>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct DeleteParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct DiscoverParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -369,8 +413,11 @@ pub struct TestConfigParams<'a> {
     pub host_id: Option<Uuid>,
     pub test_kind: Option<String>,
     pub package_identifier: Option<String>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -378,9 +425,12 @@ pub struct TestConfigParams<'a> {
 // ── Commands ─────────────────────────────────────────────────────────────────
 
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<PluginConfigResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -393,9 +443,12 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<PluginConf
 }
 
 pub async fn show(params: ShowParams<'_>) -> Result<PluginConfigResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -405,9 +458,12 @@ pub async fn show(params: ShowParams<'_>) -> Result<PluginConfigResponse> {
 }
 
 pub async fn create(params: CreateParams<'_>) -> Result<PluginConfigResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -422,9 +478,12 @@ pub async fn create(params: CreateParams<'_>) -> Result<PluginConfigResponse> {
 }
 
 pub async fn update(params: UpdateParams<'_>) -> Result<PluginConfigResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -443,9 +502,12 @@ pub async fn update(params: UpdateParams<'_>) -> Result<PluginConfigResponse> {
 }
 
 pub async fn delete(params: DeleteParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -457,9 +519,12 @@ pub async fn delete(params: DeleteParams<'_>) -> Result<DeletedOutput> {
 }
 
 pub async fn discover(params: DiscoverParams<'_>) -> Result<TriggerDiscoveryResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -467,27 +532,43 @@ pub async fn discover(params: DiscoverParams<'_>) -> Result<TriggerDiscoveryResp
     client.discover_plugin_config(params.id).await.context_to()
 }
 
+pub struct BatchParams<'a> {
+    pub action: &'a str,
+    pub ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Perform a batch action on multiple plugin configs.
-pub async fn batch(
-    action: &str,
-    ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn batch(params: BatchParams<'_>) -> Result<BatchActionResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = BatchActionRequest {
-        action: action.to_string(),
-        ids: ids.to_vec(),
+        action: params.action.to_string(),
+        ids: params.ids.to_vec(),
     };
     client.batch_plugin_configs(&req).await.context_to()
 }
 
 pub async fn test_config(params: TestConfigParams<'_>) -> Result<TestPluginConfigResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::commands::CliContext;
 use crate::error::Result;
 use crate::output::HumanOutput;
@@ -77,8 +77,11 @@ pub async fn dispatch(command: UpdateCommands, ctx: &CliContext) -> Result<()> {
                 to_version: &to_version,
                 release_tag: release_tag.as_deref(),
                 release_url: release_url.as_deref(),
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
                 interactive,
@@ -89,8 +92,11 @@ pub async fn dispatch(command: UpdateCommands, ctx: &CliContext) -> Result<()> {
             if follow {
                 let tail_result = super::tail::tail(super::tail::TailParams {
                     update_history_id: &resp.update_history_id,
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                 })
                 .await?;
@@ -108,8 +114,11 @@ pub async fn dispatch(command: UpdateCommands, ctx: &CliContext) -> Result<()> {
                     host_id: &host_id,
                     category: category.as_deref(),
                     exclude: &exclude,
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                 })
@@ -120,8 +129,11 @@ pub async fn dispatch(command: UpdateCommands, ctx: &CliContext) -> Result<()> {
                 let result =
                     super::batch_update::follow_batch(super::batch_update::FollowBatchParams {
                         batch_id: &batch_id,
+                        dirs: &ctx.dirs,
                         server: ctx.server.as_deref(),
                         token: ctx.token.as_deref(),
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
                         insecure: ctx.insecure,
                     })
                     .await?;
@@ -139,8 +151,11 @@ pub async fn dispatch(command: UpdateCommands, ctx: &CliContext) -> Result<()> {
                     item_id: &item_id,
                     to_version: &to_version,
                     host_ids: &host,
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                 })
@@ -151,8 +166,11 @@ pub async fn dispatch(command: UpdateCommands, ctx: &CliContext) -> Result<()> {
                 let result =
                     super::batch_update::follow_batch(super::batch_update::FollowBatchParams {
                         batch_id: &batch_id,
+                        dirs: &ctx.dirs,
                         server: ctx.server.as_deref(),
                         token: ctx.token.as_deref(),
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
                         insecure: ctx.insecure,
                     })
                     .await?;
@@ -186,8 +204,11 @@ pub struct TriggerParams<'a> {
     pub to_version: &'a str,
     pub release_tag: Option<&'a str>,
     pub release_url: Option<&'a str>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub interactive: bool,
@@ -197,9 +218,12 @@ pub struct TriggerParams<'a> {
 
 /// Trigger an update for a software item on a specific host.
 pub async fn trigger(params: TriggerParams<'_>) -> Result<TriggerUpdateResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

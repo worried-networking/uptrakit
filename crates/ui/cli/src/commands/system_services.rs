@@ -1,5 +1,5 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -80,8 +80,11 @@ pub async fn dispatch(command: SystemServicesCommands, ctx: &CliContext) -> Resu
             per_page,
         } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 capability: capability.as_deref(),
                 status: status.as_deref(),
@@ -93,46 +96,58 @@ pub async fn dispatch(command: SystemServicesCommands, ctx: &CliContext) -> Resu
             crate::output::print_output(ctx.format, &resp)?;
         }
         SystemServicesCommands::Show { id } => {
-            let resp = show(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = show(ShowParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         SystemServicesCommands::Approve { id } => {
-            let resp = approve(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = approve(ApproveParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         SystemServicesCommands::Reject { id } => {
-            let resp = reject(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = reject(RejectParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         SystemServicesCommands::Remove { id } => {
-            let resp = remove(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = remove(RemoveParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -141,27 +156,35 @@ pub async fn dispatch(command: SystemServicesCommands, ctx: &CliContext) -> Resu
             ping_interval,
             cert_lifetime_hours,
         } => {
-            let resp = update(
-                &id,
+            let resp = update(UpdateParams {
+                id: &id,
                 ping_interval,
                 cert_lifetime_hours,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         SystemServicesCommands::Batch { action, ids } => {
-            let resp = batch(
-                &action,
-                &ids,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = batch(BatchParams {
+                action: &action,
+                ids: &ids,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                selection: ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -265,8 +288,11 @@ impl HumanOutput for SystemServiceResponse {
 
 /// Parameters for listing system services.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub capability: Option<&'a str>,
@@ -275,13 +301,78 @@ pub struct ListParams<'a> {
     pub per_page: Option<u64>,
 }
 
+/// Parameters for showing a single system service.
+pub struct ShowParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for updating a system service's configurable settings.
+pub struct UpdateParams<'a> {
+    pub id: &'a Uuid,
+    pub ping_interval: Option<u32>,
+    pub cert_lifetime_hours: Option<u32>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for approving a pending system service.
+pub struct ApproveParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for rejecting a pending system service.
+pub struct RejectParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for removing (deactivating) a system service.
+pub struct RemoveParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 // ── Commands ─────────────────────────────────────────────────────────────────
 
 /// List system services with optional filters and pagination.
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<SystemServiceResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -300,87 +391,116 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<SystemServ
 }
 
 /// Show details for a single system service.
-pub async fn show(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.get_system_service(id).await.context_to()
+pub async fn show(params: ShowParams<'_>) -> Result<SystemServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.get_system_service(params.id).await.context_to()
 }
 
 /// Update a system service's configurable settings.
-pub async fn update(
-    id: &Uuid,
-    ping_interval: Option<u32>,
-    cert_lifetime_hours: Option<u32>,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn update(params: UpdateParams<'_>) -> Result<SystemServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = UpdateSystemServiceRequest {
-        ping_interval_seconds: ping_interval,
-        cert_lifetime_hours,
+        ping_interval_seconds: params.ping_interval,
+        cert_lifetime_hours: params.cert_lifetime_hours,
     };
-    client.update_system_service(id, &req).await.context_to()
+    client
+        .update_system_service(params.id, &req)
+        .await
+        .context_to()
 }
 
 /// Approve a pending system service.
-pub async fn approve(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.approve_system_service(id).await.context_to()
+pub async fn approve(params: ApproveParams<'_>) -> Result<SystemServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.approve_system_service(params.id).await.context_to()
 }
 
 /// Reject a pending system service.
-pub async fn reject(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<SystemServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.reject_system_service(id).await.context_to()
+pub async fn reject(params: RejectParams<'_>) -> Result<SystemServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.reject_system_service(params.id).await.context_to()
 }
 
 /// Remove (deactivate) a system service.
-pub async fn remove(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<MessageResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.remove_system_service(id).await.context_to()?;
+pub async fn remove(params: RemoveParams<'_>) -> Result<MessageResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.remove_system_service(params.id).await.context_to()?;
     Ok(MessageResponse {
         message: "System service deactivated.".to_string(),
     })
 }
 
+pub struct BatchParams<'a> {
+    pub action: &'a str,
+    pub ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Perform a batch action on multiple system services.
-pub async fn batch(
-    action: &str,
-    ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn batch(params: BatchParams<'_>) -> Result<BatchActionResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = BatchActionRequest {
-        action: action.to_string(),
-        ids: ids.to_vec(),
+        action: params.action.to_string(),
+        ids: params.ids.to_vec(),
     };
     client.batch_system_services(&req).await.context_to()
 }

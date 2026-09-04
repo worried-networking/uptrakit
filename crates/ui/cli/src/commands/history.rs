@@ -1,5 +1,5 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -48,8 +48,11 @@ pub async fn dispatch(command: HistoryCommands, ctx: &CliContext) -> Result<()> 
             per_page,
         } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 host_id: host,
                 software_item_id: software_item,
@@ -64,8 +67,13 @@ pub async fn dispatch(command: HistoryCommands, ctx: &CliContext) -> Result<()> 
         HistoryCommands::Show { id } => {
             let resp = show(
                 &id,
+                &ctx.dirs,
                 ctx.server.as_deref(),
                 ctx.token.as_deref(),
+                ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
                 ctx.insecure,
                 ctx.request_timeout,
             )
@@ -75,8 +83,11 @@ pub async fn dispatch(command: HistoryCommands, ctx: &CliContext) -> Result<()> 
         HistoryCommands::Tail { id } => {
             let tail_result = super::tail::tail(super::tail::TailParams {
                 update_history_id: &id,
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
             })
             .await?;
@@ -167,8 +178,11 @@ impl HumanOutput for UpdateHistoryResponse {
 
 /// Parameters for listing update history.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub host_id: Option<Uuid>,
@@ -182,9 +196,12 @@ pub struct ListParams<'a> {
 
 /// List update history (paginated, with optional filters).
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<UpdateHistoryResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -208,12 +225,23 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<UpdateHist
 /// Show details for a single update history entry.
 pub async fn show(
     id: &Uuid,
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<UpdateHistoryResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        selection.profile,
+        selection.origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_update_history(id).await.context_to()
 }
 

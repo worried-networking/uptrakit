@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::error::Result;
 use futures_util::StreamExt;
 use rootcause::prelude::*;
@@ -8,8 +8,11 @@ use uptrakit_openapi_client::update_output_stream::UpdateOutputEvent;
 /// Parameters for tailing update output.
 pub struct TailParams<'a> {
     pub update_history_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
 }
 
@@ -43,7 +46,16 @@ impl TailResult {
 /// closes. Ctrl+C detaches without aborting the update.
 pub async fn tail(params: TailParams<'_>) -> Result<TailResult> {
     // For SSE we don't want a request timeout — the connection is long-lived.
-    let client = authenticated_client(params.server, params.token, params.insecure, None).await?;
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        None,
+    )
+    .await?;
 
     eprintln!("Tailing update output for {} ...", params.update_history_id);
 

@@ -21,6 +21,27 @@ pub enum CliError {
     #[error("Not logged in. Run `uptrakit auth login` first.")]
     NotLoggedIn,
 
+    #[error(
+        "--token and --profile cannot both be set ({token_source} conflicts with {profile_source}); \
+         drop one, or `unset` the corresponding environment variable"
+    )]
+    TokenProfileConflict {
+        token_source: String,
+        profile_source: String,
+    },
+
+    #[error("unknown profile '{name}'; stored profiles: {known}")]
+    UnknownProfile { name: String, known: String },
+
+    #[error(
+        "--server cannot be combined with a profile selection ({server_source} conflicts with \
+         {profile_source}); drop --server, or omit --profile to use its stored server"
+    )]
+    ProfileServerConflict {
+        server_source: String,
+        profile_source: String,
+    },
+
     #[error("directory error: {0}")]
     Directory(#[from] uptrakit_directories::DirectoryError),
 

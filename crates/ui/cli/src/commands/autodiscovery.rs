@@ -1,6 +1,6 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
 use crate::commands::settings::DeletedOutput;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -51,8 +51,11 @@ pub async fn dispatch(command: AutodiscoveryCommands, ctx: &CliContext) -> Resul
         AutodiscoveryCommands::Ignores { command } => match command {
             IgnoresCommands::List { page, per_page } => {
                 let resp = ignores_list(IgnoresListParams {
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     page,
                     per_page,
@@ -64,8 +67,11 @@ pub async fn dispatch(command: AutodiscoveryCommands, ctx: &CliContext) -> Resul
             IgnoresCommands::Create { name } => {
                 let resp = ignores_create(IgnoresCreateParams {
                     name,
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                 })
@@ -75,8 +81,11 @@ pub async fn dispatch(command: AutodiscoveryCommands, ctx: &CliContext) -> Resul
             IgnoresCommands::Delete { id } => {
                 let resp = ignores_delete(IgnoresDeleteParams {
                     id: &id,
+                    dirs: &ctx.dirs,
                     server: ctx.server.as_deref(),
                     token: ctx.token.as_deref(),
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
                     insecure: ctx.insecure,
                     request_timeout: ctx.request_timeout,
                 })
@@ -84,14 +93,19 @@ pub async fn dispatch(command: AutodiscoveryCommands, ctx: &CliContext) -> Resul
                 crate::output::print_output(ctx.format, &resp)?;
             }
             IgnoresCommands::Batch { action, ids } => {
-                let resp = batch(
-                    &action,
-                    &ids,
-                    ctx.server.as_deref(),
-                    ctx.token.as_deref(),
-                    ctx.insecure,
-                    ctx.request_timeout,
-                )
+                let resp = batch(BatchParams {
+                    action: &action,
+                    ids: &ids,
+                    dirs: &ctx.dirs,
+                    server: ctx.server.as_deref(),
+                    token: ctx.token.as_deref(),
+                    selection: ProfileSelection {
+                        profile: ctx.profile.as_deref(),
+                        origins: ctx.origins,
+                    },
+                    insecure: ctx.insecure,
+                    request_timeout: ctx.request_timeout,
+                })
                 .await?;
                 crate::output::print_output(ctx.format, &resp)?;
             }
@@ -145,8 +159,11 @@ impl HumanOutput for SoftwareIgnoreResponse {
 // ── Params ───────────────────────────────────────────────────────────────────
 
 pub struct IgnoresListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub page: Option<u64>,
@@ -155,16 +172,22 @@ pub struct IgnoresListParams<'a> {
 
 pub struct IgnoresCreateParams<'a> {
     pub name: String,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 pub struct IgnoresDeleteParams<'a> {
     pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
@@ -174,9 +197,12 @@ pub struct IgnoresDeleteParams<'a> {
 pub async fn ignores_list(
     params: IgnoresListParams<'_>,
 ) -> Result<PaginatedResponse<SoftwareIgnoreResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -192,9 +218,12 @@ pub async fn ignores_list(
 }
 
 pub async fn ignores_create(params: IgnoresCreateParams<'_>) -> Result<SoftwareIgnoreResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -207,9 +236,12 @@ pub async fn ignores_create(params: IgnoresCreateParams<'_>) -> Result<SoftwareI
 }
 
 pub async fn ignores_delete(params: IgnoresDeleteParams<'_>) -> Result<DeletedOutput> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -223,19 +255,32 @@ pub async fn ignores_delete(params: IgnoresDeleteParams<'_>) -> Result<DeletedOu
     })
 }
 
+pub struct BatchParams<'a> {
+    pub action: &'a str,
+    pub ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Perform a batch action on multiple software ignore rules.
-pub async fn batch(
-    action: &str,
-    ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn batch(params: BatchParams<'_>) -> Result<BatchActionResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = BatchActionRequest {
-        action: action.to_string(),
-        ids: ids.to_vec(),
+        action: params.action.to_string(),
+        ids: params.ids.to_vec(),
     };
     client.batch_software_ignores(&req).await.context_to()
 }

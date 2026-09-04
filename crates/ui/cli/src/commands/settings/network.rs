@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -41,8 +41,11 @@ pub enum NetworkCommands {
 
 /// Parameters for updating network settings.
 pub struct NetworkUpdateParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub trusted_proxies: Option<Vec<String>>,
@@ -96,20 +99,35 @@ impl HumanOutput for NetworkSettingsResponse {
 
 /// Show network settings.
 pub async fn network_show(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NetworkSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_network_settings().await.context_to()
 }
 
 /// Update network settings.
 pub async fn network_update(params: NetworkUpdateParams<'_>) -> Result<NetworkSettingsResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

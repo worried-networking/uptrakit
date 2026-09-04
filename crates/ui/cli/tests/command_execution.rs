@@ -16,7 +16,8 @@ use std::ffi::OsString;
 use base64::Engine as _;
 use rcgen::KeyPair;
 use time::macros::datetime;
-use uptrakit_cli::commands::{hosts, services, software_items, surfaces};
+use uptrakit_cli::commands::{ArgOrigin, GlobalOrigins, hosts, services, software_items, surfaces};
+use uptrakit_directories::AppDirs;
 use uptrakit_openapi_client::Uuid;
 use uptrakit_openapi_client::mock::MockApiServer;
 use uptrakit_openapi_client::types::hosts::{
@@ -30,6 +31,22 @@ use uptrakit_openapi_client::types::surfaces::{SurfaceProviderAvailability, Surf
 use uptrakit_wire::surfaces as wire_surfaces;
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
+
+fn no_origins() -> GlobalOrigins {
+    GlobalOrigins {
+        server: ArgOrigin::Absent,
+        token: ArgOrigin::Absent,
+        profile: ArgOrigin::Absent,
+    }
+}
+
+fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+    let config_dir = tempfile::tempdir().expect("temp config dir");
+    let state_dir = tempfile::tempdir().expect("temp state dir");
+    let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+        .expect("resolve AppDirs");
+    (config_dir, state_dir, dirs)
+}
 
 fn host_id() -> Uuid {
     "a1a2a3a4-b1b2-c1c2-d1d2-e1e2e3e4e5e6".parse().unwrap()
@@ -301,9 +318,13 @@ async fn hosts_list_success() {
     let server = MockApiServer::start();
     let _m = server.hosts().on_list().ok(&paginated_host());
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::list(hosts::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         page: None,
         per_page: None,
@@ -326,9 +347,13 @@ async fn hosts_list_empty() {
     };
     let _m = server.hosts().on_list().ok(&empty);
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::list(hosts::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         page: None,
         per_page: None,
@@ -345,10 +370,14 @@ async fn hosts_show_success() {
     let id = host_id();
     let _m = server.hosts().on_get(&id).ok(&sample_host());
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::show(hosts::ShowParams {
         id: &id,
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -363,10 +392,14 @@ async fn hosts_show_not_found() {
     let id = host_id();
     let _m = server.hosts().on_get(&id).not_found("host not found");
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::show(hosts::ShowParams {
         id: &id,
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -386,9 +419,13 @@ async fn hosts_list_json_format() {
     let server = MockApiServer::start();
     let _m = server.hosts().on_list().ok(&paginated_host());
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::list(hosts::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         page: None,
         per_page: None,
@@ -406,9 +443,13 @@ async fn services_list_success() {
     let server = MockApiServer::start();
     let _m = server.services().on_list().ok(&paginated_service());
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = services::list(services::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         capability: None,
         status: None,
@@ -427,13 +468,17 @@ async fn services_approve_success() {
     let id = service_id();
     let _m = server.services().on_approve(&id).ok(&sample_service());
 
-    let result = services::approve(
-        &id,
-        Some(&server.server().base_url()),
-        Some("test-token"),
-        false,
-        None,
-    )
+    let (_cfg, _state, dirs) = temp_dirs();
+    let result = services::approve(services::ApproveParams {
+        id: &id,
+        dirs: &dirs,
+        server: Some(&server.server().base_url()),
+        token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
+        insecure: false,
+        request_timeout: None,
+    })
     .await;
 
     assert!(result.is_ok());
@@ -448,13 +493,17 @@ async fn services_approve_not_found() {
         .on_approve(&id)
         .not_found("service not found");
 
-    let result = services::approve(
-        &id,
-        Some(&server.server().base_url()),
-        Some("test-token"),
-        false,
-        None,
-    )
+    let (_cfg, _state, dirs) = temp_dirs();
+    let result = services::approve(services::ApproveParams {
+        id: &id,
+        dirs: &dirs,
+        server: Some(&server.server().base_url()),
+        token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
+        insecure: false,
+        request_timeout: None,
+    })
     .await;
 
     assert!(result.is_err());
@@ -470,9 +519,13 @@ async fn software_items_list_success() {
         .on_list()
         .ok(&paginated_software_item());
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = software_items::list(software_items::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         query: None,
         page: None,
@@ -491,9 +544,13 @@ async fn api_401_returns_not_authenticated() {
     let server = MockApiServer::start();
     let _m = server.hosts().on_list().unauthorized();
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::list(hosts::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("bad-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         page: None,
         per_page: None,
@@ -517,9 +574,13 @@ async fn api_429_returns_rate_limited() {
     let server = MockApiServer::start();
     let _m = server.hosts().on_list().rate_limited(Some(60));
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::list(hosts::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         page: None,
         per_page: None,
@@ -544,9 +605,13 @@ async fn api_500_returns_server_error() {
         .on_list()
         .internal_error("internal server error");
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::list(hosts::ListParams {
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         page: None,
         per_page: None,
@@ -572,13 +637,17 @@ async fn services_remove_success() {
     let id = service_id();
     let _m = server.services().on_remove(&id).no_content();
 
-    let result = services::remove(
-        &id,
-        Some(&server.server().base_url()),
-        Some("test-token"),
-        false,
-        None,
-    )
+    let (_cfg, _state, dirs) = temp_dirs();
+    let result = services::remove(services::RemoveParams {
+        id: &id,
+        dirs: &dirs,
+        server: Some(&server.server().base_url()),
+        token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
+        insecure: false,
+        request_timeout: None,
+    })
     .await;
 
     assert!(result.is_ok());
@@ -598,10 +667,14 @@ async fn hosts_show_with_agents() {
     }];
     let _m = server.hosts().on_get(&id).ok(&host);
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = hosts::show(hosts::ShowParams {
         id: &id,
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -620,10 +693,14 @@ async fn surfaces_read_success() {
         .on("GET", &format!("/api/v1/surfaces/{surface_id}"))
         .ok(&sample_surface_read());
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = surfaces::read(surfaces::ReadParams {
         surface_id: surface_id.to_string(),
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -640,10 +717,14 @@ async fn surfaces_providers_success() {
         .on("GET", &format!("/api/v1/surfaces/{surface_id}/providers"))
         .ok(&vec![sample_surface_provider_info()]);
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = surfaces::providers(surfaces::ProvidersParams {
         surface_id: surface_id.to_string(),
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -683,13 +764,17 @@ async fn surfaces_dynamic_form_submit_success() {
         OsString::from("--target-provider-id"),
         OsString::from(provider_id),
     ];
-    let result = surfaces::dynamic_invoke(
+    let (_cfg, _state, dirs) = temp_dirs();
+    let result = surfaces::dynamic_invoke(surfaces::DynamicInvokeParams {
         args,
-        Some(&server.server().base_url()),
-        Some("test-token"),
-        false,
-        None,
-    )
+        dirs: &dirs,
+        server: Some(&server.server().base_url()),
+        token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
+        insecure: false,
+        request_timeout: None,
+    })
     .await;
 
     assert!(result.is_ok(), "expected Ok, got: {result:?}");
@@ -725,6 +810,7 @@ async fn surfaces_invoke_splits_sensitive_and_encrypts() {
     .unwrap()
     .clone();
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = surfaces::invoke(surfaces::InvokeParams {
         surface_id: surface_id.to_string(),
         interaction_id: interaction_id.to_string(),
@@ -732,8 +818,11 @@ async fn surfaces_invoke_splits_sensitive_and_encrypts() {
         method: None,
         target_provider_id: Some(provider_id.to_string()),
         timeout_seconds: None,
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -761,6 +850,7 @@ async fn surfaces_invoke_errors_without_encryption_metadata() {
     .unwrap()
     .clone();
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = surfaces::invoke(surfaces::InvokeParams {
         surface_id: surface_id.to_string(),
         interaction_id: interaction_id.to_string(),
@@ -768,8 +858,11 @@ async fn surfaces_invoke_errors_without_encryption_metadata() {
         method: None,
         target_provider_id: Some("provider.sample".to_string()),
         timeout_seconds: None,
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })
@@ -799,6 +892,7 @@ async fn surfaces_invoke_requires_target_provider_id_for_targeted_surface() {
     .unwrap()
     .clone();
 
+    let (_cfg, _state, dirs) = temp_dirs();
     let result = surfaces::invoke(surfaces::InvokeParams {
         surface_id: surface_id.to_string(),
         interaction_id: interaction_id.to_string(),
@@ -806,8 +900,11 @@ async fn surfaces_invoke_requires_target_provider_id_for_targeted_surface() {
         method: None,
         target_provider_id: None,
         timeout_seconds: None,
+        dirs: &dirs,
         server: Some(&server.server().base_url()),
         token: Some("test-token"),
+        profile: None,
+        origins: no_origins(),
         insecure: false,
         request_timeout: None,
     })

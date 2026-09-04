@@ -1,4 +1,4 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -59,16 +59,22 @@ impl HumanOutput for AccessSettingsResponse {
 
 /// Parameters for showing access settings.
 pub struct AccessShowParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
 }
 
 /// Parameters for updating access settings.
 pub struct AccessUpdateParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub auth_token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub mode: RegistrationMode,
@@ -79,9 +85,12 @@ pub struct AccessUpdateParams<'a> {
 }
 
 pub async fn access_show(params: AccessShowParams<'_>) -> Result<AccessSettingsResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -91,9 +100,12 @@ pub async fn access_show(params: AccessShowParams<'_>) -> Result<AccessSettingsR
 }
 
 pub async fn access_update(params: AccessUpdateParams<'_>) -> Result<AccessSettingsResponse> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.auth_token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )

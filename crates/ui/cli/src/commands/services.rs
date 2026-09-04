@@ -1,5 +1,5 @@
-use crate::client::authenticated_client;
-use crate::commands::CliContext;
+use crate::client::authenticated_client_with;
+use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -93,8 +93,11 @@ pub async fn dispatch(command: ServicesCommands, ctx: &CliContext) -> Result<()>
             per_page,
         } => {
             let resp = list(ListParams {
+                dirs: &ctx.dirs,
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 insecure: ctx.insecure,
                 capability: capability.as_deref(),
                 status: status.as_deref(),
@@ -106,46 +109,58 @@ pub async fn dispatch(command: ServicesCommands, ctx: &CliContext) -> Result<()>
             crate::output::print_output(ctx.format, &resp)?;
         }
         ServicesCommands::Show { id } => {
-            let resp = show(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = show(ShowParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         ServicesCommands::Approve { id } => {
-            let resp = approve(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = approve(ApproveParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         ServicesCommands::Reject { id } => {
-            let resp = reject(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = reject(RejectParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         ServicesCommands::Remove { id } => {
-            let resp = remove(
-                &id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = remove(RemoveParams {
+                id: &id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -154,15 +169,18 @@ pub async fn dispatch(command: ServicesCommands, ctx: &CliContext) -> Result<()>
             ping_interval,
             cert_lifetime_hours,
         } => {
-            let resp = update(
-                &id,
+            let resp = update(UpdateParams {
+                id: &id,
                 ping_interval,
                 cert_lifetime_hours,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -170,14 +188,17 @@ pub async fn dispatch(command: ServicesCommands, ctx: &CliContext) -> Result<()>
             target_id,
             source_id,
         } => {
-            let resp = merge(
-                &target_id,
-                &source_id,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = merge(MergeParams {
+                target_id: &target_id,
+                source_id: &source_id,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -187,27 +208,35 @@ pub async fn dispatch(command: ServicesCommands, ctx: &CliContext) -> Result<()>
             disable: _,
             reason,
         } => {
-            let resp = update_freeze(
-                &id,
-                enable,
-                reason.as_deref(),
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = update_freeze(UpdateFreezeParams {
+                id: &id,
+                enabled: enable,
+                reason: reason.as_deref(),
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
         ServicesCommands::Batch { action, ids } => {
-            let resp = batch(
-                &action,
-                &ids,
-                ctx.server.as_deref(),
-                ctx.token.as_deref(),
-                ctx.insecure,
-                ctx.request_timeout,
-            )
+            let resp = batch(BatchParams {
+                action: &action,
+                ids: &ids,
+                dirs: &ctx.dirs,
+                server: ctx.server.as_deref(),
+                token: ctx.token.as_deref(),
+                selection: ProfileSelection {
+                    profile: ctx.profile.as_deref(),
+                    origins: ctx.origins,
+                },
+                insecure: ctx.insecure,
+                request_timeout: ctx.request_timeout,
+            })
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
@@ -368,8 +397,11 @@ impl HumanOutput for BatchActionResponse {
 
 /// Parameters for listing services.
 pub struct ListParams<'a> {
+    pub dirs: &'a uptrakit_directories::AppDirs,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,
     pub capability: Option<&'a str>,
@@ -378,13 +410,105 @@ pub struct ListParams<'a> {
     pub per_page: Option<u64>,
 }
 
+/// Parameters for showing a single service.
+pub struct ShowParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for approving a pending service.
+pub struct ApproveParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for rejecting a pending service.
+pub struct RejectParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for removing (deactivating) a service.
+pub struct RemoveParams<'a> {
+    pub id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for updating a service's configurable settings.
+pub struct UpdateParams<'a> {
+    pub id: &'a Uuid,
+    pub ping_interval: Option<u32>,
+    pub cert_lifetime_hours: Option<u32>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for merging a source service into a target service.
+pub struct MergeParams<'a> {
+    pub target_id: &'a Uuid,
+    pub source_id: &'a Uuid,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
+/// Parameters for enabling or disabling a service's update freeze.
+pub struct UpdateFreezeParams<'a> {
+    pub id: &'a Uuid,
+    pub enabled: bool,
+    pub reason: Option<&'a str>,
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub origins: crate::commands::GlobalOrigins,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 // ── Commands ─────────────────────────────────────────────────────────────────
 
 /// List services with optional filters and pagination.
 pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<ServiceResponse>> {
-    let client = authenticated_client(
+    let client = authenticated_client_with(
+        params.dirs,
         params.server,
         params.token,
+        params.profile,
+        params.origins,
         params.insecure,
         params.request_timeout,
     )
@@ -403,127 +527,159 @@ pub async fn list(params: ListParams<'_>) -> Result<PaginatedResponse<ServiceRes
 }
 
 /// Show details for a single service.
-pub async fn show(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.get_service(id).await.context_to()
+pub async fn show(params: ShowParams<'_>) -> Result<ServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.get_service(params.id).await.context_to()
 }
 
 /// Update a service's configurable settings.
-pub async fn update(
-    id: &Uuid,
-    ping_interval: Option<u32>,
-    cert_lifetime_hours: Option<u32>,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn update(params: UpdateParams<'_>) -> Result<ServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = UpdateServiceRequest {
-        ping_interval_seconds: ping_interval,
-        cert_lifetime_hours,
+        ping_interval_seconds: params.ping_interval,
+        cert_lifetime_hours: params.cert_lifetime_hours,
     };
-    client.update_service(id, &req).await.context_to()
+    client.update_service(params.id, &req).await.context_to()
 }
 
 /// Approve a pending service.
-pub async fn approve(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.approve_service(id).await.context_to()
+pub async fn approve(params: ApproveParams<'_>) -> Result<ServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.approve_service(params.id).await.context_to()
 }
 
 /// Reject a pending service.
-pub async fn reject(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<ServiceResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.reject_service(id).await.context_to()
+pub async fn reject(params: RejectParams<'_>) -> Result<ServiceResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.reject_service(params.id).await.context_to()
 }
 
 /// Remove (deactivate) a service.
-pub async fn remove(
-    id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<MessageResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
-    client.remove_service(id).await.context_to()?;
+pub async fn remove(params: RemoveParams<'_>) -> Result<MessageResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
+    client.remove_service(params.id).await.context_to()?;
     Ok(MessageResponse {
         message: "Service deactivated.".to_string(),
     })
 }
 
 /// Merge a source service into a target service.
-pub async fn merge(
-    target_id: &Uuid,
-    source_id: &Uuid,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<MergeServiceOutput> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn merge(params: MergeParams<'_>) -> Result<MergeServiceOutput> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = MergeAgentRequest {
-        source_id: *source_id,
+        source_id: *params.source_id,
     };
-    let inner = client.merge_service(target_id, &req).await.context_to()?;
+    let inner = client
+        .merge_service(params.target_id, &req)
+        .await
+        .context_to()?;
     Ok(MergeServiceOutput {
-        source_id: *source_id,
+        source_id: *params.source_id,
         inner,
     })
 }
 
+pub struct BatchParams<'a> {
+    pub action: &'a str,
+    pub ids: &'a [Uuid],
+    pub dirs: &'a uptrakit_directories::AppDirs,
+    pub server: Option<&'a str>,
+    pub token: Option<&'a str>,
+    pub selection: ProfileSelection<'a>,
+    pub insecure: bool,
+    pub request_timeout: Option<std::time::Duration>,
+}
+
 /// Perform a batch action on multiple services.
-pub async fn batch(
-    action: &str,
-    ids: &[Uuid],
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<BatchActionResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn batch(params: BatchParams<'_>) -> Result<BatchActionResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.selection.profile,
+        params.selection.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = BatchActionRequest {
-        action: action.to_string(),
-        ids: ids.to_vec(),
+        action: params.action.to_string(),
+        ids: params.ids.to_vec(),
     };
     client.batch_services(&req).await.context_to()
 }
 
 /// Enable or disable the update freeze on a connected service.
-pub async fn update_freeze(
-    id: &Uuid,
-    enabled: bool,
-    reason: Option<&str>,
-    server: Option<&str>,
-    token: Option<&str>,
-    insecure: bool,
-    request_timeout: Option<std::time::Duration>,
-) -> Result<MessageResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+pub async fn update_freeze(params: UpdateFreezeParams<'_>) -> Result<MessageResponse> {
+    let client = authenticated_client_with(
+        params.dirs,
+        params.server,
+        params.token,
+        params.profile,
+        params.origins,
+        params.insecure,
+        params.request_timeout,
+    )
+    .await?;
     let req = SetUpdateFreezeRequest {
-        enabled,
-        reason: reason.map(|s| s.to_string()),
+        enabled: params.enabled,
+        reason: params.reason.map(|s| s.to_string()),
     };
-    client.set_update_freeze(id, &req).await.context_to()
+    client.set_update_freeze(params.id, &req).await.context_to()
 }
 
 /// Format a status string with embedded/yielded flags for list output.

@@ -1,4 +1,5 @@
-use crate::client::authenticated_client;
+use crate::client::authenticated_client_with;
+use crate::commands::ProfileSelection;
 use crate::error::Result;
 use crate::output::HumanOutput;
 use clap::Subcommand;
@@ -42,24 +43,47 @@ impl HumanOutput for NatsSettingsResponse {
 
 /// Show current NATS settings.
 pub async fn nats_show(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NatsSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     client.get_nats_settings().await.context_to()
 }
 
 /// Set the NATS URL.
 pub async fn nats_set(
     url: String,
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    selection: ProfileSelection<'_>,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NatsSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        selection.profile,
+        selection.origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     let req = UpdateNatsSettingsRequest {
         url: Some(serde_json::Value::String(url)),
     };
@@ -68,12 +92,24 @@ pub async fn nats_set(
 
 /// Clear the NATS URL.
 pub async fn nats_clear(
+    dirs: &uptrakit_directories::AppDirs,
     server: Option<&str>,
     token: Option<&str>,
+    profile: Option<&str>,
+    origins: crate::commands::GlobalOrigins,
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<NatsSettingsResponse> {
-    let client = authenticated_client(server, token, insecure, request_timeout).await?;
+    let client = authenticated_client_with(
+        dirs,
+        server,
+        token,
+        profile,
+        origins,
+        insecure,
+        request_timeout,
+    )
+    .await?;
     let req = UpdateNatsSettingsRequest {
         url: Some(serde_json::Value::Null),
     };
