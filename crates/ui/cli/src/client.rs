@@ -112,6 +112,26 @@ pub(crate) fn ca_pem_for_server(
     }
 }
 
+/// Collect the CA-pin candidate for a login against `server`, applying the
+/// most-specific-pin carve-out: when `login_target` already carries its own
+/// pin, that pin applies directly and no sibling candidate set is consulted.
+///
+/// This is the single definition of the candidate-collection rule. The
+/// pre-grant collection and the in-lock write recheck both call it, so the two
+/// sites cannot diverge on the carve-out. A divergence there would orphan a
+/// freshly minted token on every login to a server that has a disagreeing
+/// sibling.
+pub(crate) fn candidate_pin_for_login(
+    config: &Config,
+    login_target: Option<&ProfileName>,
+    server: &str,
+) -> Result<Option<String>> {
+    let own_pin = login_target
+        .and_then(|n| config.profiles.get(n))
+        .and_then(|p| p.ca_pem.as_deref());
+    ca_pem_for_server(config, server, own_pin)
+}
+
 /// Case 2: `--token` (raw) resolved. Resolves `(server, ca_pem)`; the token
 /// itself is the raw override, handled by the caller.
 fn resolve_case_token_override(

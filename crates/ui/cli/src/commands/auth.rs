@@ -753,12 +753,10 @@ pub async fn login(
     // Candidate-pin collection: every profile whose normalized server
     // matches the login target contributes one trust domain. When the login
     // target itself already carries its own pin, that pin applies directly
-    // (a disagreeing sibling is never consulted).
-    let own_pin = login_target
-        .as_ref()
-        .and_then(|n| config.profiles.get(n))
-        .and_then(|p| p.ca_pem.clone());
-    let candidate_pin = crate::client::ca_pem_for_server(&config, &server, own_pin.as_deref())?;
+    // (a disagreeing sibling is never consulted). The in-lock write recheck
+    // recomputes this via the same helper so the two can never diverge.
+    let candidate_pin =
+        crate::client::candidate_pin_for_login(&config, login_target.as_ref(), &server)?;
 
     let mut resolved_pin = candidate_pin.clone();
     let mut newly_established_pin = false;
@@ -1175,13 +1173,19 @@ async fn write_login_result(
         dirs,
         WriteOrder::CredentialsFirst,
         move |mut config, mut credentials| {
-            // Intentionally asymmetric vs. the pre-grant `candidate_pin`
-            // (computed via `ca_pem_for_server`, which short-circuits on the
-            // login target's own pin): `server_scoped_pin` here bails on
-            // sibling-pin disagreement. They can only diverge on an
-            // already-inconsistent store, and nothing is persisted from
-            // either path in that case.
-            let reread_pin = crate::client::server_scoped_pin(&config, &server)?;
+            // Re-derive the candidate exactly as the pre-grant path did, via
+            // the same `candidate_pin_for_login` helper: the login target's own
+            // pin short-circuits the carve-out (a disagreeing sibling is not
+            // consulted), so the recheck compares the run-collected candidate
+            // against a candidate recomputed under the identical rule against
+            // the freshly re-read store. A raw `server_scoped_pin` scan here
+            // would instead bail on an ordinary, spec-tolerated store (target
+            // profile plus a disagreeing sibling at the same server), orphaning
+            // a freshly minted token on every attempt. This branch fires only
+            // when a concurrent `ca trust`/`ca forget` genuinely changed the
+            // target's candidate set.
+            let reread_pin =
+                crate::client::candidate_pin_for_login(&config, login_target.as_ref(), &server)?;
             if reread_pin != candidate_pin {
                 bail!(CliError::Other(format!(
                     "controller CA trust for '{server}' changed while logging in (a concurrent \
@@ -3122,6 +3126,53 @@ mod login_write_on_success_tests {
                 .values()
                 .any(|p| p.email.as_deref() == Some("alice@example.com")),
             "nothing must be persisted on precondition mismatch"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_carve_out_target_pin_with_disagreeing_sibling_succeeds() {
+        // Regression: an explicit `--profile` login whose target carries its
+        // own pin must not be aborted by a disagreeing sibling pin at the same
+        // server. Pre-grant resolves the candidate via the most-specific-pin
+        // carve-out (`ca_pem_for_server`), so the in-lock recheck must apply the
+        // same rule — a raw `server_scoped_pin` scan would bail on this
+        // ordinary, spec-tolerated store and orphan a freshly minted token on
+        // every attempt.
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+
+        seed_full(&dirs, "alice", server, "alice@example.com", "old-tok").await;
+        {
+            let mut config = load_config(&dirs).await.unwrap();
+            config.profiles.get_mut(&name("alice")).unwrap().ca_pem = Some("pin-a".to_string());
+            save_config(&dirs, &config).await.unwrap();
+        }
+        // A disagreeing sibling at the same server: spec-tolerated, repairable.
+        seed_pin_only(&dirs, "bob", server, "pin-b").await;
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("alice")),
+            "alice@example.com",
+            Some("pin-a"), // candidate_pin the run collected via the carve-out
+            None,
+            SecretString::new("new-tok"),
+        )
+        .await
+        .expect("carve-out target pin must satisfy the in-lock recheck");
+        assert_eq!(outcome.target_name, name("alice"));
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles[&name("alice")].ca_pem.as_deref(),
+            Some("pin-a"),
+            "the target keeps its own pin; the sibling is never consulted"
+        );
+        assert_eq!(
+            config.profiles[&name("bob")].ca_pem.as_deref(),
+            Some("pin-b"),
+            "the disagreeing sibling is left untouched"
         );
     }
 
