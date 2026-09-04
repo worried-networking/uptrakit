@@ -22,7 +22,7 @@
 //! `default_profile` with their empty defaults. This is proven by a real
 //! deserialization test below, not merely asserted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ use uptrakit_directories::AppDirs;
 use uptrakit_shared_types::SecretString;
 
 use crate::error::{CliError, Result};
-use crate::profile::ProfileName;
+use crate::profile::{ProfileName, derive_host_form_name};
 
 /// Non-secret, per-profile connection settings (`config.json`).
 #[non_exhaustive]
@@ -142,6 +142,39 @@ pub enum StoreError {
     /// material, which this variant never carries.
     #[error("timed out acquiring a lock on '{path}' after {budget_secs}s")]
     LockTimeout { path: String, budget_secs: u64 },
+
+    /// A locked mutation targeted a profile key absent from `config.json`
+    /// (and, for a credential-only removal, absent from `credentials.json`
+    /// too). A precondition-mismatch error, distinct from
+    /// [`StoreError::DegradationRenameExhausted`].
+    #[error("profile '{name}' is not a stored profile")]
+    UnknownProfile { name: String },
+
+    /// `switch_default_profile`'s locked write targeted a pin-only entry
+    /// (`email: None`), which can never become the default.
+    #[error("profile '{name}' is pin-only and cannot become the default profile")]
+    SwitchTargetPinOnly { name: String },
+
+    /// A removal targeted the current `default_profile` while another full
+    /// profile still exists in the store — the caller must switch the
+    /// default first. `default_profile` only ever clears as part of a
+    /// removal under the sole-full-profile rule.
+    #[error(
+        "cannot remove '{name}': it is the default profile and other full profiles remain; \
+         run `uptrakit auth switch` to a different profile first"
+    )]
+    DefaultProfileRemovalBlocked { name: String },
+
+    /// `auth remove`'s trust-preserving degradation-rename (the last full,
+    /// pinned profile for a server degrades to a renamed pin-only survivor
+    /// instead of being deleted outright) exhausted every suffix width the
+    /// pin-only naming helper ([`derive_host_form_name`](crate::profile::derive_host_form_name))
+    /// tries. Distinct from [`StoreError::UnknownProfile`] and
+    /// [`StoreError::DefaultProfileRemovalBlocked`]: this is the naming
+    /// helper's own typed failure, surfaced as a mutation failure. Neither
+    /// `config.json` nor `credentials.json` is written when this fires.
+    #[error("cannot rename the surviving pinned profile: {reason}")]
+    DegradationRenameExhausted { reason: String },
 }
 
 /// Result alias for the shape-gate and key-pre-pass helpers below, whose
@@ -468,7 +501,29 @@ pub async fn load_credentials(dirs: &AppDirs) -> Result<Credentials> {
     Ok(load_store_locked(dirs).await?.1)
 }
 
-/// Exclusive locked read-modify-write over both store files.
+/// Which file a two-file locked mutation writes first.
+///
+/// Whichever file is written **second** is "the extra": a crash between the
+/// two writes leaves that file's change unobserved. The choice of order is
+/// what preserves the "never a token-less profile" invariant across a crash:
+///
+/// - Creation, refresh, and login (insert-and-repoint) write credentials
+///   first, then config — a crash leaves an [orphaned
+///   credential](ProfileRowState::OrphanedCredential), never a config entry
+///   with no matching token.
+/// - Deletion and the degradation-rename mutation write config first, then
+///   delete/rewrite credentials — a crash again leaves only an orphaned
+///   credential (under the removed key), never a dangling reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteOrder {
+    /// `credentials.json` first, then `config.json`.
+    CredentialsFirst,
+    /// `config.json` first, then `credentials.json`.
+    ConfigFirst,
+}
+
+/// Exclusive locked read-modify-write over both store files, in the given
+/// [`WriteOrder`].
 ///
 /// Acquires the exclusive lock on `.profiles.lock` **exactly once** — the
 /// delta closure runs against a *fresh* re-read of both files taken inside
@@ -481,11 +536,17 @@ pub async fn load_credentials(dirs: &AppDirs) -> Result<Credentials> {
 /// directories exist) → open + exclusively acquire `.profiles.lock` → fresh
 /// re-read via [`read_store_unlocked`] → `delta(config, credentials)` (the
 /// caller re-validates any precondition against this fresh state; a stale
-/// precondition fails with the caller's own typed error) → write both files
-/// → release (the lock file descriptor drops when this function returns).
-pub async fn with_locked_store<F>(dirs: &AppDirs, delta: F) -> Result<()>
+/// precondition fails with the caller's own typed error, and neither file is
+/// written) → write both files in `order` → release (the lock file
+/// descriptor drops when this function returns).
+///
+/// `delta` also returns an arbitrary `Out` value threaded back to the
+/// caller — e.g. a displaced-credential notice or a degradation-rename
+/// survivor name — so higher-level mutations built on this primitive can
+/// report what happened without the store printing anything itself.
+pub async fn with_locked_store<F, Out>(dirs: &AppDirs, order: WriteOrder, delta: F) -> Result<Out>
 where
-    F: FnOnce(Config, Credentials) -> Result<(Config, Credentials)>,
+    F: FnOnce(Config, Credentials) -> Result<(Config, Credentials, Out)>,
 {
     write_preamble(dirs).await?;
 
@@ -496,13 +557,487 @@ where
     acquire_lock(&file, LockKind::Exclusive, &lock_path_display).await?;
 
     let (config, credentials) = read_store_unlocked(dirs)?;
-    let (config, credentials) = delta(config, credentials)?;
+    let delta_result = delta(config, credentials);
 
-    save_config(dirs, &config).await?;
-    save_credentials(dirs, &credentials).await?;
+    let (config, credentials, out) = match delta_result {
+        Ok(v) => v,
+        Err(e) => {
+            drop(file);
+            return Err(e);
+        }
+    };
+
+    let write_result: Result<()> = async {
+        match order {
+            WriteOrder::CredentialsFirst => {
+                save_credentials(dirs, &credentials).await?;
+                save_config(dirs, &config).await?;
+            }
+            WriteOrder::ConfigFirst => {
+                save_config(dirs, &config).await?;
+                save_credentials(dirs, &credentials).await?;
+            }
+        }
+        Ok(())
+    }
+    .await;
 
     drop(file);
-    Ok(())
+    write_result?;
+    Ok(out)
+}
+
+/// Exclusive locked read-modify-write that writes only `config.json`.
+///
+/// Used for mutations that never touch `credentials.json` at all — a
+/// pin-only creation, a default-profile repoint, or a bulk CA-pin field
+/// update. Since only one file is ever written, there is no crash window
+/// between two writes to reason about.
+async fn with_locked_config_only<F, Out>(dirs: &AppDirs, delta: F) -> Result<Out>
+where
+    F: FnOnce(Config, Credentials) -> Result<(Config, Out)>,
+{
+    write_preamble(dirs).await?;
+
+    let lock_path = dirs.config_path(LOCK_FILE_NAME).context_to()?;
+    let lock_path_display = lock_path.display().to_string();
+    let file = open_lock_file(&lock_path).context_to()?;
+
+    acquire_lock(&file, LockKind::Exclusive, &lock_path_display).await?;
+
+    let (config, credentials) = read_store_unlocked(dirs)?;
+    let delta_result = delta(config, credentials);
+
+    let (config, out) = match delta_result {
+        Ok(v) => v,
+        Err(e) => {
+            drop(file);
+            return Err(e);
+        }
+    };
+
+    let write_result = save_config(dirs, &config).await;
+    drop(file);
+    write_result?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------
+// Cross-file classification and resolution
+// ---------------------------------------------------------------------
+
+/// Five-state cross-file classification of a store entry, per key.
+///
+/// Distinct from [`ResolvedProfile`]: resolution (used by anything that
+/// needs to authenticate as a profile) keys **only** on the config-side
+/// `email: None` marker; classification (used by `auth list` and similar
+/// display surfaces) additionally splits the same-key case into
+/// [`PinOnlyStrayCredential`](ProfileRowState::PinOnlyStrayCredential) so a
+/// pin-only-upgrade crash residue is never rendered as plain
+/// [`PinOnly`](ProfileRowState::PinOnly).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileRowState {
+    /// A full profile (`email: Some`) with a matching credential.
+    Ok,
+    /// A full profile (`email: Some`) with no matching credential.
+    NoToken,
+    /// A pin-only entry (`email: None`) with no matching credential — the
+    /// ordinary, intended shape of a CA-trust-only record.
+    PinOnly,
+    /// A pin-only entry (`email: None`) that **also** has a same-key
+    /// credential — pin-only-upgrade crash residue. Must always be surfaced
+    /// distinctly, never rendered as plain [`PinOnly`](Self::PinOnly).
+    PinOnlyStrayCredential,
+    /// A `credentials.json` entry with no matching `config.json` entry.
+    /// Never auto-deleted; only an explicit, independent removal clears it.
+    OrphanedCredential,
+}
+
+/// Classify every key present in either store file.
+///
+/// Iterates `config.profiles` first (classifying each as
+/// [`Ok`](ProfileRowState::Ok), [`NoToken`](ProfileRowState::NoToken),
+/// [`PinOnly`](ProfileRowState::PinOnly), or
+/// [`PinOnlyStrayCredential`](ProfileRowState::PinOnlyStrayCredential) purely
+/// from `(email, has_credential)`), then adds every `credentials.tokens` key
+/// absent from `config.profiles` as
+/// [`OrphanedCredential`](ProfileRowState::OrphanedCredential).
+#[must_use]
+pub fn classify_rows(
+    config: &Config,
+    credentials: &Credentials,
+) -> BTreeMap<ProfileName, ProfileRowState> {
+    let mut rows = BTreeMap::new();
+
+    for (name, profile) in &config.profiles {
+        let has_credential = credentials.tokens.contains_key(name);
+        let state = match (&profile.email, has_credential) {
+            (Some(_), true) => ProfileRowState::Ok,
+            (Some(_), false) => ProfileRowState::NoToken,
+            (None, true) => ProfileRowState::PinOnlyStrayCredential,
+            (None, false) => ProfileRowState::PinOnly,
+        };
+        rows.insert(name.clone(), state);
+    }
+
+    for name in credentials.tokens.keys() {
+        if !config.profiles.contains_key(name) {
+            rows.insert(name.clone(), ProfileRowState::OrphanedCredential);
+        }
+    }
+
+    rows
+}
+
+/// Outcome of resolving a profile key for authentication purposes.
+///
+/// No `PartialEq`/`Eq`: [`ProfileCredential`] wraps a [`SecretString`],
+/// which deliberately does not implement equality comparison. Tests match
+/// on the variant instead of comparing whole values.
+#[non_exhaustive]
+#[derive(Debug, Clone)]
+pub enum ResolvedProfile {
+    /// A full profile with a matching credential — ready to authenticate.
+    LoggedIn {
+        config: ProfileConfig,
+        credential: ProfileCredential,
+    },
+    /// Not usable for authentication, naming the profile key that was
+    /// looked up — whether because it does not exist (including a dangling
+    /// `default_profile`), is pin-only (`email: None`, regardless of any
+    /// same-key credential — resolution keys only on this, never on a
+    /// credentials-side lookup), or lacks a matching credential.
+    NotLoggedIn { name: ProfileName },
+}
+
+/// Resolve `name` against `config`/`credentials` for authentication.
+///
+/// Resolution rule: keys **only** on the config-side `email: None` marker.
+/// A same-key stray credential on a pin-only entry never makes it
+/// resolvable — that split is [`classify_rows`]'s concern, not this one's.
+/// A missing `config.profiles` entry (including a dangling
+/// `default_profile` naming a profile that no longer exists) resolves
+/// [`NotLoggedIn`](ResolvedProfile::NotLoggedIn) naming `name` — never a
+/// panic, never a silent fallback.
+#[must_use]
+pub fn resolve_profile(
+    config: &Config,
+    credentials: &Credentials,
+    name: &ProfileName,
+) -> ResolvedProfile {
+    let Some(profile) = config.profiles.get(name) else {
+        return ResolvedProfile::NotLoggedIn { name: name.clone() };
+    };
+    if profile.email.is_none() {
+        return ResolvedProfile::NotLoggedIn { name: name.clone() };
+    }
+    match credentials.tokens.get(name) {
+        Some(credential) => ResolvedProfile::LoggedIn {
+            config: profile.clone(),
+            credential: credential.clone(),
+        },
+        None => ResolvedProfile::NotLoggedIn { name: name.clone() },
+    }
+}
+
+// ---------------------------------------------------------------------
+// Mutation operations
+// ---------------------------------------------------------------------
+
+/// Outcome of [`upsert_profile`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpsertOutcome {
+    /// The credentials-side key this write silently overwrote — an orphan
+    /// or a same-key stray entry that already held a credential under the
+    /// target key. `None` when no credential existed at that key before
+    /// this write. The store prints nothing; the calling command uses
+    /// this to print the displaced-token notice before the fact is lost.
+    pub displaced_credential: Option<ProfileName>,
+}
+
+/// Insert or replace the profile at `name`.
+///
+/// `credential.is_some()` (creation/refresh/login) writes credentials first,
+/// then config ([`WriteOrder::CredentialsFirst`]) — a crash between the two
+/// leaves an [orphaned credential](ProfileRowState::OrphanedCredential),
+/// never a token-less profile. `credential.is_none()` (a pin-only
+/// creation/upgrade) writes only `config.json` — a single-file write with no
+/// crash window, the deliberate exception to "never a token-less profile"
+/// since a pin-only entry was never a token-holder to begin with.
+///
+/// `set_default: true` repoints `default_profile` to `name` in the same
+/// locked write (used by login's insert-and-repoint).
+pub async fn upsert_profile(
+    dirs: &AppDirs,
+    name: ProfileName,
+    profile_config: ProfileConfig,
+    credential: Option<ProfileCredential>,
+    set_default: bool,
+) -> Result<UpsertOutcome> {
+    if let Some(credential) = credential {
+        with_locked_store(
+            dirs,
+            WriteOrder::CredentialsFirst,
+            move |mut config, mut credentials| {
+                let displaced_credential =
+                    credentials.tokens.contains_key(&name).then(|| name.clone());
+                credentials.tokens.insert(name.clone(), credential);
+                config.profiles.insert(name.clone(), profile_config);
+                if set_default {
+                    config.default_profile = Some(name);
+                }
+                Ok((
+                    config,
+                    credentials,
+                    UpsertOutcome {
+                        displaced_credential,
+                    },
+                ))
+            },
+        )
+        .await
+    } else {
+        with_locked_config_only(dirs, move |mut config, _credentials| {
+            config.profiles.insert(name.clone(), profile_config);
+            if set_default {
+                config.default_profile = Some(name);
+            }
+            Ok((
+                config,
+                UpsertOutcome {
+                    displaced_credential: None,
+                },
+            ))
+        })
+        .await
+    }
+}
+
+/// Repoint `default_profile` to `name`, without touching any profile entry
+/// (`auth switch`'s repoint-only write — see [`upsert_profile`]'s
+/// `set_default` for login's insert-and-repoint variant).
+///
+/// Fails with [`StoreError::UnknownProfile`] when `name` is not a stored
+/// profile, or [`StoreError::SwitchTargetPinOnly`] when it is pin-only
+/// (`email: None`) — a pin-only entry can never become the default.
+pub async fn switch_default_profile(dirs: &AppDirs, name: ProfileName) -> Result<()> {
+    with_locked_config_only(dirs, move |mut config, _credentials| {
+        match config.profiles.get(&name) {
+            Some(profile) if profile.email.is_some() => {
+                config.default_profile = Some(name);
+                Ok((config, ()))
+            }
+            Some(_) => bail!(CliError::Store(StoreError::SwitchTargetPinOnly {
+                name: name.as_str().to_string(),
+            })),
+            None => bail!(CliError::Store(StoreError::UnknownProfile {
+                name: name.as_str().to_string(),
+            })),
+        }
+    })
+    .await
+}
+
+/// Apply `mutate` to every `config.json` entry whose `(name, profile)`
+/// matches `predicate`, in a single locked, config-only write. Returns the
+/// number of entries mutated.
+///
+/// Used by the server-scoped CA-pin bulk operations (`ca trust`/`ca forget`)
+/// — config-only since CA-pin fields live entirely in
+/// `ProfileConfig`, never in `credentials.json`.
+pub async fn update_matching_profiles<P, M>(
+    dirs: &AppDirs,
+    predicate: P,
+    mutate: M,
+) -> Result<usize>
+where
+    P: Fn(&ProfileName, &ProfileConfig) -> bool,
+    M: Fn(&mut ProfileConfig),
+{
+    with_locked_config_only(dirs, move |mut config, _credentials| {
+        let mut count = 0usize;
+        for (name, profile) in config.profiles.iter_mut() {
+            if predicate(name, profile) {
+                mutate(profile);
+                count += 1;
+            }
+        }
+        Ok((config, count))
+    })
+    .await
+}
+
+/// Outcome of [`remove_profile`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoveOutcome {
+    /// A plain removal (including a credential-only orphan removal).
+    /// `default_cleared` is `true` when this removal cleared
+    /// `default_profile` under the sole-full-profile rule.
+    Deleted { default_cleared: bool },
+    /// The trust-preserving degradation: `name` was the last (full or
+    /// pin-only) entry for its normalized server and carried a pin, so
+    /// instead of a plain delete the same locked write degraded it to a
+    /// renamed pin-only survivor at `survivor_name`.
+    Degraded {
+        survivor_name: ProfileName,
+        default_cleared: bool,
+    },
+}
+
+/// Parse `server` (an already-normalized server URL) into `(host, port)` for
+/// [`derive_host_form_name`].
+fn parse_host_port(server: &str) -> Result<(String, Option<u16>)> {
+    let parsed = url::Url::parse(server).map_err(|e| {
+        report!(CliError::Other(format!(
+            "invalid server URL '{server}': {e}"
+        )))
+    })?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| {
+            report!(CliError::Other(format!(
+                "server URL '{server}' has no host"
+            )))
+        })?
+        .to_string();
+    Ok((host, parsed.port()))
+}
+
+/// Remove the profile at `name`.
+///
+/// Three cases, all in one locked, config-first write
+/// ([`WriteOrder::ConfigFirst`]):
+///
+/// - `name` is a `credentials.json`-only orphan (no `config.json` entry):
+///   removes only the credentials entry.
+/// - `name` is a full or pin-only profile that is **not** the last (full or
+///   pin-only) entry for its normalized server (or has no CA pin): a plain
+///   delete — removes the config entry, then the credentials entry.
+/// - `name` is a **full, pinned** profile that **is** the last entry for its
+///   server: the trust-preserving degradation-rename. The survivor's name is
+///   derived via the [`derive_host_form_name`] naming helper (passing `Some(&name)` as
+///   `extra_collision` to avoid landing on the key being freed); its
+///   [`PinOnlyNamingError::Exhausted`] failure is threaded as
+///   [`StoreError::DegradationRenameExhausted`], a typed mutation failure
+///   distinct from [`StoreError::UnknownProfile`] — when it fires, neither
+///   file is written (the delta closure returns before any write happens).
+///   The write order is the same config-first deletion order used by a
+///   plain delete: a crash between the config rewrite and the credentials
+///   deletion surfaces an independently-removable
+///   [`OrphanedCredential`](ProfileRowState::OrphanedCredential) under the
+///   **old** key.
+///
+/// `default_profile` clears only under the sole-full-profile rule: removing
+/// the current default while it is the only full profile in the store
+/// clears it; removing the current default while another full profile
+/// remains fails with [`StoreError::DefaultProfileRemovalBlocked`] instead
+/// (the caller must switch first); removing a non-default profile — pinned,
+/// last-of-server or not — never touches `default_profile`.
+pub async fn remove_profile(dirs: &AppDirs, name: ProfileName) -> Result<RemoveOutcome> {
+    with_locked_store(
+        dirs,
+        WriteOrder::ConfigFirst,
+        move |mut config, mut credentials| {
+            let Some(profile) = config.profiles.get(&name).cloned() else {
+                // Credential-only orphan removal: no config.json entry at all.
+                if credentials.tokens.remove(&name).is_none() {
+                    bail!(CliError::Store(StoreError::UnknownProfile {
+                        name: name.as_str().to_string(),
+                    }));
+                }
+                return Ok((
+                    config,
+                    credentials,
+                    RemoveOutcome::Deleted {
+                        default_cleared: false,
+                    },
+                ));
+            };
+
+            let full_profile_count = config
+                .profiles
+                .values()
+                .filter(|p| p.email.is_some())
+                .count();
+            let is_full = profile.email.is_some();
+            let is_sole_full_profile = is_full && full_profile_count == 1;
+            let was_default = config.default_profile.as_ref() == Some(&name);
+
+            if was_default && is_full && !is_sole_full_profile {
+                bail!(CliError::Store(StoreError::DefaultProfileRemovalBlocked {
+                    name: name.as_str().to_string(),
+                }));
+            }
+            let default_cleared = was_default && is_sole_full_profile;
+
+            let has_pin = profile.ca_pem.is_some();
+            let is_last_for_server = !config
+                .profiles
+                .iter()
+                .any(|(other_name, other)| other_name != &name && other.server == profile.server);
+
+            if is_full && has_pin && is_last_for_server {
+                let (host, port) = parse_host_port(&profile.server)?;
+                let config_keys: BTreeSet<ProfileName> = config
+                    .profiles
+                    .keys()
+                    .filter(|k| *k != &name)
+                    .cloned()
+                    .collect();
+                let credential_keys: BTreeSet<ProfileName> =
+                    credentials.tokens.keys().cloned().collect();
+
+                let survivor_name = derive_host_form_name(
+                    &config_keys,
+                    &credential_keys,
+                    &host,
+                    port,
+                    &profile.server,
+                    Some(&name),
+                )
+                .map_err(|e| {
+                    report!(CliError::Store(StoreError::DegradationRenameExhausted {
+                        reason: e.to_string(),
+                    }))
+                })?;
+
+                config.profiles.remove(&name);
+                config.profiles.insert(
+                    survivor_name.clone(),
+                    ProfileConfig::new(profile.server.clone(), None, profile.ca_pem.clone()),
+                );
+                if default_cleared {
+                    config.default_profile = None;
+                }
+                credentials.tokens.remove(&name);
+
+                return Ok((
+                    config,
+                    credentials,
+                    RemoveOutcome::Degraded {
+                        survivor_name,
+                        default_cleared,
+                    },
+                ));
+            }
+
+            config.profiles.remove(&name);
+            if default_cleared {
+                config.default_profile = None;
+            }
+            credentials.tokens.remove(&name);
+
+            Ok((
+                config,
+                credentials,
+                RemoveOutcome::Deleted { default_cleared },
+            ))
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -917,9 +1452,11 @@ mod tests {
 
         let (release_tx, join) = spawn_wedged_holder(lock_path, LockKind::Exclusive);
 
-        let err = with_locked_store(&dirs, |config, creds| Ok((config, creds)))
-            .await
-            .expect_err("bounded exclusive acquisition against a wedged holder must fail");
+        let err = with_locked_store(&dirs, WriteOrder::ConfigFirst, |config, creds| {
+            Ok((config, creds, ()))
+        })
+        .await
+        .expect_err("bounded exclusive acquisition against a wedged holder must fail");
         let msg = err.to_string();
         assert!(msg.contains(LOCK_FILE_NAME), "got: {msg}");
 
@@ -941,14 +1478,14 @@ mod tests {
         assert!(!dirs.config_dir().exists());
         assert!(!dirs.state_dir().exists());
 
-        with_locked_store(&dirs, |mut config, creds| {
+        with_locked_store(&dirs, WriteOrder::ConfigFirst, |mut config, creds| {
             let name: ProfileName = "fresh".parse().expect("valid name");
             config.profiles.insert(
                 name.clone(),
                 ProfileConfig::new("https://fresh.example.com".into(), None, None),
             );
             config.default_profile = Some(name);
-            Ok((config, creds))
+            Ok((config, creds, ()))
         })
         .await
         .expect("locked rmw on fresh home");
@@ -983,7 +1520,7 @@ mod tests {
 
         let new_name: ProfileName = "new".parse().expect("valid name");
         let existing_for_delta = existing.clone();
-        with_locked_store(&dirs, move |mut config, creds| {
+        with_locked_store(&dirs, WriteOrder::ConfigFirst, move |mut config, creds| {
             assert!(
                 config.profiles.contains_key(&existing_for_delta),
                 "delta must observe the fresh re-read, not the caller's stale initial load"
@@ -992,7 +1529,7 @@ mod tests {
                 new_name,
                 ProfileConfig::new("https://new.example.com".into(), None, None),
             );
-            Ok((config, creds))
+            Ok((config, creds, ()))
         })
         .await
         .expect("locked rmw");
@@ -1007,7 +1544,9 @@ mod tests {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         dirs.ensure_dirs().await.expect("ensure dirs");
 
-        let write_fut = with_locked_store(&dirs, |config, creds| Ok((config, creds)));
+        let write_fut = with_locked_store(&dirs, WriteOrder::ConfigFirst, |config, creds| {
+            Ok((config, creds, ()))
+        });
         let read_fut = load_store_locked(&dirs);
         let (write_res, read_res) = tokio::join!(write_fut, read_fut);
         write_res.expect("locked write must complete");
@@ -1138,6 +1677,693 @@ mod tests {
         assert_eq!(
             mode_before, mode_after,
             "a load over pre-existing dirs must never change their permissions"
+        );
+    }
+
+    // -- cross-file classification and resolution ---------------------------
+
+    fn full_profile(server: &str, email: &str) -> ProfileConfig {
+        ProfileConfig::new(server.to_string(), Some(email.to_string()), None)
+    }
+
+    fn pin_only_profile(server: &str) -> ProfileConfig {
+        ProfileConfig::new(server.to_string(), None, Some("pem-data".to_string()))
+    }
+
+    fn cred(token: &str) -> ProfileCredential {
+        ProfileCredential::new(SecretString::new(token.to_string()))
+    }
+
+    #[test]
+    fn classify_full_profile_without_credential_is_no_token() {
+        let name: ProfileName = "no-token".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            full_profile("https://a.example.com", "a@example.com"),
+        );
+        let credentials = Credentials::default();
+
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(rows.get(&name), Some(&ProfileRowState::NoToken));
+
+        match resolve_profile(&config, &credentials, &name) {
+            ResolvedProfile::NotLoggedIn { name: n } => assert_eq!(n, name),
+            other => panic!("expected NotLoggedIn, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn classify_orphaned_credential_is_kept_and_classified() {
+        let name: ProfileName = "orphan".parse().expect("valid name");
+        let config = Config::default();
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(name.clone(), cred("orphan-token"));
+
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(rows.get(&name), Some(&ProfileRowState::OrphanedCredential));
+
+        match resolve_profile(&config, &credentials, &name) {
+            ResolvedProfile::NotLoggedIn { name: n } => assert_eq!(n, name),
+            other => panic!("expected NotLoggedIn, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn classify_same_key_stray_is_pin_only_stray_never_plain_pin_only() {
+        let name: ProfileName = "stray".parse().expect("valid name");
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name.clone(), pin_only_profile("https://b.example.com"));
+        let mut credentials = Credentials::default();
+        credentials.tokens.insert(name.clone(), cred("stray-token"));
+
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(
+            rows.get(&name),
+            Some(&ProfileRowState::PinOnlyStrayCredential),
+            "a same-key stray must never classify as plain PinOnly"
+        );
+
+        // Resolution keys only on config-side `email: None` — never on the
+        // credentials-side lookup — so this still resolves NotLoggedIn.
+        match resolve_profile(&config, &credentials, &name) {
+            ResolvedProfile::NotLoggedIn { name: n } => assert_eq!(n, name),
+            other => panic!("expected NotLoggedIn, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn dangling_default_profile_resolves_not_logged_in_naming_it() {
+        let missing: ProfileName = "ghost".parse().expect("valid name");
+        let config = Config {
+            default_profile: Some(missing.clone()),
+            ..Config::default()
+        };
+        let credentials = Credentials::default();
+
+        match resolve_profile(&config, &credentials, &missing) {
+            ResolvedProfile::NotLoggedIn { name } => assert_eq!(name, missing),
+            other => panic!("expected NotLoggedIn naming the dangling default, got {other:?}"),
+        }
+    }
+
+    // -- directional write order: crash simulations --------------------------
+
+    #[tokio::test(start_paused = true)]
+    async fn creation_crash_after_credentials_write_yields_orphan_not_token_less_profile() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "created".parse().expect("valid name");
+
+        // Creation writes credentials.json first; simulate a crash right
+        // after that write by never writing config.json at all.
+        let mut credentials = Credentials::default();
+        credentials.tokens.insert(name.clone(), cred("fresh-token"));
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials (simulated first half of creation)");
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after crash");
+        assert!(
+            !config.profiles.contains_key(&name),
+            "config.json must never have observed the entry"
+        );
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(
+            rows.get(&name),
+            Some(&ProfileRowState::OrphanedCredential),
+            "a creation crash must yield an orphaned credential, never a token-less profile"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deletion_crash_after_config_write_yields_orphan_under_removed_key() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "deleted".parse().expect("valid name");
+
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            full_profile("https://c.example.com", "c@example.com"),
+        );
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(name.clone(), cred("about-to-be-deleted"));
+        save_config(&dirs, &config)
+            .await
+            .expect("save initial config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save initial credentials");
+
+        // Deletion writes config.json first (entry removed); simulate a
+        // crash right after that write by never removing the credential.
+        config.profiles.remove(&name);
+        save_config(&dirs, &config)
+            .await
+            .expect("save config (simulated first half of deletion)");
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after crash");
+        assert!(!config.profiles.contains_key(&name));
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(
+            rows.get(&name),
+            Some(&ProfileRowState::OrphanedCredential),
+            "a deletion crash must surface the residue as an orphaned credential under the removed key"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_crash_after_credentials_write_yields_fresh_token_and_stale_config() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "refreshed".parse().expect("valid name");
+
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            full_profile("https://d.example.com", "old@example.com"),
+        );
+        let mut credentials = Credentials::default();
+        credentials.tokens.insert(name.clone(), cred("old-token"));
+        save_config(&dirs, &config)
+            .await
+            .expect("save initial config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save initial credentials");
+
+        // Refresh writes credentials.json first (fresh token) then would
+        // rewrite config.json (e.g. a re-confirmed email); simulate a crash
+        // right after the credentials write by never touching config.json.
+        let mut refreshed_credentials = Credentials::default();
+        refreshed_credentials
+            .tokens
+            .insert(name.clone(), cred("fresh-token"));
+        save_credentials(&dirs, &refreshed_credentials)
+            .await
+            .expect("save refreshed credentials (simulated first half of refresh)");
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after crash");
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(rows.get(&name), Some(&ProfileRowState::Ok));
+
+        match resolve_profile(&config, &credentials, &name) {
+            ResolvedProfile::LoggedIn {
+                config: c,
+                credential,
+            } => {
+                assert_eq!(
+                    credential.token.expose_secret(),
+                    "fresh-token",
+                    "credential must carry the fresh token"
+                );
+                assert_eq!(
+                    c.email.as_deref(),
+                    Some("old@example.com"),
+                    "config entry must remain stale — the crash never let the config rewrite land"
+                );
+            }
+            other => panic!("expected LoggedIn, got {other:?}"),
+        }
+    }
+
+    // -- mutation ops: upsert, switch, bulk update ---------------------------
+
+    #[tokio::test(start_paused = true)]
+    async fn upsert_profile_overwrite_reports_displaced_credential() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "reused".parse().expect("valid name");
+
+        // Pre-existing orphan credential occupying the target key.
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(name.clone(), cred("stale-orphan-token"));
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("seed orphan credential");
+
+        let outcome = upsert_profile(
+            &dirs,
+            name.clone(),
+            full_profile("https://e.example.com", "e@example.com"),
+            Some(cred("new-token")),
+            false,
+        )
+        .await
+        .expect("upsert must succeed");
+
+        assert_eq!(
+            outcome.displaced_credential,
+            Some(name.clone()),
+            "overwriting an existing credentials-side key must report the displaced key"
+        );
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after upsert");
+        assert_eq!(
+            classify_rows(&config, &credentials).get(&name),
+            Some(&ProfileRowState::Ok)
+        );
+        assert_eq!(
+            credentials
+                .tokens
+                .get(&name)
+                .expect("present")
+                .token
+                .expose_secret(),
+            "new-token"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn upsert_profile_pin_only_is_single_file_config_only_write() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "pinned".parse().expect("valid name");
+
+        let outcome = upsert_profile(
+            &dirs,
+            name.clone(),
+            pin_only_profile("https://f.example.com"),
+            None,
+            false,
+        )
+        .await
+        .expect("pin-only upsert must succeed");
+        assert_eq!(outcome.displaced_credential, None);
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after upsert");
+        assert_eq!(
+            classify_rows(&config, &credentials).get(&name),
+            Some(&ProfileRowState::PinOnly)
+        );
+        assert!(
+            credentials.tokens.is_empty(),
+            "pin-only creation must never touch credentials.json"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_repoints_without_touching_entries() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let a: ProfileName = "switch-a".parse().expect("valid name");
+        let b: ProfileName = "switch-b".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            a.clone(),
+            full_profile("https://g.example.com", "a@example.com"),
+        );
+        config.profiles.insert(
+            b.clone(),
+            full_profile("https://h.example.com", "b@example.com"),
+        );
+        config.default_profile = Some(a);
+        save_config(&dirs, &config).await.expect("save config");
+
+        switch_default_profile(&dirs, b.clone())
+            .await
+            .expect("switch must succeed");
+
+        let loaded = load_config(&dirs).await.expect("load config");
+        assert_eq!(loaded.default_profile, Some(b));
+        assert_eq!(loaded.profiles.len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_rejects_pin_only_target() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "pin-target".parse().expect("valid name");
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name.clone(), pin_only_profile("https://i.example.com"));
+        save_config(&dirs, &config).await.expect("save config");
+
+        let err = switch_default_profile(&dirs, name)
+            .await
+            .expect_err("switching to a pin-only profile must fail");
+        match err.current_context() {
+            CliError::Store(StoreError::SwitchTargetPinOnly { .. }) => {}
+            other => panic!("expected SwitchTargetPinOnly, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_rejects_unknown_target() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "nope".parse().expect("valid name");
+
+        let err = switch_default_profile(&dirs, name)
+            .await
+            .expect_err("switching to an unknown profile must fail");
+        match err.current_context() {
+            CliError::Store(StoreError::UnknownProfile { .. }) => {}
+            other => panic!("expected UnknownProfile, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn update_matching_profiles_mutates_only_matches_and_is_config_only() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let matching: ProfileName = "match".parse().expect("valid name");
+        let other: ProfileName = "no-match".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            matching.clone(),
+            pin_only_profile("https://match.example.com"),
+        );
+        config
+            .profiles
+            .insert(other.clone(), pin_only_profile("https://other.example.com"));
+        save_config(&dirs, &config).await.expect("save config");
+
+        let count = update_matching_profiles(
+            &dirs,
+            |_name, profile| profile.server == "https://match.example.com",
+            |profile| profile.ca_pem = Some("updated-pem".to_string()),
+        )
+        .await
+        .expect("bulk update must succeed");
+        assert_eq!(count, 1);
+
+        let loaded = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            loaded
+                .profiles
+                .get(&matching)
+                .expect("present")
+                .ca_pem
+                .as_deref(),
+            Some("updated-pem")
+        );
+        assert_eq!(
+            loaded
+                .profiles
+                .get(&other)
+                .expect("present")
+                .ca_pem
+                .as_deref(),
+            Some("pem-data"),
+            "non-matching entries must be untouched"
+        );
+    }
+
+    // -- remove_profile: plain delete, orphan removal, defaults --------------
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_unknown_key_fails() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "absent".parse().expect("valid name");
+
+        let err = remove_profile(&dirs, name)
+            .await
+            .expect_err("removing an absent key must fail");
+        match err.current_context() {
+            CliError::Store(StoreError::UnknownProfile { .. }) => {}
+            other => panic!("expected UnknownProfile, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_orphan_only_removes_credential() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "orphan-only".parse().expect("valid name");
+        let mut credentials = Credentials::default();
+        credentials.tokens.insert(name.clone(), cred("orphan"));
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+
+        let outcome = remove_profile(&dirs, name.clone())
+            .await
+            .expect("orphan-only removal must succeed");
+        assert_eq!(
+            outcome,
+            RemoveOutcome::Deleted {
+                default_cleared: false
+            }
+        );
+
+        let loaded = load_credentials(&dirs).await.expect("load credentials");
+        assert!(!loaded.tokens.contains_key(&name));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_plain_delete_not_last_of_server() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let a: ProfileName = "shared-a".parse().expect("valid name");
+        let b: ProfileName = "shared-b".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            a.clone(),
+            full_profile("https://shared.example.com", "a@example.com"),
+        );
+        config
+            .profiles
+            .insert(b.clone(), pin_only_profile("https://shared.example.com"));
+        let mut credentials = Credentials::default();
+        credentials.tokens.insert(a.clone(), cred("tok-a"));
+        save_config(&dirs, &config).await.expect("save config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+
+        let outcome = remove_profile(&dirs, a.clone())
+            .await
+            .expect("plain delete must succeed");
+        assert_eq!(
+            outcome,
+            RemoveOutcome::Deleted {
+                default_cleared: false
+            }
+        );
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after removal");
+        assert!(!config.profiles.contains_key(&a));
+        assert!(!credentials.tokens.contains_key(&a));
+        assert!(
+            config.profiles.contains_key(&b),
+            "the sibling pin-only entry for the same server must survive untouched"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_blocked_when_default_and_other_full_profiles_remain() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let a: ProfileName = "default-a".parse().expect("valid name");
+        let b: ProfileName = "other-full-b".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            a.clone(),
+            full_profile("https://j.example.com", "a@example.com"),
+        );
+        config.profiles.insert(
+            b.clone(),
+            full_profile("https://k.example.com", "b@example.com"),
+        );
+        config.default_profile = Some(a.clone());
+        save_config(&dirs, &config).await.expect("save config");
+
+        let err = remove_profile(&dirs, a)
+            .await
+            .expect_err("removing the default while another full profile remains must fail");
+        match err.current_context() {
+            CliError::Store(StoreError::DefaultProfileRemovalBlocked { .. }) => {}
+            other => panic!("expected DefaultProfileRemovalBlocked, got {other:?}"),
+        }
+    }
+
+    // -- degradation-rename mutation ------------------------------------------
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_degrades_last_pinned_of_server_instead_of_deleting() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "victim".parse().expect("valid name");
+        let server = "https://victim.example.com";
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            ProfileConfig::new(
+                server.to_string(),
+                Some("victim@example.com".to_string()),
+                Some("pem-data".to_string()),
+            ),
+        );
+        config.default_profile = Some(name.clone());
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(name.clone(), cred("victim-token"));
+        save_config(&dirs, &config).await.expect("save config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+
+        let outcome = remove_profile(&dirs, name.clone())
+            .await
+            .expect("degradation-rename must succeed");
+        let RemoveOutcome::Degraded {
+            survivor_name,
+            default_cleared,
+        } = outcome
+        else {
+            panic!("expected Degraded outcome, got {outcome:?}");
+        };
+        assert!(
+            default_cleared,
+            "removing the sole full profile must clear default_profile"
+        );
+        assert_ne!(survivor_name, name);
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after degradation");
+        assert!(
+            !config.profiles.contains_key(&name),
+            "old key must be gone from config"
+        );
+        assert!(
+            !credentials.tokens.contains_key(&name),
+            "old key's credential must be gone"
+        );
+        assert_eq!(config.default_profile, None);
+        let survivor = config
+            .profiles
+            .get(&survivor_name)
+            .expect("survivor present");
+        assert_eq!(survivor.email, None, "survivor must be pin-only");
+        assert_eq!(survivor.ca_pem.as_deref(), Some("pem-data"));
+        assert_eq!(survivor.server, server);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn degradation_order_crash_surfaces_orphan_under_old_key() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "degrading".parse().expect("valid name");
+        let server = "https://degrading.example.com";
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            ProfileConfig::new(
+                server.to_string(),
+                Some("degrading@example.com".to_string()),
+                Some("pem-data".to_string()),
+            ),
+        );
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(name.clone(), cred("degrading-token"));
+        save_config(&dirs, &config).await.expect("save config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+
+        // Compute the same survivor name the real degradation mutation would
+        // derive, then simulate the crash: write config.json with the
+        // degradation already applied (old key gone, survivor present), but
+        // never remove the old key's credential.
+        let config_keys: BTreeSet<ProfileName> = BTreeSet::new();
+        let credential_keys: BTreeSet<ProfileName> = credentials.tokens.keys().cloned().collect();
+        let survivor_name = derive_host_form_name(
+            &config_keys,
+            &credential_keys,
+            "degrading.example.com",
+            None,
+            server,
+            Some(&name),
+        )
+        .expect("naming must succeed for a fresh host");
+
+        let mut degraded_config = config.clone();
+        degraded_config.profiles.remove(&name);
+        degraded_config.profiles.insert(
+            survivor_name.clone(),
+            ProfileConfig::new(server.to_string(), None, Some("pem-data".to_string())),
+        );
+        save_config(&dirs, &degraded_config)
+            .await
+            .expect("save config (simulated first half of degradation)");
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after crash");
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(
+            rows.get(&name),
+            Some(&ProfileRowState::OrphanedCredential),
+            "the old key's credential must survive as an independently-removable orphan"
+        );
+        assert_eq!(rows.get(&survivor_name), Some(&ProfileRowState::PinOnly));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn degradation_rename_exhaustion_is_typed_and_leaves_both_files_unchanged() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let host = "exhausted.example.com";
+        let server = "https://exhausted.example.com";
+        let victim: ProfileName = "victim-exhausted".parse().expect("valid name");
+
+        // Occupy every candidate name derive_host_form_name would ever try
+        // for this host/server, using the real helper so the occupying set
+        // matches production behavior exactly.
+        let mut occupying: BTreeSet<ProfileName> = BTreeSet::new();
+        let empty: BTreeSet<ProfileName> = BTreeSet::new();
+        while let Ok(candidate) =
+            derive_host_form_name(&occupying, &empty, host, None, server, None)
+        {
+            occupying.insert(candidate);
+        }
+        assert!(
+            occupying.len() > 1,
+            "sanity: must have generated more than just the unsuffixed candidate"
+        );
+
+        let mut config = Config::default();
+        for (i, occupied_name) in occupying.iter().enumerate() {
+            config.profiles.insert(
+                occupied_name.clone(),
+                pin_only_profile(&format!("https://unrelated-{i}.example.com")),
+            );
+        }
+        config.profiles.insert(
+            victim.clone(),
+            ProfileConfig::new(
+                server.to_string(),
+                Some("victim@example.com".to_string()),
+                Some("pem-data".to_string()),
+            ),
+        );
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(victim.clone(), cred("victim-token"));
+        save_config(&dirs, &config).await.expect("save config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+
+        let config_path = dirs.config_path("config.json").expect("config path");
+        let creds_path = dirs.state_path("credentials.json").expect("creds path");
+        let config_bytes_before = std::fs::read(&config_path).expect("read config bytes");
+        let creds_bytes_before = std::fs::read(&creds_path).expect("read creds bytes");
+
+        let err = remove_profile(&dirs, victim)
+            .await
+            .expect_err("degradation-rename must exhaust and fail");
+        match err.current_context() {
+            CliError::Store(StoreError::DegradationRenameExhausted { .. }) => {}
+            other => panic!("expected DegradationRenameExhausted, got {other:?}"),
+        }
+
+        let config_bytes_after = std::fs::read(&config_path).expect("read config bytes");
+        let creds_bytes_after = std::fs::read(&creds_path).expect("read creds bytes");
+        assert_eq!(
+            config_bytes_before, config_bytes_after,
+            "config.json must be byte-unchanged when the naming helper exhausts"
+        );
+        assert_eq!(
+            creds_bytes_before, creds_bytes_after,
+            "credentials.json must be byte-unchanged when the naming helper exhausts"
         );
     }
 }
