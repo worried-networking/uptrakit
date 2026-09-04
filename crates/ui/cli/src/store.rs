@@ -7,20 +7,21 @@
 //! `&AppDirs` handle rather than resolving one internally, so callers (and
 //! tests) control exactly which directories are touched.
 //!
-//! Locking is out of scope here — it lands in a later task. What *is* in
-//! scope: the fail-closed **unlocked read primitive**
-//! ([`read_store_unlocked`]), the single layer every load (and, later, every
-//! locked re-read) goes through. For each file it gates the parsed JSON's
-//! untyped shape before trusting it, then runs every profile-map key (and
-//! `config.json`'s `default_profile` value) through [`ProfileName::from_str`],
-//! and only then deserializes into the typed [`Config`]/[`Credentials`]
-//! structs — see the module-level docs on [`gate_store_shape`] for why the
+//! This module owns the on-disk model, the fail-closed **unlocked read
+//! primitive** ([`read_store_unlocked`]), and the advisory-locked
+//! read-modify-write API ([`with_locked_store`], [`with_locked_config_only`])
+//! the mutation helpers build on. Every load and every locked re-read goes
+//! through the unlocked read primitive. For each file it gates the parsed
+//! JSON's untyped shape before trusting it, then runs every profile-map key
+//! (and `config.json`'s `default_profile` value) through
+//! [`ProfileName::from_str`], and only then deserializes into the typed
+//! [`Config`]/[`Credentials`] structs — see [`gate_store_shape`] for why the
 //! shape gate cannot be skipped. A legacy scalar file (the pre-profile shape)
 //! deserializes as an *empty* profile set: unknown top-level fields
-//! (`server`, `ca_pem`, `token`) are silently ignored by serde, and
+//! (`server`, `ca_pem`, `token`) are ignored by serde, and
 //! `#[serde(default)]` fills the `profiles`/`tokens` maps and
-//! `default_profile` with their empty defaults. This is proven by a real
-//! deserialization test below, not merely asserted.
+//! `default_profile` with their empty defaults. A deserialization test below
+//! covers this.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -185,7 +186,7 @@ type StoreResult<T> = std::result::Result<T, rootcause::prelude::Report<StoreErr
 /// Gate a parsed store file's untyped shape before any key parsing or typed
 /// deserialization is attempted.
 ///
-/// Load-bearing, not belt-and-braces: serde's derived struct `Deserialize`
+/// Load-bearing: serde's derived struct `Deserialize`
 /// also accepts the JSON **sequence** form and silently ignores unknown
 /// fields, so a top-level array (`[]`, or a populated
 /// `[{...}, "name"]`) deserializes *cleanly* into [`Config`]/[`Credentials`]
@@ -326,8 +327,8 @@ fn read_credentials_unlocked(path: &Path) -> Result<Credentials> {
 /// Fail-closed unlocked read of both store files: `config.json` and
 /// `credentials.json`.
 ///
-/// The single layer every load — and, once locking lands, every locked
-/// re-read — goes through. Reads both files even when only one half is
+/// The single layer every load and every locked re-read goes through.
+/// Reads both files even when only one half is
 /// needed (see [`load_config`]/[`load_credentials`]) so a load fails closed
 /// on either corrupt file. A missing file yields that file's `Default`.
 pub fn read_store_unlocked(dirs: &AppDirs) -> Result<(Config, Credentials)> {
@@ -844,9 +845,10 @@ pub async fn switch_default_profile(dirs: &AppDirs, name: ProfileName) -> Result
 /// matches `predicate`, in a single locked, config-only write. Returns the
 /// number of entries mutated.
 ///
-/// Used by the server-scoped CA-pin bulk operations (`ca trust`/`ca forget`)
-/// — config-only since CA-pin fields live entirely in
-/// `ProfileConfig`, never in `credentials.json`.
+/// The intended callers are the server-scoped CA-pin bulk operations
+/// (`ca trust`/`ca forget`), wired in a later task in the series — config-only
+/// since CA-pin fields live entirely in `ProfileConfig`, never in
+/// `credentials.json`.
 pub async fn update_matching_profiles<P, M>(
     dirs: &AppDirs,
     predicate: P,
@@ -1773,7 +1775,7 @@ mod tests {
 
     // -- directional write order: crash simulations --------------------------
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn creation_crash_after_credentials_write_yields_orphan_not_token_less_profile() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let name: ProfileName = "created".parse().expect("valid name");
@@ -1799,7 +1801,7 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn deletion_crash_after_config_write_yields_orphan_under_removed_key() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let name: ProfileName = "deleted".parse().expect("valid name");
@@ -1837,7 +1839,7 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn refresh_crash_after_credentials_write_yields_fresh_token_and_stale_config() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let name: ProfileName = "refreshed".parse().expect("valid name");
@@ -2237,7 +2239,7 @@ mod tests {
         assert_eq!(survivor.server, server);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn degradation_order_crash_surfaces_orphan_under_old_key() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let name: ProfileName = "degrading".parse().expect("valid name");

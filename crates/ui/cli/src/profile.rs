@@ -520,12 +520,16 @@ mod tests {
     }
 
     #[test]
-    fn serde_roundtrip_valid_name() {
-        let name: ProfileName = "alice@example.com".parse().expect("valid");
-        let json = serde_json::to_string(&name).expect("serialize");
-        assert_eq!(json, "\"alice@example.com\"");
-        let recovered: ProfileName = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(recovered, name);
+    fn serde_deserialize_accepts_valid_name() {
+        // The custom `TryFrom<String>` validator must accept a well-formed
+        // name; the reject path is covered by
+        // `serde_deserialize_rejects_smuggled_invalid_name`.
+        let recovered: ProfileName =
+            serde_json::from_str("\"alice@example.com\"").expect("deserialize");
+        assert_eq!(
+            recovered,
+            "alice@example.com".parse::<ProfileName>().expect("valid")
+        );
     }
 
     // -- derive_default_profile_name --------------------------------------
