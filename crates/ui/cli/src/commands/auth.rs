@@ -1045,6 +1045,15 @@ fn determine_login_write_target(
                 }
                 None => {
                     if existing.server == server {
+                        if let Some(other) = find_identity_owner(config, canonical_email)
+                            && &other != explicit
+                        {
+                            bail!(CliError::Other(format!(
+                                "identity '{canonical_email}' is already stored under profile '{other}'; \
+                                 run `uptrakit auth login --profile {other}` to refresh it, or \
+                                 `uptrakit auth remove {other}` first to rename it"
+                            )))
+                        }
                         Ok(LoginWriteTarget::UpgradePinOnly(explicit.clone()))
                     } else {
                         // Defensive only: check_login_target_server_match already
@@ -1137,6 +1146,12 @@ async fn write_login_result(
         dirs,
         WriteOrder::CredentialsFirst,
         move |mut config, mut credentials| {
+            // Intentionally asymmetric vs. the pre-grant `candidate_pin`
+            // (computed via `ca_pem_for_server`, which short-circuits on the
+            // login target's own pin): `server_scoped_pin` here bails on
+            // sibling-pin disagreement. They can only diverge on an
+            // already-inconsistent store, and nothing is persisted from
+            // either path in that case.
             let reread_pin = crate::client::server_scoped_pin(&config, &server)?;
             if reread_pin != candidate_pin {
                 bail!(CliError::Other(format!(
@@ -2903,6 +2918,36 @@ mod login_write_on_success_tests {
         )
         .expect("must resolve");
         assert!(matches!(target, LoginWriteTarget::UpgradePinOnly(n) if n == name("pinned")));
+    }
+
+    #[test]
+    fn explicit_profile_pin_only_same_server_but_identity_owned_elsewhere_hard_errors() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("alice-ctrl"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("alice@example.com".to_string()),
+                None,
+            ),
+        );
+        config.profiles.insert(
+            name("mypin"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                None,
+                Some("pin".to_string()),
+            ),
+        );
+
+        let err = determine_login_write_target(
+            &config,
+            Some(&name("mypin")),
+            "alice@example.com",
+            "https://ctrl.example.com",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("alice-ctrl"));
     }
 
     #[test]
