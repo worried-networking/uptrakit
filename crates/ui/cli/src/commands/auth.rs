@@ -5,11 +5,11 @@ use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
 use crate::profile::{
     ArgOrigin, GlobalOrigins, ProfileName, ServerUrlSource, capture_server_url,
-    derive_host_form_name, parse_profile_selection,
+    derive_default_profile_name, derive_host_form_name, parse_profile_selection,
 };
 use crate::store::{
-    Config, Credentials, ProfileConfig, ProfileCredential, load_config, load_credentials,
-    save_config, save_credentials,
+    Config, Credentials, ProfileConfig, ProfileCredential, ProfileRowState, WriteOrder,
+    classify_rows, load_config, load_credentials, save_config, with_locked_store,
 };
 use clap::Subcommand;
 use rootcause::prelude::*;
@@ -25,7 +25,7 @@ use uptrakit_openapi_client::types::auth::AuthorityStatus;
 use uptrakit_openapi_client::types::oauth::{
     DeviceAuthorizationRequest, DeviceAuthorizationResponse, OAuthErrorCode, OAuthTokenRequest,
 };
-use uptrakit_shared_types::SecretString;
+use uptrakit_shared_types::{MaskedEmail, SecretString};
 
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -658,7 +658,7 @@ pub async fn login(
     insecure: bool,
     tofu: Option<String>,
 ) -> Result<()> {
-    let mut config = load_config(dirs).await?;
+    let config = load_config(dirs).await?;
     use std::io::IsTerminal as _;
 
     let login_target = compute_login_target(profile_selection, origins)?;
@@ -750,12 +750,6 @@ pub async fn login(
         tofu
     };
 
-    let creds = load_credentials(dirs).await?;
-    let name = match &login_target {
-        Some(n) => n.clone(),
-        None => profile_name_for_server(&config, &creds, &server)?,
-    };
-
     // Candidate-pin collection: every profile whose normalized server
     // matches the login target contributes one trust domain. When the login
     // target itself already carries its own pin, that pin applies directly
@@ -825,18 +819,48 @@ pub async fn login(
 
     eprintln!("  Waiting for authorization...");
 
-    poll_for_token(PollForTokenParams {
-        client: &client,
-        server: &server,
-        start_resp: &start_resp,
-        client_name: &client_name,
+    let access_token = poll_for_token(&client, &start_resp).await?;
+
+    let identity_client = UptrakitClient::new(
+        &server,
+        Some(access_token.expose_secret()),
+        insecure,
+        resolved_pin.as_deref(),
+        None,
+    )
+    .context_to()?;
+    let user = identity_client.me().await.context_to()?;
+    let canonical_email = MaskedEmail::canonical_form(&user.email);
+
+    let write_outcome = write_login_result(
         dirs,
-        config: &mut config,
-        name: &name,
-        resolved_pin: resolved_pin.as_deref(),
-        newly_established_pin,
-    })
-    .await
+        &server,
+        login_target.as_ref(),
+        &canonical_email,
+        candidate_pin.as_deref(),
+        resolved_pin.as_deref(),
+        access_token,
+    )
+    .await?;
+
+    eprintln!();
+    if newly_established_pin {
+        eprintln!("Controller CA trusted and stored. Future connections will use the pinned CA.");
+    }
+    if let Some(displaced) = &write_outcome.displaced {
+        eprintln!(
+            "Note: profile '{displaced}' held a token that this login just overwrote in the \
+             local store; that token remains live on the Controller and can no longer be \
+             listed or revoked from here. If it was your own identity, run \
+             `uptrakit auth token list --profile {name}` to find and revoke it (it appears \
+             as an extra cli-{{host}}-{{date}}-{{6-hex}} entry); a different identity's token \
+             is not visible through this store.",
+            name = write_outcome.target_name,
+        );
+    }
+    println!("Logged in to {} successfully.", server);
+    println!("API token stored locally (name: {}).", client_name);
+    Ok(())
 }
 
 fn print_browser_instructions(start_resp: &DeviceAuthorizationResponse, insecure: bool) {
@@ -859,31 +883,10 @@ fn print_browser_instructions(start_resp: &DeviceAuthorizationResponse, insecure
     }
 }
 
-struct PollForTokenParams<'a> {
-    client: &'a UptrakitClient,
-    server: &'a str,
-    start_resp: &'a DeviceAuthorizationResponse,
-    client_name: &'a str,
-    dirs: &'a AppDirs,
-    config: &'a mut Config,
-    name: &'a ProfileName,
-    resolved_pin: Option<&'a str>,
-    newly_established_pin: bool,
-}
-
-async fn poll_for_token(params: PollForTokenParams<'_>) -> Result<()> {
-    let PollForTokenParams {
-        client,
-        server,
-        start_resp,
-        client_name,
-        dirs,
-        config,
-        name,
-        resolved_pin,
-        newly_established_pin,
-    } = params;
-
+async fn poll_for_token(
+    client: &UptrakitClient,
+    start_resp: &DeviceAuthorizationResponse,
+) -> Result<SecretString> {
     let started = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(start_resp.expires_in);
     let mut interval = u64::try_from(start_resp.interval.max(1)).unwrap_or(5);
@@ -904,40 +907,7 @@ async fn poll_for_token(params: PollForTokenParams<'_>) -> Result<()> {
         );
 
         match client.oauth_token(&req).await {
-            Ok(resp) => {
-                config
-                    .profiles
-                    .entry(name.clone())
-                    .and_modify(|p| {
-                        p.server = server.to_string();
-                        p.ca_pem = resolved_pin.map(str::to_string);
-                    })
-                    .or_insert_with(|| {
-                        ProfileConfig::new(
-                            server.to_string(),
-                            None,
-                            resolved_pin.map(str::to_string),
-                        )
-                    });
-                config.default_profile = Some(name.clone());
-                save_config(dirs, config).await?;
-
-                let mut creds = load_credentials(dirs).await?;
-                creds.tokens.insert(
-                    name.clone(),
-                    ProfileCredential::new(SecretString::new(resp.access_token)),
-                );
-                save_credentials(dirs, &creds).await?;
-                eprintln!();
-                if newly_established_pin {
-                    eprintln!(
-                        "Controller CA trusted and stored. Future connections will use the pinned CA."
-                    );
-                }
-                println!("Logged in to {} successfully.", server);
-                println!("API token stored locally (name: {}).", client_name);
-                return Ok(());
-            }
+            Ok(resp) => return Ok(SecretString::new(resp.access_token)),
             Err(e) => match e.current_context() {
                 ClientError::OAuthError(err_resp) => match &err_resp.error {
                     OAuthErrorCode::AuthorizationPending => continue,
@@ -997,6 +967,229 @@ async fn poll_for_token(params: PollForTokenParams<'_>) -> Result<()> {
             },
         }
     }
+}
+
+/// Where a successful login's identity/token get written in the locked
+/// store. Determined post-`/auth/me`, inside the lock, against re-read
+/// state — never from a stale pre-lock snapshot.
+#[derive(Debug)]
+enum LoginWriteTarget {
+    /// Same identity already stored at this server under this name: keep
+    /// the name, refresh the token (and pin, if any resolved).
+    Refresh(ProfileName),
+    /// No existing row at this key: create a fresh full profile.
+    Create(ProfileName),
+    /// Existing row at this key is pin-only (no `email`) for the same
+    /// server: absorb it in place, upgrading it to a full profile.
+    UpgradePinOnly(ProfileName),
+}
+
+impl LoginWriteTarget {
+    fn name(&self) -> &ProfileName {
+        match self {
+            Self::Refresh(n) | Self::Create(n) | Self::UpgradePinOnly(n) => n,
+        }
+    }
+}
+
+/// Finds the profile (if any) already storing this identity, anywhere.
+fn find_identity_owner(config: &Config, canonical_email: &str) -> Option<ProfileName> {
+    config.profiles.iter().find_map(|(name, profile)| {
+        let email = profile.email.as_ref()?;
+        (MaskedEmail::canonical_form(email) == canonical_email).then(|| name.clone())
+    })
+}
+
+/// Finds the profile (if any) already storing this identity at this
+/// specific (normalized) server.
+fn find_identity_at_server(
+    config: &Config,
+    server: &str,
+    canonical_email: &str,
+) -> Option<ProfileName> {
+    config.profiles.iter().find_map(|(name, profile)| {
+        let email = profile.email.as_ref()?;
+        (profile.server == server && MaskedEmail::canonical_form(email) == canonical_email)
+            .then(|| name.clone())
+    })
+}
+
+/// Determines the write target for a successful login, applying the naming
+/// and collision rules verbatim: same-identity-same-server refreshes in
+/// place; an explicit `--profile` naming a different identity, or a
+/// derived/explicit name already claimed by a different identity, hard
+/// errors; a same-server pin-only entry at the target key is upgraded in
+/// place, preserving its pin. Must be called against freshly re-read store
+/// state (i.e. from inside the lock), never a pre-lock snapshot.
+fn determine_login_write_target(
+    config: &Config,
+    login_target: Option<&ProfileName>,
+    canonical_email: &str,
+    server: &str,
+) -> Result<LoginWriteTarget> {
+    if let Some(explicit) = login_target {
+        match config.profiles.get(explicit) {
+            Some(existing) => match &existing.email {
+                Some(existing_email) => {
+                    let existing_canonical = MaskedEmail::canonical_form(existing_email);
+                    if existing_canonical == canonical_email && existing.server == server {
+                        Ok(LoginWriteTarget::Refresh(explicit.clone()))
+                    } else {
+                        bail!(CliError::Other(format!(
+                            "profile '{explicit}' is already logged in as a different identity; \
+                             never overwrite another identity's token — run \
+                             `uptrakit auth remove {explicit}` first, or omit --profile to use \
+                             its own name"
+                        )))
+                    }
+                }
+                None => {
+                    if existing.server == server {
+                        Ok(LoginWriteTarget::UpgradePinOnly(explicit.clone()))
+                    } else {
+                        // Defensive only: check_login_target_server_match already
+                        // rejects an explicit --profile/--server mismatch before
+                        // login starts. Never expected to be reached.
+                        bail!(CliError::Other(format!(
+                            "profile '{explicit}' is pinned for a different server ('{}'); this \
+                             should have been rejected before login started — run \
+                             `uptrakit auth remove {explicit}` first",
+                            existing.server
+                        )))
+                    }
+                }
+            },
+            None => {
+                if let Some(other) = find_identity_owner(config, canonical_email) {
+                    bail!(CliError::Other(format!(
+                        "identity '{canonical_email}' is already stored under profile '{other}'; \
+                         run `uptrakit auth login --profile {other}` to refresh it, or \
+                         `uptrakit auth remove {other}` first to rename it"
+                    )))
+                }
+                Ok(LoginWriteTarget::Create(explicit.clone()))
+            }
+        }
+    } else if let Some(existing_name) = find_identity_at_server(config, server, canonical_email) {
+        Ok(LoginWriteTarget::Refresh(existing_name))
+    } else {
+        let (host, port) = crate::store::parse_host_port(server)?;
+        let derived = derive_default_profile_name(canonical_email, &host, port);
+        match config.profiles.get(&derived) {
+            None => Ok(LoginWriteTarget::Create(derived)),
+            Some(existing) => match &existing.email {
+                Some(existing_email) => {
+                    let existing_canonical = MaskedEmail::canonical_form(existing_email);
+                    if existing_canonical == canonical_email && existing.server == server {
+                        Ok(LoginWriteTarget::Refresh(derived))
+                    } else {
+                        bail!(CliError::Other(format!(
+                            "derived profile name '{derived}' is already used by a different \
+                             identity; pass --profile <name> to choose a different name, or \
+                             `uptrakit auth remove {derived}` first"
+                        )))
+                    }
+                }
+                None => {
+                    if existing.server == server {
+                        Ok(LoginWriteTarget::UpgradePinOnly(derived))
+                    } else {
+                        bail!(CliError::Other(format!(
+                            "derived profile name '{derived}' is already pinned for a different \
+                             server ('{}'); pass --profile <name> to choose a different name, or \
+                             `uptrakit auth remove {derived}` first",
+                            existing.server
+                        )))
+                    }
+                }
+            },
+        }
+    }
+}
+
+#[derive(Debug)]
+struct LoginWriteOutcome {
+    target_name: ProfileName,
+    displaced: Option<ProfileName>,
+}
+
+/// The single locked read-modify-write that persists a successful login:
+/// re-reads the store, re-checks the trust-state precondition against the
+/// pre-grant `candidate_pin`, re-runs naming/collision determination
+/// against the re-read state, and writes config + credentials atomically.
+/// Nothing is persisted if any check fails.
+async fn write_login_result(
+    dirs: &AppDirs,
+    server: &str,
+    login_target: Option<&ProfileName>,
+    canonical_email: &str,
+    candidate_pin: Option<&str>,
+    resolved_pin: Option<&str>,
+    access_token: SecretString,
+) -> Result<LoginWriteOutcome> {
+    let server = server.to_string();
+    let canonical_email = canonical_email.to_string();
+    let login_target = login_target.cloned();
+    let candidate_pin = candidate_pin.map(str::to_string);
+    let resolved_pin = resolved_pin.map(str::to_string);
+
+    with_locked_store(
+        dirs,
+        WriteOrder::CredentialsFirst,
+        move |mut config, mut credentials| {
+            let reread_pin = crate::client::server_scoped_pin(&config, &server)?;
+            if reread_pin != candidate_pin {
+                bail!(CliError::Other(format!(
+                    "controller CA trust for '{server}' changed while logging in (a concurrent \
+                 `auth ca trust`/`auth ca forget` raced this login); nothing was stored — run \
+                 `uptrakit auth login` again"
+                )));
+            }
+
+            let target = determine_login_write_target(
+                &config,
+                login_target.as_ref(),
+                &canonical_email,
+                &server,
+            )?;
+            let target_name = target.name().clone();
+
+            let pre_write_rows = classify_rows(&config, &credentials);
+            let displaced = match pre_write_rows.get(&target_name) {
+                Some(
+                    ProfileRowState::OrphanedCredential | ProfileRowState::PinOnlyStrayCredential,
+                ) => Some(target_name.clone()),
+                _ => None,
+            };
+
+            let write_pin = resolved_pin.or_else(|| match &target {
+                LoginWriteTarget::Create(_) => None,
+                LoginWriteTarget::Refresh(_) | LoginWriteTarget::UpgradePinOnly(_) => config
+                    .profiles
+                    .get(&target_name)
+                    .and_then(|p| p.ca_pem.clone()),
+            });
+
+            config.profiles.insert(
+                target_name.clone(),
+                ProfileConfig::new(server.clone(), Some(canonical_email.clone()), write_pin),
+            );
+            config.default_profile = Some(target_name.clone());
+            credentials
+                .tokens
+                .insert(target_name.clone(), ProfileCredential::new(access_token));
+
+            Ok((
+                config,
+                credentials,
+                LoginWriteOutcome {
+                    target_name,
+                    displaced,
+                },
+            ))
+        },
+    )
+    .await
 }
 
 /// Show current authentication status.
@@ -1824,6 +2017,7 @@ mod ca_trust_tests {
 mod status_and_token_seam_tests {
     use super::*;
     use crate::profile::ArgOrigin;
+    use crate::store::save_credentials;
     use httpmock::prelude::*;
 
     fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
@@ -2063,6 +2257,7 @@ mod status_and_token_seam_tests {
 #[cfg(test)]
 mod login_seeding_tests {
     use super::*;
+    use crate::store::save_credentials;
     use httpmock::prelude::*;
 
     fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
@@ -2457,5 +2652,591 @@ mod login_seeding_tests {
         save_credentials(dirs, &creds)
             .await
             .expect("save credentials");
+    }
+}
+
+#[cfg(test)]
+mod login_write_on_success_tests {
+    use super::*;
+    use crate::store::save_credentials;
+    use httpmock::prelude::*;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid profile name")
+    }
+
+    fn origins(server: ArgOrigin, profile: ArgOrigin) -> GlobalOrigins {
+        GlobalOrigins {
+            server,
+            token: ArgOrigin::Absent,
+            profile,
+        }
+    }
+
+    async fn seed_full(dirs: &AppDirs, name_str: &str, server: &str, email: &str, token: &str) {
+        let profile_name = name(name_str);
+        let mut config = load_config(dirs).await.unwrap_or_default();
+        config.profiles.insert(
+            profile_name.clone(),
+            ProfileConfig::new(server.to_string(), Some(email.to_string()), None),
+        );
+        save_config(dirs, &config).await.expect("save config");
+
+        let mut creds = load_credentials(dirs).await.unwrap_or_default();
+        creds.tokens.insert(
+            profile_name,
+            ProfileCredential::new(SecretString::new(token)),
+        );
+        save_credentials(dirs, &creds)
+            .await
+            .expect("save credentials");
+    }
+
+    async fn seed_pin_only(dirs: &AppDirs, name_str: &str, server: &str, pin: &str) {
+        let profile_name = name(name_str);
+        let mut config = load_config(dirs).await.unwrap_or_default();
+        config.profiles.insert(
+            profile_name,
+            ProfileConfig::new(server.to_string(), None, Some(pin.to_string())),
+        );
+        save_config(dirs, &config).await.expect("save config");
+    }
+
+    async fn seed_orphan_credential(dirs: &AppDirs, name_str: &str, token: &str) {
+        let profile_name = name(name_str);
+        let mut creds = load_credentials(dirs).await.unwrap_or_default();
+        creds.tokens.insert(
+            profile_name,
+            ProfileCredential::new(SecretString::new(token)),
+        );
+        save_credentials(dirs, &creds)
+            .await
+            .expect("save credentials");
+    }
+
+    fn mock_auth_me(server: &MockServer, email: &str) {
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/auth/me");
+            then.status(200).json_body(serde_json::json!({
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "email": email,
+                "first_name": "Test",
+                "last_name": "User",
+                "actions": ["settings:read"],
+                "authority": "ok",
+                "has_pending_email_change": false,
+            }));
+        });
+    }
+
+    fn mock_device_flow(server: &MockServer, access_token: &str) {
+        server.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/device_authorization");
+            then.status(200).json_body(serde_json::json!({
+                "device_code": "dev-code",
+                "user_code": "USER-CODE",
+                "verification_uri": server.url("/verify"),
+                "verification_uri_complete": server.url("/verify?code=USER-CODE"),
+                "expires_in": 600,
+                "interval": 0,
+            }));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/token");
+            then.status(200).json_body(serde_json::json!({
+                "access_token": access_token,
+                "token_type": "Bearer",
+            }));
+        });
+    }
+
+    // -- determine_login_write_target ------------------------------------
+
+    #[test]
+    fn refresh_in_place_same_identity_email_case_drift_and_server_trailing_slash() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("mine"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("user@example.com".to_string()),
+                None,
+            ),
+        );
+
+        // The caller normalizes the server (login() runs capture_server_url
+        // before this is ever called) and canonicalizes the email
+        // (MaskedEmail::canonical_form) before calling
+        // determine_login_write_target, so both a trailing-slash server and
+        // a mixed-case email arrive already normalized here — this proves
+        // the *stored* mixed-case-at-storage-time entry ("user@example.com"
+        // already lowercase) still matches a freshly-canonicalized lookup.
+        let target = determine_login_write_target(
+            &config,
+            None,
+            &MaskedEmail::canonical_form("User@Example.com"),
+            "https://ctrl.example.com",
+        )
+        .expect("must resolve");
+        assert!(matches!(target, LoginWriteTarget::Refresh(n) if n == name("mine")));
+    }
+
+    #[test]
+    fn explicit_profile_different_identity_hard_errors() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("work"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("alice@example.com".to_string()),
+                None,
+            ),
+        );
+
+        let err = determine_login_write_target(
+            &config,
+            Some(&name("work")),
+            "bob@example.com",
+            "https://ctrl.example.com",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("different identity"));
+    }
+
+    #[test]
+    fn explicit_profile_for_identity_stored_under_different_name_hard_errors() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("existing"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("alice@example.com".to_string()),
+                None,
+            ),
+        );
+
+        let err = determine_login_write_target(
+            &config,
+            Some(&name("brand-new")),
+            "alice@example.com",
+            "https://ctrl.example.com",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("existing"));
+    }
+
+    #[test]
+    fn derived_name_collision_with_different_identity_hard_errors() {
+        let (host, port) = ("ctrl.example.com", None);
+        let derived = derive_default_profile_name("alice@example.com", host, port);
+
+        let mut config = Config::default();
+        config.profiles.insert(
+            derived,
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("bob@example.com".to_string()),
+                None,
+            ),
+        );
+
+        let err = determine_login_write_target(
+            &config,
+            None,
+            "alice@example.com",
+            "https://ctrl.example.com",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("different identity"));
+    }
+
+    #[test]
+    fn derived_name_pin_only_different_server_hard_errors() {
+        let (host, port) = ("ctrl.example.com", None);
+        let derived = derive_default_profile_name("alice@example.com", host, port);
+
+        let mut config = Config::default();
+        config.profiles.insert(
+            derived,
+            ProfileConfig::new(
+                "https://other.example.com".to_string(),
+                None,
+                Some("pin".to_string()),
+            ),
+        );
+
+        let err = determine_login_write_target(
+            &config,
+            None,
+            "alice@example.com",
+            "https://ctrl.example.com",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("different server"));
+    }
+
+    #[test]
+    fn explicit_profile_pin_only_same_server_upgrades_in_place() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("pinned"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                None,
+                Some("pin".to_string()),
+            ),
+        );
+
+        let target = determine_login_write_target(
+            &config,
+            Some(&name("pinned")),
+            "alice@example.com",
+            "https://ctrl.example.com",
+        )
+        .expect("must resolve");
+        assert!(matches!(target, LoginWriteTarget::UpgradePinOnly(n) if n == name("pinned")));
+    }
+
+    #[test]
+    fn create_when_no_collision() {
+        let config = Config::default();
+        let target = determine_login_write_target(
+            &config,
+            Some(&name("fresh")),
+            "alice@example.com",
+            "https://ctrl.example.com",
+        )
+        .expect("must resolve");
+        assert!(matches!(target, LoginWriteTarget::Create(n) if n == name("fresh")));
+    }
+
+    // -- write_login_result -----------------------------------------------
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_trust_state_precondition_mismatch_aborts_nothing_persisted() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+
+        // candidate_pin as seen pre-grant...
+        let stale_candidate = Some("stale-pin".to_string());
+        // ...but the store now (post-grant) disagrees: a concurrent `auth ca
+        // trust`/`auth ca forget` raced this login.
+        seed_pin_only(&dirs, "sibling", server, "fresh-pin").await;
+
+        let err = write_login_result(
+            &dirs,
+            server,
+            None,
+            "alice@example.com",
+            stale_candidate.as_deref(),
+            None,
+            SecretString::new("tok"),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("changed while logging in"));
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert!(
+            !config
+                .profiles
+                .values()
+                .any(|p| p.email.as_deref() == Some("alice@example.com")),
+            "nothing must be persisted on precondition mismatch"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_pin_preservation_refresh_when_run_resolved_none() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_full(&dirs, "mine", server, "alice@example.com", "old-tok").await;
+        // Give the stored entry its own pin so refresh's fallback has
+        // something to preserve.
+        {
+            let mut config = load_config(&dirs).await.unwrap();
+            config.profiles.get_mut(&name("mine")).unwrap().ca_pem = Some("stored-pin".to_string());
+            save_config(&dirs, &config).await.unwrap();
+        }
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            None,
+            "alice@example.com",
+            Some("stored-pin"),
+            None,
+            SecretString::new("new-tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert_eq!(outcome.target_name, name("mine"));
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles[&name("mine")].ca_pem.as_deref(),
+            Some("stored-pin"),
+            "refresh with no resolved pin must preserve the stored pin"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_born_pinned_creation_via_sibling_pin() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("fresh")),
+            "alice@example.com",
+            None,
+            Some("sibling-pin"),
+            SecretString::new("tok"),
+        )
+        .await
+        .expect("write must succeed");
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles[&outcome.target_name].ca_pem.as_deref(),
+            Some("sibling-pin"),
+            "a resolved pin (tofu-established or a sibling's) is written on creation"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_no_notice_on_plain_refresh() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_full(&dirs, "mine", server, "alice@example.com", "old-tok").await;
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            None,
+            "alice@example.com",
+            None,
+            None,
+            SecretString::new("new-tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert!(outcome.displaced.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_displaced_notice_on_orphaned_target_key() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        // No config entry, but a stray credential sits at the exact key
+        // this login's derived/explicit name will land on.
+        seed_orphan_credential(&dirs, "fresh", "leftover-tok").await;
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("fresh")),
+            "alice@example.com",
+            None,
+            None,
+            SecretString::new("new-tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert_eq!(outcome.displaced.as_ref(), Some(&name("fresh")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_displaced_notice_on_pin_only_stray_credential_target() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_pin_only(&dirs, "fresh", server, "pin").await;
+        // Same-key stray credential residue on top of the pin-only entry.
+        seed_orphan_credential(&dirs, "fresh", "leftover-tok").await;
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("fresh")),
+            "alice@example.com",
+            Some("pin"),
+            Some("pin"),
+            SecretString::new("new-tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert_eq!(outcome.displaced.as_ref(), Some(&name("fresh")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_always_sets_default() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_full(
+            &dirs,
+            "other",
+            "https://other.example.com",
+            "other@example.com",
+            "tok",
+        )
+        .await;
+        {
+            let mut config = load_config(&dirs).await.unwrap();
+            config.default_profile = Some(name("other"));
+            save_config(&dirs, &config).await.unwrap();
+        }
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("fresh")),
+            "alice@example.com",
+            None,
+            None,
+            SecretString::new("tok"),
+        )
+        .await
+        .expect("write must succeed");
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(config.default_profile, Some(outcome.target_name));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_uses_fresh_state_not_a_stale_pre_lock_snapshot() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        let (host, port) = ("ctrl.example.com", None);
+        let derived = derive_default_profile_name("alice@example.com", host, port);
+
+        // Nothing stored when candidate_pin (None) was captured pre-grant.
+        // A concurrent write lands a colliding different-identity profile
+        // at the exact derived key before write_login_result's lock is
+        // acquired. Since determine_login_write_target is only ever called
+        // against the fresh in-lock re-read, this must be caught.
+        seed_full(
+            &dirs,
+            derived.as_str(),
+            server,
+            "bob@example.com",
+            "bob-tok",
+        )
+        .await;
+
+        let err = write_login_result(
+            &dirs,
+            server,
+            None,
+            "alice@example.com",
+            None,
+            None,
+            SecretString::new("tok"),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("different identity"));
+    }
+
+    // -- login() end-to-end (real mock OAuth device flow + /auth/me) ------
+    //
+    // Not start_paused: these drive a real MockServer HTTP round-trip
+    // (device_authorization -> poll -> /auth/me), which a paused clock
+    // breaks (reqwest reports a failed send rather than a completed
+    // response) even though the poll interval here is 0.
+
+    #[tokio::test]
+    async fn login_end_to_end_creates_profile_and_sets_default() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        mock_device_flow(&server, "granted-tok");
+        mock_auth_me(&server, "alice@example.com");
+
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Absent);
+        login(&dirs, Some(&server.base_url()), None, origins, false, None)
+            .await
+            .expect("login should succeed");
+
+        let config = load_config(&dirs).await.expect("load config");
+        let (name, profile) = config
+            .profiles
+            .iter()
+            .find(|(_, p)| p.email.as_deref() == Some("alice@example.com"))
+            .expect("profile must be stored");
+        assert_eq!(profile.server, server.base_url());
+        assert_eq!(config.default_profile.as_ref(), Some(name));
+
+        let creds = load_credentials(&dirs).await.expect("load credentials");
+        assert!(creds.tokens.contains_key(name));
+    }
+
+    #[tokio::test]
+    async fn login_end_to_end_refreshes_in_place_across_case_and_slash_normalization() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        mock_device_flow(&server, "granted-tok-2");
+        // Server returns the email in a different case than stored.
+        mock_auth_me(&server, "Alice@Example.com");
+
+        seed_full(
+            &dirs,
+            "mine",
+            &server.base_url(),
+            "alice@example.com",
+            "old-tok",
+        )
+        .await;
+
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Absent);
+        let trailing_slash_server = format!("{}/", server.base_url());
+        login(
+            &dirs,
+            Some(&trailing_slash_server),
+            None,
+            origins,
+            false,
+            None,
+        )
+        .await
+        .expect("login should succeed");
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles.len(),
+            1,
+            "must refresh the existing profile in place, not create a second one"
+        );
+        assert!(config.profiles.contains_key(&name("mine")));
+    }
+
+    #[tokio::test]
+    async fn login_end_to_end_failed_auth_me_persists_nothing() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        mock_device_flow(&server, "granted-tok-3");
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/auth/me");
+            then.status(500).body("internal error");
+        });
+
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Absent);
+        let err = login(&dirs, Some(&server.base_url()), None, origins, false, None)
+            .await
+            .unwrap_err();
+        let _ = err;
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert!(
+            config.profiles.is_empty(),
+            "a failed /auth/me must persist nothing"
+        );
     }
 }

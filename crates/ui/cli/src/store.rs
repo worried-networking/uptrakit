@@ -891,7 +891,10 @@ pub enum RemoveOutcome {
 
 /// Parse `server` (an already-normalized server URL) into `(host, port)` for
 /// [`derive_host_form_name`].
-fn parse_host_port(server: &str) -> Result<(String, Option<u16>)> {
+///
+/// `pub(crate)`: also reused by `commands::auth`'s post-grant identity-derived
+/// naming (`derive_default_profile_name` needs the same `(host, port)` split).
+pub(crate) fn parse_host_port(server: &str) -> Result<(String, Option<u16>)> {
     let parsed = url::Url::parse(server).map_err(|e| {
         report!(CliError::Other(format!(
             "invalid server URL '{server}': {e}"
