@@ -1,5 +1,5 @@
 // TODO: cover slow_down / access_denied / verification_uri_complete flows via mock server once the harness lands
-use crate::client::{UptrakitClient, resolve_server_and_token_with};
+use crate::client::{UptrakitClient, authenticated_client_with, authenticated_client_with_pin};
 use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
@@ -814,23 +814,17 @@ pub async fn status(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<AuthStatusOutput> {
-    // NOTE: the fingerprint below is intentionally read from the default
-    // profile's stored pin (not the resolver's `ca_pem`) — carrying full
-    // profile-aware fingerprint reporting is deferred to a later task.
-    let config = load_config(dirs).await?;
-    let (_stored_server, default_ca_pem) = crate::client::default_profile_server_and_ca(&config);
-
-    let (server, token, ca_pem) =
-        resolve_server_and_token_with(dirs, server_override, token_override, profile, origins)
-            .await?;
-    let client = UptrakitClient::new(
-        &server,
-        Some(&token),
+    let (client, effective_pin) = authenticated_client_with_pin(
+        dirs,
+        server_override,
+        token_override,
+        profile,
+        origins,
         insecure,
-        ca_pem.as_deref(),
         request_timeout,
     )
-    .context_to()?;
+    .await?;
+    let server = client.base_url().to_string();
 
     let user = client.me().await.context_to()?;
 
@@ -840,7 +834,7 @@ pub async fn status(
     let ca_fingerprint = if insecure {
         None
     } else {
-        match default_ca_pem.as_deref() {
+        match effective_pin.as_deref() {
             None => None,
             Some(pem) => Some(pem_fingerprint(pem).map_err(|e| {
                 e.attach(
@@ -872,22 +866,16 @@ pub async fn token_create(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenCreateOutput> {
-    let (server, token, ca_pem) = resolve_server_and_token_with(
+    let client = authenticated_client_with(
         dirs,
         server_override,
         token_override,
         selection.profile,
         selection.origins,
-    )
-    .await?;
-    let client = UptrakitClient::new(
-        &server,
-        Some(&token),
         insecure,
-        ca_pem.as_deref(),
         request_timeout,
     )
-    .context_to()?;
+    .await?;
 
     let resp = client
         .create_api_token(&CreateApiTokenRequest {
@@ -915,17 +903,16 @@ pub async fn token_list(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenListOutput> {
-    let (server, token, ca_pem) =
-        resolve_server_and_token_with(dirs, server_override, token_override, profile, origins)
-            .await?;
-    let client = UptrakitClient::new(
-        &server,
-        Some(&token),
+    let client = authenticated_client_with(
+        dirs,
+        server_override,
+        token_override,
+        profile,
+        origins,
         insecure,
-        ca_pem.as_deref(),
         request_timeout,
     )
-    .context_to()?;
+    .await?;
 
     let resp = client.list_api_tokens().await.context_to()?;
 
@@ -960,22 +947,16 @@ pub async fn token_revoke(
     insecure: bool,
     request_timeout: Option<std::time::Duration>,
 ) -> Result<TokenRevokeOutput> {
-    let (server, token, ca_pem) = resolve_server_and_token_with(
+    let client = authenticated_client_with(
         dirs,
         server_override,
         token_override,
         selection.profile,
         selection.origins,
-    )
-    .await?;
-    let client = UptrakitClient::new(
-        &server,
-        Some(&token),
         insecure,
-        ca_pem.as_deref(),
         request_timeout,
     )
-    .context_to()?;
+    .await?;
 
     client.revoke_api_token(id).await.context_to()?;
 
@@ -1654,5 +1635,245 @@ mod ca_trust_tests {
             !msg.contains("failed to parse"),
             "got misleading parse error: {msg}"
         );
+    }
+}
+
+#[cfg(test)]
+mod status_and_token_seam_tests {
+    use super::*;
+    use crate::profile::ArgOrigin;
+    use httpmock::prelude::*;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn no_origins() -> GlobalOrigins {
+        GlobalOrigins {
+            server: ArgOrigin::Absent,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Absent,
+        }
+    }
+
+    fn make_test_cert_pem() -> String {
+        let key_pair =
+            rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("key pair");
+        let params = rcgen::CertificateParams::default();
+        params
+            .self_signed(&key_pair)
+            .expect("self-signed cert")
+            .pem()
+    }
+
+    /// Seed a profile in the store, optionally pinned, with a stored
+    /// credential token, and optionally as the store's default profile.
+    async fn seed_profile(
+        dirs: &AppDirs,
+        name: &str,
+        server: &str,
+        token: &str,
+        ca_pem: Option<String>,
+        as_default: bool,
+    ) {
+        let profile_name: ProfileName = name.parse().expect("valid name");
+
+        let mut config = load_config(dirs).await.unwrap_or_default();
+        config.profiles.insert(
+            profile_name.clone(),
+            ProfileConfig::new(
+                server.to_string(),
+                Some(format!("{name}@example.com")),
+                ca_pem,
+            ),
+        );
+        if as_default {
+            config.default_profile = Some(profile_name.clone());
+        }
+        save_config(dirs, &config).await.expect("save config");
+
+        let mut creds = load_credentials(dirs).await.unwrap_or_default();
+        creds.tokens.insert(
+            profile_name,
+            ProfileCredential::new(SecretString::new(token)),
+        );
+        save_credentials(dirs, &creds)
+            .await
+            .expect("save credentials");
+    }
+
+    fn mock_auth_me(server: &MockServer, email: &str) {
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/auth/me");
+            then.status(200).json_body(serde_json::json!({
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "email": email,
+                "first_name": "Test",
+                "last_name": "User",
+                "actions": ["settings:read"],
+                "authority": "ok",
+                "has_pending_email_change": false,
+            }));
+        });
+    }
+
+    #[tokio::test]
+    async fn status_default_profile_reports_its_own_pin() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let pem = make_test_cert_pem();
+        let fp = super::pem_fingerprint(&pem).expect("fingerprint");
+
+        let server = MockServer::start_async().await;
+        mock_auth_me(&server, "default@example.com");
+
+        seed_profile(
+            &dirs,
+            "default",
+            &server.base_url(),
+            "tok-default",
+            Some(pem),
+            true,
+        )
+        .await;
+
+        let output = status(&dirs, None, None, None, no_origins(), false, None)
+            .await
+            .expect("status should succeed");
+
+        assert_eq!(output.server, server.base_url());
+        assert_eq!(output.email, "default@example.com");
+        assert_eq!(output.ca_fingerprint.as_deref(), Some(fp.as_str()));
+    }
+
+    #[tokio::test]
+    async fn status_named_profile_reports_that_profiles_own_pin_not_defaults() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let pem_default = make_test_cert_pem();
+        let pem_x = make_test_cert_pem();
+        let fp_x = super::pem_fingerprint(&pem_x).expect("fingerprint");
+
+        let server = MockServer::start_async().await;
+        mock_auth_me(&server, "x@example.com");
+
+        // Default profile A: pinned with a DIFFERENT pin than X so the
+        // assertion below can distinguish which pin was actually reported.
+        seed_profile(
+            &dirs,
+            "a",
+            &server.base_url(),
+            "tok-a",
+            Some(pem_default),
+            true,
+        )
+        .await;
+        seed_profile(&dirs, "x", &server.base_url(), "tok-x", Some(pem_x), false).await;
+
+        let origins = GlobalOrigins {
+            server: ArgOrigin::Absent,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Flag,
+        };
+        let output = status(&dirs, None, None, Some("x"), origins, false, None)
+            .await
+            .expect("status should succeed");
+
+        assert_eq!(
+            output.ca_fingerprint.as_deref(),
+            Some(fp_x.as_str()),
+            "must report X's own pin, not the default profile's"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_unpinned_selected_profile_falls_back_to_server_scoped_pin() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let pem_y = make_test_cert_pem();
+        let fp_y = super::pem_fingerprint(&pem_y).expect("fingerprint");
+
+        let server = MockServer::start_async().await;
+        mock_auth_me(&server, "x@example.com");
+
+        // X is unpinned; sibling Y on the same server carries the pin that
+        // the resolver's server-scoped fallback must surface.
+        seed_profile(&dirs, "x", &server.base_url(), "tok-x", None, false).await;
+        seed_profile(&dirs, "y", &server.base_url(), "tok-y", Some(pem_y), false).await;
+
+        let origins = GlobalOrigins {
+            server: ArgOrigin::Absent,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Flag,
+        };
+        let output = status(&dirs, None, None, Some("x"), origins, false, None)
+            .await
+            .expect("status should succeed");
+
+        assert_eq!(
+            output.ca_fingerprint.as_deref(),
+            Some(fp_y.as_str()),
+            "must fall back to the server-scoped sibling pin, never None"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_server_override_conflicts_with_selected_profile() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+
+        seed_profile(&dirs, "default", &server.base_url(), "tok", None, true).await;
+
+        let origins = GlobalOrigins {
+            server: ArgOrigin::Flag,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Absent,
+        };
+        let err = status(
+            &dirs,
+            Some("https://other.example.com"),
+            None,
+            None,
+            origins,
+            false,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        let ctx = err.current_context();
+        assert!(
+            matches!(ctx, CliError::ProfileServerConflict { .. }),
+            "expected ProfileServerConflict, got: {ctx:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("--server"), "missing --server in: {msg}");
+    }
+
+    #[tokio::test]
+    async fn token_list_routes_through_the_named_profiles_token() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/v1/auth/api-tokens")
+                .header("Authorization", "Bearer tok-p");
+            then.status(200)
+                .json_body(serde_json::json!({ "tokens": [] }));
+        });
+
+        seed_profile(&dirs, "p", &server.base_url(), "tok-p", None, false).await;
+
+        let origins = GlobalOrigins {
+            server: ArgOrigin::Absent,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Flag,
+        };
+        let output = token_list(&dirs, None, None, Some("p"), origins, false, None)
+            .await
+            .expect("token_list should succeed via the named profile's token");
+
+        assert!(output.tokens.is_empty());
     }
 }

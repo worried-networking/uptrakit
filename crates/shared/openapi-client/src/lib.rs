@@ -217,6 +217,11 @@ impl UptrakitClient {
         })
     }
 
+    /// The controller base URL this client targets (trailing slash trimmed).
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     /// Create a client with a required bearer token.
     ///
     /// When `ca_pem` is `Some`, the provided PEM replaces system root
