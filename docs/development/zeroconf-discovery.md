@@ -58,9 +58,10 @@ If no controller is found within the timeout, the service exits with an error in
 `uptrakit auth login` (`crates/ui/cli/src/discovery.rs` + `crates/ui/cli/src/commands/auth.rs`) is a distinct
 discovery consumer with its own flow, not a reuse of `service-sdk::discovery`:
 
-1. `resolve_server_source()` decides whether to discover at all: an explicit `--server`/`UPTRAKIT_SERVER` or a
-   stored `config.server` short-circuits discovery entirely; only when neither is present does the CLI attempt
-   it.
+1. `determine_login_seed()` (`crates/ui/cli/src/commands/auth.rs`) decides whether to discover at all: an
+   explicit `--server`/`UPTRAKIT_SERVER`, a resolvable login target, or a seedable stored profile
+   (`LoginSeed::Seeded`) short-circuits discovery entirely; only `LoginSeed::NoSeedDiscover` (an empty or
+   all-pin-only profile store, no login target collision) leads the CLI to attempt it.
 2. `discover_server_interactive()` calls `uptrakit_zeroconf::browse_all(BROWSE_WINDOW, BROWSE_SETTLE)` with
    `BROWSE_WINDOW = 10s` and `BROWSE_SETTLE = 2s` -- the shared adaptive-settle collector, not the services'
    first-match `browse_first()`. A browse failure (no multicast, sandboxed socket) is swallowed and falls back

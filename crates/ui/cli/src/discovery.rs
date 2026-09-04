@@ -17,32 +17,6 @@ const BROWSE_WINDOW: Duration = Duration::from_secs(10);
 /// Grace period after the first response to catch near-simultaneous responders.
 const BROWSE_SETTLE: Duration = Duration::from_secs(2);
 
-/// Which path `login()` takes to obtain the server URL.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ServerSource {
-    /// `--server`/`UPTRAKIT_SERVER` was given — use it verbatim.
-    Explicit(String),
-    /// A stored `config.server` exists — prompt with it as the default.
-    PromptWithDefault(String),
-    /// Nothing configured — attempt zeroconf discovery.
-    Discover,
-}
-
-/// Decide how `login()` obtains the server URL (precedence:
-/// explicit flag/env > stored config > discovery).
-pub fn resolve_server_source(
-    server_override: Option<&str>,
-    config_server: Option<&str>,
-) -> ServerSource {
-    if let Some(server) = server_override {
-        ServerSource::Explicit(server.to_string())
-    } else if let Some(stored) = config_server {
-        ServerSource::PromptWithDefault(stored.to_string())
-    } else {
-        ServerSource::Discover
-    }
-}
-
 /// Outcome of comparing the mDNS-advertised CA fingerprint with the fetched one.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CrossCheck {
@@ -159,27 +133,6 @@ pub async fn discover_server_interactive() -> Result<Option<DiscoveredController
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn resolve_prefers_explicit_over_config() {
-        assert_eq!(
-            resolve_server_source(Some("https://a"), Some("https://b")),
-            ServerSource::Explicit("https://a".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_uses_config_when_no_override() {
-        assert_eq!(
-            resolve_server_source(None, Some("https://b")),
-            ServerSource::PromptWithDefault("https://b".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_discovers_when_nothing_configured() {
-        assert_eq!(resolve_server_source(None, None), ServerSource::Discover);
-    }
 
     #[test]
     fn cross_check_match_is_ok() {

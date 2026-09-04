@@ -3,7 +3,10 @@ use crate::client::{UptrakitClient, authenticated_client_with, authenticated_cli
 use crate::commands::{CliContext, ProfileSelection};
 use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
-use crate::profile::{GlobalOrigins, ProfileName, derive_host_form_name};
+use crate::profile::{
+    ArgOrigin, GlobalOrigins, ProfileName, ServerUrlSource, capture_server_url,
+    derive_host_form_name, parse_profile_selection,
+};
 use crate::store::{
     Config, Credentials, ProfileConfig, ProfileCredential, load_config, load_credentials,
     save_config, save_credentials,
@@ -110,17 +113,15 @@ async fn fetch_ca(server: &str) -> Result<(String, String)> {
     Ok((fetched_pem, fetched_fp))
 }
 
-/// Fetch the controller CA, optionally verify its fingerprint, prompt for
-/// interactive confirmation, and persist the PEM into the given profile
-/// entry (in memory — callers own persisting the surrounding `Config`).
+/// Fetch the controller CA, optionally verify its fingerprint, and prompt
+/// for interactive confirmation. Returns the accepted PEM — the caller owns
+/// persisting it (and printing the "trusted and stored" line) at its own
+/// write site, so nothing is written or announced when this returns `Err`.
 ///
-/// Used by both `auth login --tofu` and `auth ca trust`.
-/// `allow_rotation` controls whether a stored-CA mismatch is an error (login)
-/// or a warning (ca trust).
-///
-/// Returns `()` on success; the fetched PEM is available via `profile.ca_pem`
-/// after the call. (The spec draft showed `-> Result<String>` but all call sites
-/// read `profile.ca_pem` directly, so returning `()` avoids a `must_use` lint.)
+/// Used by both `auth login --tofu` and `auth ca trust`. `stored_pin` is the
+/// currently-pinned PEM (if any) the rotation gate compares against.
+/// `allow_rotation` controls whether a stored-pin mismatch is an error
+/// (login) or a warning (ca trust).
 ///
 /// # Errors
 ///
@@ -131,13 +132,13 @@ pub async fn establish_ca_trust(
     server: &str,
     fingerprint_hint: Option<&str>,
     allow_rotation: bool,
-    profile: &mut ProfileConfig,
-) -> Result<()> {
+    stored_pin: Option<&str>,
+) -> Result<String> {
     use std::io::IsTerminal as _;
 
     let (fetched_pem, fetched_fp) = fetch_ca(server).await?;
 
-    if let Some(stored_pem) = &profile.ca_pem {
+    if let Some(stored_pem) = stored_pin {
         let stored_fp = pem_fingerprint(stored_pem)?;
 
         if stored_fp != fetched_fp {
@@ -167,7 +168,7 @@ pub async fn establish_ca_trust(
                 .into()
         ));
     } else {
-        let rotation_note = if profile.ca_pem.is_some() {
+        let rotation_note = if stored_pin.is_some() {
             "\nWARNING: This will REPLACE the currently stored CA trust anchor.\n"
         } else {
             ""
@@ -187,10 +188,7 @@ pub async fn establish_ca_trust(
         }
     }
 
-    profile.ca_pem = Some(fetched_pem);
-    eprintln!("Controller CA trusted and stored. Future connections will use the pinned CA.");
-
-    Ok(())
+    Ok(fetched_pem)
 }
 
 /// Resolve the [`ProfileName`] to use for `server`, reusing the store's
@@ -306,7 +304,15 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     "--insecure and --tofu are mutually exclusive".into()
                 ));
             }
-            login(&ctx.dirs, ctx.server.as_deref(), ctx.insecure, tofu).await?;
+            login(
+                &ctx.dirs,
+                ctx.server.as_deref(),
+                ctx.profile.as_deref(),
+                ctx.origins,
+                ctx.insecure,
+                tofu,
+            )
+            .await?;
         }
         AuthCommands::Status => {
             let resp = status(
@@ -370,7 +376,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
         },
         AuthCommands::Ca { command } => match command {
             CaCommands::Trust { tofu } => {
-                ca_trust(&ctx.dirs, ctx.server.as_deref(), tofu).await?;
+                ca_trust(&ctx.dirs, ctx.server.as_deref(), ctx.origins, tofu).await?;
             }
             CaCommands::Status => {
                 ca_status(&ctx.dirs).await?;
@@ -529,33 +535,163 @@ impl HumanOutput for TokenRevokeOutput {
     }
 }
 
+/// Where `login()` seeds its server-URL prompt from, and whether zeroconf
+/// discovery should run. See spec "Prompt seeding" — the rules are:
+/// `--profile <name>` naming an existing entry seeds that entry's server;
+/// a nonexistent explicit `--profile` in a store holding at least one full
+/// profile seeds nothing and skips discovery (the collision-trap rule) —
+/// unless the store is entirely pin-only, which is exempt and behaves like
+/// a bare login; a bare login seeds from the default profile, else the
+/// store's sole entry, else runs discovery like an empty store.
+#[derive(Debug)]
+enum LoginSeed {
+    /// Seed the prompt with this stored server.
+    Seeded(String),
+    /// Prompt manually; run no discovery (the collision-trap rule).
+    NoSeedManual,
+    /// No seed; behave like a fully empty store (bare login / discovery).
+    NoSeedDiscover,
+}
+
+fn bare_login_seed(config: &Config) -> LoginSeed {
+    if let Some(default_name) = &config.default_profile
+        && let Some(profile) = config.profiles.get(default_name)
+    {
+        return LoginSeed::Seeded(profile.server.clone());
+    }
+    if config.profiles.len() == 1
+        && let Some((_, profile)) = config.profiles.iter().next()
+    {
+        return LoginSeed::Seeded(profile.server.clone());
+    }
+    LoginSeed::NoSeedDiscover
+}
+
+fn determine_login_seed(config: &Config, login_target: Option<&ProfileName>) -> LoginSeed {
+    let Some(name) = login_target else {
+        return bare_login_seed(config);
+    };
+    if let Some(profile) = config.profiles.get(name) {
+        return LoginSeed::Seeded(profile.server.clone());
+    }
+    let has_full_profile = config.profiles.values().any(|p| p.email.is_some());
+    if has_full_profile {
+        return LoginSeed::NoSeedManual;
+    }
+    // Empty store, or all-pin-only store: behaves like bare login.
+    bare_login_seed(config)
+}
+
+/// Login target = the global `--profile` flag ONLY. An env-sourced
+/// `UPTRAKIT_PROFILE` is never parsed here (a malformed value is ignored
+/// exactly like an unknown one) — `login()` separately emits a notice when
+/// it is set without a `--profile` flag.
+fn compute_login_target(
+    profile_selection: Option<&str>,
+    origins: GlobalOrigins,
+) -> Result<Option<ProfileName>> {
+    parse_profile_selection(
+        profile_selection,
+        if origins.profile == ArgOrigin::Flag {
+            ArgOrigin::Flag
+        } else {
+            ArgOrigin::Absent
+        },
+    )
+    .map_err(|e| report!(CliError::Other(e.to_string())))
+}
+
+/// Pre-flight `--server` mismatch: when the login target names an existing
+/// entry and the resolved server disagrees with that entry's stored server,
+/// fail before any CA fetch or device ceremony, naming the concrete source.
+/// A pure function — proves the "no connection before this check" invariant
+/// structurally, since it performs no I/O.
+fn check_login_target_server_match(
+    login_target: Option<&ProfileName>,
+    config: &Config,
+    server: &str,
+    server_override: Option<&str>,
+    origins: GlobalOrigins,
+) -> Result<()> {
+    let Some(name) = login_target else {
+        return Ok(());
+    };
+    let Some(existing) = config.profiles.get(name) else {
+        return Ok(());
+    };
+    if existing.server == server {
+        return Ok(());
+    }
+    let source_desc = if server_override.is_some() {
+        match origins.server {
+            ArgOrigin::Env => "UPTRAKIT_SERVER",
+            _ => "--server",
+        }
+    } else {
+        "the server URL entered at the prompt"
+    };
+    bail!(CliError::Other(format!(
+        "profile '{name}' is stored for server '{}', but {source_desc} resolved to '{server}'; \
+         drop the override to reuse the stored server, or run `uptrakit auth remove {name}` \
+         first to change it",
+        existing.server
+    )))
+}
+
 /// Interactive login flow using device authorization (RFC 8628).
 ///
-/// 1. Prompt for server URL (if not stored/provided)
-/// 2. Optionally establish CA trust via TOFU before OAuth flow
-/// 3. POST /api/v1/oauth/device_authorization — get device_code, user_code, verification_uri
-/// 4. Open verification_uri_complete in browser; print user_code + plain verification_uri
-/// 5. Poll /api/v1/oauth/token with RFC error-code parsing until authorized/denied/expired
-/// 6. Store server URL + API token locally
+/// 1. Resolve the login target from `--profile` only (env is ignored).
+/// 2. Prompt for server URL, seeded per [`determine_login_seed`].
+/// 3. Pre-flight: abort if the target's stored server disagrees with the
+///    resolved server, before any network I/O.
+/// 4. Resolve the candidate CA pin from same-server profiles; optionally
+///    establish fresh TOFU trust before the OAuth flow.
+/// 5. POST /api/v1/oauth/device_authorization — get device_code, user_code, verification_uri
+/// 6. Open verification_uri_complete in browser; print user_code + plain verification_uri
+/// 7. Poll /api/v1/oauth/token with RFC error-code parsing until authorized/denied/expired
+/// 8. Store server URL, resolved CA pin, and API token locally
 pub async fn login(
     dirs: &AppDirs,
     server_override: Option<&str>,
+    profile_selection: Option<&str>,
+    origins: GlobalOrigins,
     insecure: bool,
     tofu: Option<String>,
 ) -> Result<()> {
     let mut config = load_config(dirs).await?;
     use std::io::IsTerminal as _;
 
-    let stored_server = crate::client::default_profile_server_and_ca(&config).0;
+    let login_target = compute_login_target(profile_selection, origins)?;
+    if origins.profile == ArgOrigin::Env {
+        eprintln!(
+            "Note: UPTRAKIT_PROFILE is ignored by `auth login`; pass --profile <name> to \
+             select a login target."
+        );
+    }
+
+    let seed = determine_login_seed(&config, login_target.as_ref());
+
     let mut discovered: Option<uptrakit_zeroconf::DiscoveredController> = None;
-    let server =
-        match crate::discovery::resolve_server_source(server_override, stored_server.as_deref()) {
-            crate::discovery::ServerSource::Explicit(server) => server,
-            crate::discovery::ServerSource::PromptWithDefault(stored) => {
+    let server = if let Some(raw) = server_override {
+        let source = match origins.server {
+            ArgOrigin::Env => ServerUrlSource::Env,
+            _ => ServerUrlSource::Flag,
+        };
+        capture_server_url(raw, source).map_err(|e| report!(CliError::Other(e.to_string())))?
+    } else {
+        match seed {
+            LoginSeed::Seeded(stored) => {
                 let input = prompt(&format!("Server URL [{}]: ", stored))?;
-                if input.is_empty() { stored } else { input }
+                let raw = if input.is_empty() { stored } else { input };
+                capture_server_url(&raw, ServerUrlSource::Prompt)
+                    .map_err(|e| report!(CliError::Other(e.to_string())))?
             }
-            crate::discovery::ServerSource::Discover => {
+            LoginSeed::NoSeedManual => {
+                let raw = prompt("Server URL: ")?;
+                capture_server_url(&raw, ServerUrlSource::Prompt)
+                    .map_err(|e| report!(CliError::Other(e.to_string())))?
+            }
+            LoginSeed::NoSeedDiscover => {
                 if !std::io::stdin().is_terminal() {
                     bail!(CliError::Other(
                         "no server configured; pass --server <url> (and --tofu=<fingerprint> \
@@ -567,8 +703,10 @@ pub async fn login(
                 match crate::discovery::discover_server_interactive().await? {
                     Some(controller) => {
                         let url = controller.url.clone();
+                        let normalized = capture_server_url(&url, ServerUrlSource::Discovery)
+                            .map_err(|e| report!(CliError::Other(e.to_string())))?;
                         discovered = Some(controller);
-                        url
+                        normalized
                     }
                     None => {
                         // Hint only where its advice is actionable: --tofu is rejected
@@ -580,15 +718,27 @@ pub async fn login(
                              self-hosted controller's CA."
                             );
                         }
-                        prompt("Server URL: ")?
+                        let raw = prompt("Server URL: ")?;
+                        capture_server_url(&raw, ServerUrlSource::Prompt)
+                            .map_err(|e| report!(CliError::Other(e.to_string())))?
                     }
                 }
             }
-        };
+        }
+    };
 
     if server.is_empty() {
         bail!(CliError::Other("server URL is required".into()));
     }
+
+    // Pre-flight --server mismatch, before any CA fetch or device ceremony.
+    check_login_target_server_match(
+        login_target.as_ref(),
+        &config,
+        &server,
+        server_override,
+        origins,
+    )?;
 
     // TOFU: establish CA trust before OAuth flow.
     // None=no TOFU, ""=interactive prompt, "fp"=non-interactive fingerprint.
@@ -601,7 +751,23 @@ pub async fn login(
     };
 
     let creds = load_credentials(dirs).await?;
-    let name = profile_name_for_server(&config, &creds, &server)?;
+    let name = match &login_target {
+        Some(n) => n.clone(),
+        None => profile_name_for_server(&config, &creds, &server)?,
+    };
+
+    // Candidate-pin collection: every profile whose normalized server
+    // matches the login target contributes one trust domain. When the login
+    // target itself already carries its own pin, that pin applies directly
+    // (a disagreeing sibling is never consulted).
+    let own_pin = login_target
+        .as_ref()
+        .and_then(|n| config.profiles.get(n))
+        .and_then(|p| p.ca_pem.clone());
+    let candidate_pin = crate::client::ca_pem_for_server(&config, &server, own_pin.as_deref())?;
+
+    let mut resolved_pin = candidate_pin.clone();
+    let mut newly_established_pin = false;
 
     if let Some(raw) = effective_tofu {
         let fp_hint = if raw.is_empty() {
@@ -631,12 +797,10 @@ pub async fn login(
             }
         }
 
-        let profile_entry = config
-            .profiles
-            .entry(name.clone())
-            .or_insert_with(|| ProfileConfig::new(server.clone(), None, None));
-        establish_ca_trust(&server, fp_hint.as_deref(), false, profile_entry).await?;
-        save_config(dirs, &config).await?;
+        let pem = establish_ca_trust(&server, fp_hint.as_deref(), false, candidate_pin.as_deref())
+            .await?;
+        resolved_pin = Some(pem);
+        newly_established_pin = true;
     }
 
     let host = hostname::get()
@@ -645,9 +809,8 @@ pub async fn login(
     let date = chrono_date();
     let client_name = format!("cli-{host}-{date}");
 
-    let ca_pem = config.profiles.get(&name).and_then(|p| p.ca_pem.clone());
     let client =
-        UptrakitClient::new(&server, None, insecure, ca_pem.as_deref(), None).context_to()?;
+        UptrakitClient::new(&server, None, insecure, resolved_pin.as_deref(), None).context_to()?;
 
     let start_resp = client
         .oauth_device_authorization(&DeviceAuthorizationRequest::new(
@@ -662,15 +825,17 @@ pub async fn login(
 
     eprintln!("  Waiting for authorization...");
 
-    poll_for_token(
-        &client,
-        &server,
-        &start_resp,
-        &client_name,
+    poll_for_token(PollForTokenParams {
+        client: &client,
+        server: &server,
+        start_resp: &start_resp,
+        client_name: &client_name,
         dirs,
-        &mut config,
-        &name,
-    )
+        config: &mut config,
+        name: &name,
+        resolved_pin: resolved_pin.as_deref(),
+        newly_established_pin,
+    })
     .await
 }
 
@@ -694,15 +859,31 @@ fn print_browser_instructions(start_resp: &DeviceAuthorizationResponse, insecure
     }
 }
 
-async fn poll_for_token(
-    client: &UptrakitClient,
-    server: &str,
-    start_resp: &DeviceAuthorizationResponse,
-    client_name: &str,
-    dirs: &AppDirs,
-    config: &mut Config,
-    name: &ProfileName,
-) -> Result<()> {
+struct PollForTokenParams<'a> {
+    client: &'a UptrakitClient,
+    server: &'a str,
+    start_resp: &'a DeviceAuthorizationResponse,
+    client_name: &'a str,
+    dirs: &'a AppDirs,
+    config: &'a mut Config,
+    name: &'a ProfileName,
+    resolved_pin: Option<&'a str>,
+    newly_established_pin: bool,
+}
+
+async fn poll_for_token(params: PollForTokenParams<'_>) -> Result<()> {
+    let PollForTokenParams {
+        client,
+        server,
+        start_resp,
+        client_name,
+        dirs,
+        config,
+        name,
+        resolved_pin,
+        newly_established_pin,
+    } = params;
+
     let started = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(start_resp.expires_in);
     let mut interval = u64::try_from(start_resp.interval.max(1)).unwrap_or(5);
@@ -727,8 +908,17 @@ async fn poll_for_token(
                 config
                     .profiles
                     .entry(name.clone())
-                    .and_modify(|p| p.server = server.to_string())
-                    .or_insert_with(|| ProfileConfig::new(server.to_string(), None, None));
+                    .and_modify(|p| {
+                        p.server = server.to_string();
+                        p.ca_pem = resolved_pin.map(str::to_string);
+                    })
+                    .or_insert_with(|| {
+                        ProfileConfig::new(
+                            server.to_string(),
+                            None,
+                            resolved_pin.map(str::to_string),
+                        )
+                    });
                 config.default_profile = Some(name.clone());
                 save_config(dirs, config).await?;
 
@@ -739,6 +929,11 @@ async fn poll_for_token(
                 );
                 save_credentials(dirs, &creds).await?;
                 eprintln!();
+                if newly_established_pin {
+                    eprintln!(
+                        "Controller CA trusted and stored. Future connections will use the pinned CA."
+                    );
+                }
                 println!("Logged in to {} successfully.", server);
                 println!("API token stored locally (name: {}).", client_name);
                 return Ok(());
@@ -970,20 +1165,31 @@ pub async fn token_revoke(
 pub async fn ca_trust(
     dirs: &AppDirs,
     server_override: Option<&str>,
+    origins: GlobalOrigins,
     tofu: Option<String>,
 ) -> Result<()> {
     let mut config = load_config(dirs).await?;
     let (stored_server, _stored_ca_pem) = crate::client::default_profile_server_and_ca(&config);
 
-    let server = server_override
-        .map(|s| s.to_string())
-        .or(stored_server)
-        .ok_or_else(|| {
-            report!(CliError::Other(
-                "no server URL configured; run 'uptrakit auth login' first or supply --server"
-                    .into(),
-            ))
-        })?;
+    let server = match server_override {
+        Some(raw) => {
+            let source = match origins.server {
+                ArgOrigin::Env => ServerUrlSource::Env,
+                _ => ServerUrlSource::Flag,
+            };
+            Some(
+                capture_server_url(raw, source)
+                    .map_err(|e| report!(CliError::Other(e.to_string())))?,
+            )
+        }
+        None => None,
+    }
+    .or(stored_server)
+    .ok_or_else(|| {
+        report!(CliError::Other(
+            "no server URL configured; run 'uptrakit auth login' first or supply --server".into(),
+        ))
+    })?;
 
     let fp_hint = match tofu {
         None => None,
@@ -993,12 +1199,18 @@ pub async fn ca_trust(
 
     let creds = load_credentials(dirs).await?;
     let name = profile_name_for_server(&config, &creds, &server)?;
+    let stored_pin = config.profiles.get(&name).and_then(|p| p.ca_pem.clone());
+
+    let pem = establish_ca_trust(&server, fp_hint.as_deref(), true, stored_pin.as_deref()).await?;
+
     let profile_entry = config
         .profiles
         .entry(name)
         .or_insert_with(|| ProfileConfig::new(server.clone(), None, None));
-    establish_ca_trust(&server, fp_hint.as_deref(), true, profile_entry).await?;
-    save_config(dirs, &config).await
+    profile_entry.ca_pem = Some(pem);
+    save_config(dirs, &config).await?;
+    eprintln!("Controller CA trusted and stored. Future connections will use the pinned CA.");
+    Ok(())
 }
 
 /// `auth ca status` — print stored CA fingerprint or "system roots".
@@ -1487,10 +1699,6 @@ mod ca_trust_tests {
         super::pem_fingerprint(pem).expect("parse pem")
     }
 
-    fn blank_profile() -> ProfileConfig {
-        ProfileConfig::new("https://placeholder.example.com".into(), None, None)
-    }
-
     #[tokio::test]
     async fn fetch_succeeds_with_matching_fingerprint_hint() {
         let pem = make_test_cert_pem();
@@ -1502,11 +1710,10 @@ mod ca_trust_tests {
             then.status(200).body(pem.as_str());
         });
 
-        let mut profile = blank_profile();
-        establish_ca_trust(&server.base_url(), Some(&fp), false, &mut profile)
+        let returned = establish_ca_trust(&server.base_url(), Some(&fp), false, None)
             .await
             .expect("should succeed");
-        assert_eq!(profile.ca_pem.as_deref(), Some(pem.as_str()));
+        assert_eq!(returned, pem);
     }
 
     #[tokio::test]
@@ -1519,12 +1726,10 @@ mod ca_trust_tests {
         });
 
         let wrong_fp = "0".repeat(64);
-        let mut profile = blank_profile();
-        let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), false, &mut profile)
+        let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), false, None)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("CA fingerprint mismatch"));
-        assert!(profile.ca_pem.is_none());
     }
 
     #[tokio::test]
@@ -1536,8 +1741,7 @@ mod ca_trust_tests {
             then.status(200).body(pem.as_str());
         });
 
-        let mut profile = blank_profile();
-        let err = establish_ca_trust(&server.base_url(), None, false, &mut profile)
+        let err = establish_ca_trust(&server.base_url(), None, false, None)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("non-interactive"));
@@ -1554,15 +1758,10 @@ mod ca_trust_tests {
             then.status(200).body(pem.as_str());
         });
 
-        let mut profile = ProfileConfig::new(
-            "https://placeholder.example.com".into(),
-            None,
-            Some(pem.clone()),
-        );
-        establish_ca_trust(&server.base_url(), Some(&fp), false, &mut profile)
+        let returned = establish_ca_trust(&server.base_url(), Some(&fp), false, Some(&pem))
             .await
             .expect("should succeed — fingerprints match");
-        assert_eq!(profile.ca_pem.as_deref(), Some(pem.as_str()));
+        assert_eq!(returned, pem);
     }
 
     #[tokio::test]
@@ -1577,16 +1776,10 @@ mod ca_trust_tests {
             then.status(200).body(new_pem.as_str());
         });
 
-        let mut profile = ProfileConfig::new(
-            "https://placeholder.example.com".into(),
-            None,
-            Some(pem.clone()),
-        );
-        let err = establish_ca_trust(&server.base_url(), Some(&new_fp), false, &mut profile)
+        let err = establish_ca_trust(&server.base_url(), Some(&new_fp), false, Some(&pem))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("Controller CA has changed"));
-        assert_eq!(profile.ca_pem.as_deref(), Some(pem.as_str()));
     }
 
     #[tokio::test]
@@ -1601,15 +1794,10 @@ mod ca_trust_tests {
             then.status(200).body(new_pem.as_str());
         });
 
-        let mut profile = ProfileConfig::new(
-            "https://placeholder.example.com".into(),
-            None,
-            Some(pem.clone()),
-        );
-        establish_ca_trust(&server.base_url(), Some(&new_fp), true, &mut profile)
+        let returned = establish_ca_trust(&server.base_url(), Some(&new_fp), true, Some(&pem))
             .await
             .expect("should succeed — rotation allowed");
-        assert_eq!(profile.ca_pem.as_deref(), Some(new_pem.as_str()));
+        assert_eq!(returned, new_pem);
     }
 
     #[tokio::test]
@@ -1620,15 +1808,9 @@ mod ca_trust_tests {
             then.status(404).body("Not Found");
         });
 
-        let mut profile = blank_profile();
-        let err = establish_ca_trust(
-            &server.base_url(),
-            Some(&"a".repeat(64)),
-            false,
-            &mut profile,
-        )
-        .await
-        .unwrap_err();
+        let err = establish_ca_trust(&server.base_url(), Some(&"a".repeat(64)), false, None)
+            .await
+            .unwrap_err();
         // Should get HTTP error, not "failed to parse CA certificate PEM"
         let msg = err.to_string();
         assert!(
@@ -1875,5 +2057,405 @@ mod status_and_token_seam_tests {
             .expect("token_list should succeed via the named profile's token");
 
         assert!(output.tokens.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod login_seeding_tests {
+    use super::*;
+    use httpmock::prelude::*;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn origins(server: ArgOrigin, profile: ArgOrigin) -> GlobalOrigins {
+        GlobalOrigins {
+            server,
+            token: ArgOrigin::Absent,
+            profile,
+        }
+    }
+
+    fn full_profile(server: &str) -> ProfileConfig {
+        ProfileConfig::new(server.to_string(), Some("a@example.com".to_string()), None)
+    }
+
+    fn pin_only_profile(server: &str) -> ProfileConfig {
+        ProfileConfig::new(server.to_string(), None, None)
+    }
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid profile name")
+    }
+
+    // -- determine_login_seed --------------------------------------------
+
+    #[test]
+    fn seed_empty_store_bare_login_discovers() {
+        let config = Config::default();
+        assert!(matches!(
+            determine_login_seed(&config, None),
+            LoginSeed::NoSeedDiscover
+        ));
+    }
+
+    #[test]
+    fn seed_default_profile_seeds_its_server() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("d"), full_profile("https://d.example.com"));
+        config.default_profile = Some(name("d"));
+
+        match determine_login_seed(&config, None) {
+            LoginSeed::Seeded(server) => assert_eq!(server, "https://d.example.com"),
+            other => panic!("expected Seeded, got a different variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn seed_no_default_sole_entry_seeds() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("only"), full_profile("https://only.example.com"));
+
+        match determine_login_seed(&config, None) {
+            LoginSeed::Seeded(server) => assert_eq!(server, "https://only.example.com"),
+            other => panic!("expected Seeded, got a different variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn seed_no_default_several_entries_discovers() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("a"), full_profile("https://a.example.com"));
+        config
+            .profiles
+            .insert(name("b"), full_profile("https://b.example.com"));
+
+        assert!(matches!(
+            determine_login_seed(&config, None),
+            LoginSeed::NoSeedDiscover
+        ));
+    }
+
+    #[test]
+    fn seed_explicit_target_names_existing_profile_seeds_its_server() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("prod"), full_profile("https://prod.example.com"));
+
+        match determine_login_seed(&config, Some(&name("prod"))) {
+            LoginSeed::Seeded(server) => assert_eq!(server, "https://prod.example.com"),
+            other => panic!("expected Seeded, got a different variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn seed_explicit_nonexistent_target_in_full_profile_store_is_collision_trap() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("a"), full_profile("https://a.example.com"));
+
+        assert!(matches!(
+            determine_login_seed(&config, Some(&name("nope"))),
+            LoginSeed::NoSeedManual
+        ));
+    }
+
+    #[test]
+    fn seed_explicit_nonexistent_target_in_all_pin_only_store_behaves_like_bare_login() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("pin"), pin_only_profile("https://pin.example.com"));
+
+        // Sole entry, pin-only, no default: bare-login rule seeds it — the
+        // collision trap does NOT apply when the store holds no full profile.
+        match determine_login_seed(&config, Some(&name("nope"))) {
+            LoginSeed::Seeded(server) => assert_eq!(server, "https://pin.example.com"),
+            other => panic!("expected Seeded, got a different variant: {other:?}"),
+        }
+    }
+
+    // -- compute_login_target ---------------------------------------------
+
+    #[test]
+    fn target_flag_selects_named_profile() {
+        let target =
+            compute_login_target(Some("prod"), origins(ArgOrigin::Absent, ArgOrigin::Flag))
+                .expect("valid name");
+        assert_eq!(target, Some(name("prod")));
+    }
+
+    #[test]
+    fn target_env_is_ignored_even_when_well_formed() {
+        let target = compute_login_target(Some("prod"), origins(ArgOrigin::Absent, ArgOrigin::Env))
+            .expect("env origin never errors");
+        assert_eq!(target, None, "UPTRAKIT_PROFILE must be ignored by login");
+    }
+
+    #[test]
+    fn target_env_malformed_value_is_ignored_not_an_error() {
+        // A malformed env-sourced value must be ignored like an unknown
+        // source, not surfaced as a parse error, since login() never even
+        // attempts to parse it.
+        let target = compute_login_target(
+            Some("has spaces"),
+            origins(ArgOrigin::Absent, ArgOrigin::Env),
+        )
+        .expect("malformed env value must be ignored, not rejected");
+        assert_eq!(target, None);
+    }
+
+    #[test]
+    fn target_flag_malformed_value_errors() {
+        let err = compute_login_target(Some(""), origins(ArgOrigin::Absent, ArgOrigin::Flag))
+            .expect_err("empty --profile value must be rejected");
+        assert!(err.to_string().contains("--profile"));
+    }
+
+    #[test]
+    fn target_absent_is_none() {
+        let target = compute_login_target(None, origins(ArgOrigin::Absent, ArgOrigin::Absent))
+            .expect("absent is never an error");
+        assert_eq!(target, None);
+    }
+
+    // -- check_login_target_server_match -----------------------------------
+
+    #[test]
+    fn preflight_no_target_always_ok() {
+        let config = Config::default();
+        check_login_target_server_match(
+            None,
+            &config,
+            "https://x.example.com",
+            None,
+            origins(ArgOrigin::Absent, ArgOrigin::Absent),
+        )
+        .expect("no target: nothing to check");
+    }
+
+    #[test]
+    fn preflight_target_not_yet_stored_is_ok() {
+        let config = Config::default();
+        check_login_target_server_match(
+            Some(&name("fresh")),
+            &config,
+            "https://x.example.com",
+            None,
+            origins(ArgOrigin::Absent, ArgOrigin::Flag),
+        )
+        .expect("brand-new target has nothing to conflict with");
+    }
+
+    #[test]
+    fn preflight_matching_server_proceeds() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("prod"), full_profile("https://prod.example.com"));
+
+        check_login_target_server_match(
+            Some(&name("prod")),
+            &config,
+            "https://prod.example.com",
+            Some("https://prod.example.com"),
+            origins(ArgOrigin::Flag, ArgOrigin::Flag),
+        )
+        .expect("equal --server is redundant but not an error");
+    }
+
+    #[test]
+    fn preflight_mismatch_from_flag_names_flag_source() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("prod"), full_profile("https://prod.example.com"));
+
+        let err = check_login_target_server_match(
+            Some(&name("prod")),
+            &config,
+            "https://other.example.com",
+            Some("https://other.example.com"),
+            origins(ArgOrigin::Flag, ArgOrigin::Flag),
+        )
+        .expect_err("mismatched --server must abort");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("--server"),
+            "missing --server source in: {msg}"
+        );
+        assert!(msg.contains("prod"));
+    }
+
+    #[test]
+    fn preflight_mismatch_from_env_names_env_source() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("prod"), full_profile("https://prod.example.com"));
+
+        let err = check_login_target_server_match(
+            Some(&name("prod")),
+            &config,
+            "https://other.example.com",
+            Some("https://other.example.com"),
+            origins(ArgOrigin::Env, ArgOrigin::Flag),
+        )
+        .expect_err("mismatched UPTRAKIT_SERVER must abort");
+        assert!(err.to_string().contains("UPTRAKIT_SERVER"));
+    }
+
+    #[test]
+    fn preflight_mismatch_from_prompt_names_prompt_source() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("prod"), full_profile("https://prod.example.com"));
+
+        let err = check_login_target_server_match(
+            Some(&name("prod")),
+            &config,
+            "https://other.example.com",
+            None,
+            origins(ArgOrigin::Absent, ArgOrigin::Flag),
+        )
+        .expect_err("mismatched prompt entry must abort");
+        assert!(err.to_string().contains("entered at the prompt"));
+    }
+
+    // -- login() capture-gate + pre-flight wiring (integration) -----------
+
+    #[tokio::test(start_paused = true)]
+    async fn login_rejects_invalid_flag_server_before_any_network_io() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Absent);
+
+        let err = login(&dirs, Some("not a url"), None, origins, false, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("flag-supplied"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn login_rejects_invalid_env_server_naming_env_source() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let origins = origins(ArgOrigin::Env, ArgOrigin::Absent);
+
+        let err = login(&dirs, Some("ftp://bad-scheme"), None, origins, false, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("environment-variable"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn login_preflight_mismatch_aborts_before_any_ca_fetch() {
+        let (_cfg, _state, dirs) = temp_dirs();
+
+        let stored_server = MockServer::start_async().await;
+        seed_profile_for_login(&dirs, "prod", &stored_server.base_url(), "tok-prod").await;
+
+        // A different server than the one "prod" is stored for. Register a
+        // CA mock on it so a hit would prove the pre-flight check ran too
+        // late; the assertion below proves it never fired.
+        let other_server = MockServer::start_async().await;
+        let ca_mock = other_server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body("unused");
+        });
+
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Flag);
+        let err = login(
+            &dirs,
+            Some(&other_server.base_url()),
+            Some("prod"),
+            origins,
+            false,
+            Some(String::new()),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(err.to_string().contains("prod"));
+        ca_mock.assert_calls(0);
+    }
+
+    // Not start_paused: this test performs a real HTTP round-trip against a
+    // MockServer (establish_ca_trust -> fetch_ca) that must actually
+    // complete, unlike the other three login_* tests here which either do
+    // no network I/O or assert zero calls before any fetch. A paused clock
+    // breaks that live TCP connection (reqwest reports "error sending
+    // request" instead of a completed response) even though it never
+    // observably sleeps.
+    #[tokio::test]
+    async fn login_aborted_tofu_prints_no_trusted_line_and_stores_nothing() {
+        let (_cfg, _state, dirs) = temp_dirs();
+
+        let pem = {
+            let key_pair =
+                rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("key pair");
+            let params = rcgen::CertificateParams::default();
+            params.self_signed(&key_pair).expect("self-signed").pem()
+        };
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem.as_str());
+        });
+
+        let wrong_fp = "0".repeat(64);
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Absent);
+        let err = login(
+            &dirs,
+            Some(&server.base_url()),
+            None,
+            origins,
+            false,
+            Some(wrong_fp),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("CA fingerprint mismatch"));
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert!(
+            config.profiles.is_empty(),
+            "aborted TOFU login must store nothing"
+        );
+    }
+
+    async fn seed_profile_for_login(dirs: &AppDirs, name_str: &str, server: &str, token: &str) {
+        let profile_name = name(name_str);
+        let mut config = load_config(dirs).await.unwrap_or_default();
+        config.profiles.insert(
+            profile_name.clone(),
+            ProfileConfig::new(
+                server.to_string(),
+                Some(format!("{name_str}@example.com")),
+                None,
+            ),
+        );
+        save_config(dirs, &config).await.expect("save config");
+
+        let mut creds = load_credentials(dirs).await.unwrap_or_default();
+        creds.tokens.insert(
+            profile_name,
+            ProfileCredential::new(SecretString::new(token)),
+        );
+        save_credentials(dirs, &creds)
+            .await
+            .expect("save credentials");
     }
 }

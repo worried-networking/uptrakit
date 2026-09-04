@@ -61,7 +61,7 @@ fn not_logged_in_naming(name: &ProfileName) -> rootcause::Report<CliError> {
 /// aborts naming every disagreeing profile — never silently prefers one.
 /// Returns `Ok(None)` when no matching profile carries a pin (callers fall
 /// back to system roots).
-fn server_scoped_pin(config: &Config, server: &str) -> Result<Option<String>> {
+pub(crate) fn server_scoped_pin(config: &Config, server: &str) -> Result<Option<String>> {
     let mut found: Option<(&ProfileName, &str)> = None;
     let mut disagreeing: Vec<&ProfileName> = Vec::new();
 
@@ -101,7 +101,7 @@ fn server_scoped_pin(config: &Config, server: &str) -> Result<Option<String>> {
 /// already carries its own pin (`own_pin`), that pin applies directly and
 /// no candidate set is built (a disagreeing sibling is not consulted).
 /// Otherwise falls back to [`server_scoped_pin`].
-fn ca_pem_for_server(
+pub(crate) fn ca_pem_for_server(
     config: &Config,
     server: &str,
     own_pin: Option<&str>,
