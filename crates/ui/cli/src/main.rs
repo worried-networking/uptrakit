@@ -1,6 +1,6 @@
 use uptrakit_cli::{commands, error, output};
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use rootcause::prelude::*;
 use uptrakit_cli::output::OutputFormat;
 use uptrakit_directories::AppDirs;
@@ -44,6 +44,12 @@ struct Cli {
     /// API token (overrides stored credentials)
     #[arg(long, global = true, env = "UPTRAKIT_TOKEN")]
     token: Option<String>,
+
+    /// Named auth profile to use for this invocation (overrides the default
+    /// profile). Kept as a raw string here — validated only where the value
+    /// is actually consumed (see `uptrakit_cli::profile::parse_profile_selection`).
+    #[arg(long, global = true, env = "UPTRAKIT_PROFILE")]
+    profile: Option<String>,
 
     /// Skip TLS certificate verification (insecure, for development only)
     #[arg(long, global = true)]
@@ -198,7 +204,7 @@ enum Commands {
     },
 }
 
-async fn run(cli: Cli) -> error::Result<()> {
+async fn run(cli: Cli, origins: commands::GlobalOrigins) -> error::Result<()> {
     if cli.version {
         let build_info = uptrakit_build_info::build_info!("uptrakit");
         output::print_output(cli.output, &build_info)?;
@@ -228,6 +234,8 @@ async fn run(cli: Cli) -> error::Result<()> {
     let ctx = commands::CliContext {
         server: cli.server,
         token: cli.token,
+        profile: cli.profile,
+        origins,
         insecure: cli.insecure,
         request_timeout: cli.timeout.map(std::time::Duration::from_secs),
         format: cli.output,
@@ -243,6 +251,8 @@ async fn run(cli: Cli) -> error::Result<()> {
                 data: data.as_deref(),
                 server: ctx.server.as_deref(),
                 token: ctx.token.as_deref(),
+                profile: ctx.profile.as_deref(),
+                origins: ctx.origins,
                 format: ctx.format,
                 insecure: ctx.insecure,
                 request_timeout: ctx.request_timeout,
@@ -295,10 +305,32 @@ async fn run(cli: Cli) -> error::Result<()> {
     Ok(())
 }
 
+/// Derive a global argument's [`commands::ArgOrigin`] from the top-level
+/// `ArgMatches`. clap propagates `global = true` arg values (and their
+/// `ValueSource`) up to the top-level matches regardless of whether the
+/// flag was given before or after the subcommand, so a single lookup here
+/// covers both positions.
+fn arg_origin(matches: &clap::ArgMatches, id: &str) -> commands::ArgOrigin {
+    match matches.value_source(id) {
+        Some(clap::parser::ValueSource::CommandLine) => commands::ArgOrigin::Flag,
+        Some(clap::parser::ValueSource::EnvVariable) => commands::ArgOrigin::Env,
+        _ => commands::ArgOrigin::Absent,
+    }
+}
+
 #[tokio::main]
 async fn main() {
-    let cli = Cli::parse();
-    if let Err(e) = run(cli).await {
+    let matches = Cli::command().get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
+    let origins = commands::GlobalOrigins {
+        server: arg_origin(&matches, "server"),
+        token: arg_origin(&matches, "token"),
+        profile: arg_origin(&matches, "profile"),
+    };
+    if let Err(e) = run(cli, origins).await {
         eprintln!("Error: {e}");
         std::process::exit(1);
     }

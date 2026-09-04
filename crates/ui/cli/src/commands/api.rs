@@ -12,6 +12,12 @@ pub struct ExecuteParams<'a> {
     pub data: Option<&'a str>,
     pub server: Option<&'a str>,
     pub token: Option<&'a str>,
+    /// Raw `--profile`/`UPTRAKIT_PROFILE` selection; unparsed. Not yet
+    /// consumed here — carried through so the resolver can use it once
+    /// profile-aware resolution lands.
+    pub profile: Option<&'a str>,
+    /// Source provenance for `server`/`token`/`profile`.
+    pub origins: crate::commands::GlobalOrigins,
     pub format: OutputFormat,
     pub insecure: bool,
     pub request_timeout: Option<std::time::Duration>,

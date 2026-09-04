@@ -192,6 +192,80 @@ fn sanitize_for_profile_name(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------
+// Global-argument provenance
+// ---------------------------------------------------------------------
+
+/// Where a global CLI value (`--server`, `--token`, `--profile`) came from.
+///
+/// Distinguishing `Flag` from `Env` lets a rejection or a parse error name
+/// the concrete source (`--profile` flag vs `UPTRAKIT_PROFILE` env var)
+/// instead of speaking generically about "the value". `Absent` covers both
+/// "never supplied" and clap's own default value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgOrigin {
+    /// Supplied via an explicit command-line flag.
+    Flag,
+    /// Supplied via the corresponding environment variable.
+    Env,
+    /// Not supplied at all.
+    Absent,
+}
+
+/// Provenance bundle for the three cross-cutting global CLI values.
+///
+/// Copied wholesale into `CliContext` and every subcommand `Params` struct
+/// that flattens it, alongside the values themselves — the resolver cannot
+/// re-derive origin from the value alone, since a flag and its equivalent
+/// env var may carry the identical string.
+#[derive(Debug, Clone, Copy)]
+pub struct GlobalOrigins {
+    pub server: ArgOrigin,
+    pub token: ArgOrigin,
+    pub profile: ArgOrigin,
+}
+
+/// Error returned by [`parse_profile_selection`] when the selected profile
+/// name is malformed, naming the concrete source it came from.
+#[derive(Debug, thiserror::Error)]
+pub enum ParseProfileSelectionError {
+    /// The `--profile` flag's value failed [`ProfileName`] validation.
+    #[error("invalid --profile value: {0}")]
+    Flag(#[source] ParseProfileNameError),
+    /// The `UPTRAKIT_PROFILE` environment variable's value failed
+    /// [`ProfileName`] validation.
+    #[error("invalid UPTRAKIT_PROFILE value: {0}")]
+    Env(#[source] ParseProfileNameError),
+}
+
+/// Parse a raw `--profile`/`UPTRAKIT_PROFILE` selection into a [`ProfileName`]
+/// at the point of consumption.
+///
+/// Parsing is deliberately deferred to this call — never done at clap
+/// parse-time — because an `Absent` origin (or a `None` raw value) must
+/// never fail, and a caller that does not honor the env-sourced value (the
+/// login target, the Server-wins CA-verb branch) can simply not call this
+/// for that origin and treat the raw string as "ignored" instead. When
+/// `origin` is [`ArgOrigin::Absent`] this always returns `Ok(None)`,
+/// regardless of `raw`.
+pub fn parse_profile_selection(
+    raw: Option<&str>,
+    origin: ArgOrigin,
+) -> Result<Option<ProfileName>, ParseProfileSelectionError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    match origin {
+        ArgOrigin::Absent => Ok(None),
+        ArgOrigin::Flag => ProfileName::from_str(raw)
+            .map(Some)
+            .map_err(ParseProfileSelectionError::Flag),
+        ArgOrigin::Env => ProfileName::from_str(raw)
+            .map(Some)
+            .map_err(ParseProfileSelectionError::Env),
+    }
+}
+
+// ---------------------------------------------------------------------
 // Server-URL capture gate
 // ---------------------------------------------------------------------
 
@@ -884,5 +958,66 @@ mod tests {
             1,
             "exactly one suffix, never stacked"
         );
+    }
+
+    // -- parse_profile_selection ---------------------------------------------
+
+    #[test]
+    fn parse_profile_selection_absent_is_ok_none() {
+        assert!(
+            parse_profile_selection(None, ArgOrigin::Absent)
+                .expect("never fails")
+                .is_none()
+        );
+        // Even a raw value is ignored when the origin claims absence.
+        assert!(
+            parse_profile_selection(Some("whatever"), ArgOrigin::Absent)
+                .expect("never fails")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn parse_profile_selection_none_raw_is_ok_none() {
+        assert!(
+            parse_profile_selection(None, ArgOrigin::Flag)
+                .expect("never fails")
+                .is_none()
+        );
+        assert!(
+            parse_profile_selection(None, ArgOrigin::Env)
+                .expect("never fails")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn parse_profile_selection_valid_name_from_flag() {
+        let name = parse_profile_selection(Some("prod"), ArgOrigin::Flag)
+            .expect("valid name")
+            .expect("present");
+        assert_eq!(name.as_str(), "prod");
+    }
+
+    #[test]
+    fn parse_profile_selection_valid_name_from_env() {
+        let name = parse_profile_selection(Some("prod"), ArgOrigin::Env)
+            .expect("valid name")
+            .expect("present");
+        assert_eq!(name.as_str(), "prod");
+    }
+
+    #[test]
+    fn parse_profile_selection_flag_error_names_flag() {
+        let err = parse_profile_selection(Some(""), ArgOrigin::Flag).expect_err("empty invalid");
+        assert!(matches!(err, ParseProfileSelectionError::Flag(_)));
+        assert!(err.to_string().contains("--profile"));
+    }
+
+    #[test]
+    fn parse_profile_selection_env_error_names_env() {
+        let err = parse_profile_selection(Some(""), ArgOrigin::Env).expect_err("empty invalid");
+        assert!(matches!(err, ParseProfileSelectionError::Env(_)));
+        assert!(err.to_string().contains("UPTRAKIT_PROFILE"));
     }
 }

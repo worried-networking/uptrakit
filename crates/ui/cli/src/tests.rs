@@ -36,20 +36,20 @@ fn uuid(s: &str) -> Uuid {
 
 #[test]
 fn verbose_flag_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "-v", "-v", "-v"]).expect("should parse -v flags");
+    let args = parse_cli(["uptrakit", "-v", "-v", "-v"]).expect("should parse -v flags");
     assert_eq!(args.verbose, 3);
 }
 
 #[test]
 fn version_parses_without_subcommand() {
-    let args = Cli::try_parse_from(["uptrakit", "--version"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "--version"]).expect("should parse");
     assert!(args.version);
     assert!(args.command.is_none());
 }
 
 #[test]
 fn hosts_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "hosts", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "hosts", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Hosts {
@@ -60,7 +60,7 @@ fn hosts_list_parses() {
 
 #[test]
 fn hosts_list_with_pagination() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "hosts",
         "list",
@@ -83,7 +83,7 @@ fn hosts_list_with_pagination() {
 
 #[test]
 fn hosts_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "hosts", "show", HOST_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "hosts", "show", HOST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Hosts {
             command: HostsCommands::Show { id },
@@ -96,7 +96,7 @@ fn hosts_show_parses() {
 
 #[test]
 fn software_items_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "software-items", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "software-items", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::SoftwareItems {
@@ -107,8 +107,7 @@ fn software_items_list_parses() {
 
 #[test]
 fn software_items_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "software-items", "show", ITEM_UUID])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "software-items", "show", ITEM_UUID]).expect("should parse");
     match args.command {
         Some(Commands::SoftwareItems {
             command: SoftwareItemsCommands::Show { id },
@@ -121,7 +120,7 @@ fn software_items_show_parses() {
 
 #[test]
 fn check_all_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "check", "all"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "check", "all"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Check {
@@ -132,7 +131,7 @@ fn check_all_parses() {
 
 #[test]
 fn check_item_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "check", "item", ITEM_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "check", "item", ITEM_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Check {
             command: CheckCommands::Item { item_id, host },
@@ -146,7 +145,7 @@ fn check_item_parses() {
 
 #[test]
 fn check_item_with_host_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "check", "item", ITEM_UUID, "--host", HOST_UUID])
+    let args = parse_cli(["uptrakit", "check", "item", ITEM_UUID, "--host", HOST_UUID])
         .expect("should parse");
     match args.command {
         Some(Commands::Check {
@@ -161,7 +160,7 @@ fn check_item_with_host_parses() {
 
 #[test]
 fn update_trigger_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "trigger",
@@ -198,7 +197,7 @@ fn update_trigger_parses() {
 
 #[test]
 fn update_trigger_with_release_info_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "trigger",
@@ -233,7 +232,7 @@ fn update_trigger_with_release_info_parses() {
 
 #[test]
 fn history_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "history", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "history", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::History {
@@ -244,7 +243,7 @@ fn history_list_parses() {
 
 #[test]
 fn history_list_with_filters() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "history",
         "list",
@@ -276,8 +275,7 @@ fn history_list_with_filters() {
 
 #[test]
 fn history_show_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "history", "show", HIST_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "history", "show", HIST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::History {
             command: HistoryCommands::Show { id },
@@ -290,8 +288,7 @@ fn history_show_parses() {
 
 #[test]
 fn history_tail_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "history", "tail", HIST_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "history", "tail", HIST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::History {
             command: HistoryCommands::Tail { id },
@@ -304,7 +301,7 @@ fn history_tail_parses() {
 
 #[test]
 fn update_trigger_follow_flag_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "trigger",
@@ -327,7 +324,7 @@ fn update_trigger_follow_flag_parses() {
 
 #[test]
 fn update_trigger_interactive_flag_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "trigger",
@@ -350,8 +347,7 @@ fn update_trigger_interactive_flag_parses() {
 
 #[test]
 fn update_batch_host_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "update", "batch-host", HOST_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "update", "batch-host", HOST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Update {
             command:
@@ -373,7 +369,7 @@ fn update_batch_host_parses() {
 
 #[test]
 fn update_batch_host_with_options_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "batch-host",
@@ -406,7 +402,7 @@ fn update_batch_host_with_options_parses() {
 
 #[test]
 fn update_batch_item_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "batch-item",
@@ -436,7 +432,7 @@ fn update_batch_item_parses() {
 
 #[test]
 fn update_batch_item_with_hosts_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update",
         "batch-item",
@@ -464,7 +460,7 @@ fn update_batch_item_with_hosts_parses() {
 
 #[test]
 fn update_batches_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "update-batches", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "update-batches", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::UpdateBatches {
@@ -475,7 +471,7 @@ fn update_batches_list_parses() {
 
 #[test]
 fn update_batches_list_with_filters() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "update-batches",
         "list",
@@ -506,8 +502,7 @@ fn update_batches_list_with_filters() {
 
 #[test]
 fn update_batches_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "update-batches", "show", HIST_UUID])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "update-batches", "show", HIST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::UpdateBatches {
             command: UpdateBatchesCommands::Show { id },
@@ -520,8 +515,8 @@ fn update_batches_show_parses() {
 
 #[test]
 fn update_batches_follow_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "update-batches", "follow", HIST_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "update-batches", "follow", HIST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::UpdateBatches {
             command: UpdateBatchesCommands::Follow { id },
@@ -534,7 +529,7 @@ fn update_batches_follow_parses() {
 
 #[test]
 fn scheduler_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "scheduler", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "scheduler", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Scheduler {
@@ -545,8 +540,7 @@ fn scheduler_list_parses() {
 
 #[test]
 fn scheduler_show_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "scheduler", "show", TASK_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "scheduler", "show", TASK_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Scheduler {
             command: SchedulerCommands::Show { id },
@@ -559,8 +553,7 @@ fn scheduler_show_parses() {
 
 #[test]
 fn scheduler_trigger_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "scheduler", "trigger", TASK_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "scheduler", "trigger", TASK_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Scheduler {
             command: SchedulerCommands::Trigger { id },
@@ -573,7 +566,7 @@ fn scheduler_trigger_parses() {
 
 #[test]
 fn services_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "services", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "services", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Services {
@@ -584,7 +577,7 @@ fn services_list_parses() {
 
 #[test]
 fn services_list_with_filters() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "services",
         "list",
@@ -619,8 +612,7 @@ fn services_list_with_filters() {
 
 #[test]
 fn services_show_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "services", "show", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "services", "show", SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Services {
             command: ServicesCommands::Show { id },
@@ -633,8 +625,7 @@ fn services_show_parses() {
 
 #[test]
 fn services_approve_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "services", "approve", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "services", "approve", SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Services {
             command: ServicesCommands::Approve { id },
@@ -647,8 +638,7 @@ fn services_approve_parses() {
 
 #[test]
 fn services_reject_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "services", "reject", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "services", "reject", SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Services {
             command: ServicesCommands::Reject { id },
@@ -661,8 +651,7 @@ fn services_reject_parses() {
 
 #[test]
 fn services_remove_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "services", "remove", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "services", "remove", SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Services {
             command: ServicesCommands::Remove { id },
@@ -675,7 +664,7 @@ fn services_remove_parses() {
 
 #[test]
 fn services_merge_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "services", "merge", TARGET_UUID, SOURCE_UUID])
+    let args = parse_cli(["uptrakit", "services", "merge", TARGET_UUID, SOURCE_UUID])
         .expect("should parse");
     match args.command {
         Some(Commands::Services {
@@ -694,7 +683,7 @@ fn services_merge_parses() {
 
 #[test]
 fn global_options_parse_with_commands() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "--server",
         "https://example.com",
@@ -717,7 +706,7 @@ fn global_options_parse_with_commands() {
 
 #[test]
 fn settings_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "show"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "show"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -728,8 +717,7 @@ fn settings_show_parses() {
 
 #[test]
 fn settings_access_show_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "settings", "access", "show"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "access", "show"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -742,7 +730,7 @@ fn settings_access_show_parses() {
 
 #[test]
 fn settings_access_update_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "access",
@@ -788,8 +776,7 @@ fn settings_access_update_parses() {
 
 #[test]
 fn settings_certificates_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "certificates", "show"])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "certificates", "show"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -802,7 +789,7 @@ fn settings_certificates_show_parses() {
 
 #[test]
 fn settings_certificates_update_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "certificates",
@@ -833,8 +820,7 @@ fn settings_certificates_update_parses() {
 
 #[test]
 fn settings_network_show_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "settings", "network", "show"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "network", "show"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -847,7 +833,7 @@ fn settings_network_show_parses() {
 
 #[test]
 fn settings_network_update_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "network",
@@ -879,7 +865,7 @@ fn settings_network_update_parses() {
 
 #[test]
 fn settings_rotate_ca_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "rotate-ca"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "rotate-ca"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -890,8 +876,7 @@ fn settings_rotate_ca_parses() {
 
 #[test]
 fn settings_renew_server_cert_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "settings", "renew-server-cert"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "renew-server-cert"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -902,7 +887,7 @@ fn settings_renew_server_cert_parses() {
 
 #[test]
 fn settings_oidc_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "oidc", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "oidc", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -915,8 +900,8 @@ fn settings_oidc_list_parses() {
 
 #[test]
 fn settings_oidc_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "oidc", "show", OIDC_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "oidc", "show", OIDC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Settings {
             command:
@@ -932,7 +917,7 @@ fn settings_oidc_show_parses() {
 
 #[test]
 fn settings_oidc_create_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "oidc",
@@ -976,7 +961,7 @@ fn settings_oidc_create_parses() {
 
 #[test]
 fn settings_oidc_update_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "oidc",
@@ -1011,8 +996,8 @@ fn settings_oidc_update_parses() {
 
 #[test]
 fn settings_oidc_delete_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "oidc", "delete", OIDC_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "oidc", "delete", OIDC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Settings {
             command:
@@ -1028,8 +1013,8 @@ fn settings_oidc_delete_parses() {
 
 #[test]
 fn settings_oidc_activate_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "oidc", "activate", OIDC_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "oidc", "activate", OIDC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Settings {
             command:
@@ -1045,8 +1030,8 @@ fn settings_oidc_activate_parses() {
 
 #[test]
 fn settings_oidc_deactivate_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "oidc", "deactivate", OIDC_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "oidc", "deactivate", OIDC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Settings {
             command:
@@ -1062,7 +1047,7 @@ fn settings_oidc_deactivate_parses() {
 
 #[test]
 fn settings_alerts_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "alerts"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "alerts"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1073,7 +1058,7 @@ fn settings_alerts_parses() {
 
 #[test]
 fn settings_nats_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "nats", "show"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "nats", "show"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1086,7 +1071,7 @@ fn settings_nats_show_parses() {
 
 #[test]
 fn settings_nats_set_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "nats",
@@ -1110,8 +1095,7 @@ fn settings_nats_set_parses() {
 
 #[test]
 fn settings_nats_clear_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "settings", "nats", "clear"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "nats", "clear"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1124,8 +1108,8 @@ fn settings_nats_clear_parses() {
 
 #[test]
 fn settings_provider_github_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "provider-github", "show"])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "provider-github", "show"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1138,7 +1122,7 @@ fn settings_provider_github_show_parses() {
 
 #[test]
 fn settings_provider_github_set_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "settings",
         "provider-github",
@@ -1172,8 +1156,8 @@ fn settings_provider_github_set_parses() {
 
 #[test]
 fn settings_provider_github_clear_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "provider-github", "clear"])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "provider-github", "clear"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1186,8 +1170,8 @@ fn settings_provider_github_clear_parses() {
 
 #[test]
 fn settings_reset_data_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "reset-data", "--confirm"])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "settings", "reset-data", "--confirm"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1198,7 +1182,7 @@ fn settings_reset_data_parses() {
 
 #[test]
 fn settings_reset_data_without_confirm_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "settings", "reset-data"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "settings", "reset-data"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Settings {
@@ -1209,7 +1193,7 @@ fn settings_reset_data_without_confirm_parses() {
 
 #[test]
 fn hosts_update_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "hosts",
         "update",
@@ -1231,8 +1215,7 @@ fn hosts_update_parses() {
 
 #[test]
 fn hosts_deactivate_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "hosts", "deactivate", HOST_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "hosts", "deactivate", HOST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Hosts {
             command: HostsCommands::Deactivate { id },
@@ -1245,8 +1228,7 @@ fn hosts_deactivate_parses() {
 
 #[test]
 fn hosts_discover_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "hosts", "discover", HOST_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "hosts", "discover", HOST_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Hosts {
             command: HostsCommands::Discover { id },
@@ -1259,7 +1241,7 @@ fn hosts_discover_parses() {
 
 #[test]
 fn software_items_create_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "software-items", "create", "--name", "My App"])
+    let args = parse_cli(["uptrakit", "software-items", "create", "--name", "My App"])
         .expect("should parse");
     match args.command {
         Some(Commands::SoftwareItems {
@@ -1274,7 +1256,7 @@ fn software_items_create_parses() {
 
 #[test]
 fn software_items_update_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "software-items",
         "update",
@@ -1302,8 +1284,8 @@ fn software_items_update_parses() {
 
 #[test]
 fn software_items_delete_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "software-items", "delete", ITEM_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "software-items", "delete", ITEM_UUID]).expect("should parse");
     match args.command {
         Some(Commands::SoftwareItems {
             command: SoftwareItemsCommands::Delete { id },
@@ -1316,8 +1298,8 @@ fn software_items_delete_parses() {
 
 #[test]
 fn software_items_approve_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "software-items", "approve", ITEM_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "software-items", "approve", ITEM_UUID]).expect("should parse");
     match args.command {
         Some(Commands::SoftwareItems {
             command: SoftwareItemsCommands::Approve { id },
@@ -1330,7 +1312,7 @@ fn software_items_approve_parses() {
 
 #[test]
 fn software_items_assign_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "software-items",
         "assign",
@@ -1364,7 +1346,7 @@ fn software_items_assign_parses() {
 
 #[test]
 fn software_items_unassign_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "software-items",
         "unassign",
@@ -1387,7 +1369,7 @@ fn software_items_unassign_parses() {
 
 #[test]
 fn software_items_unassign_with_ignore_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "software-items",
         "unassign",
@@ -1409,7 +1391,7 @@ fn software_items_unassign_with_ignore_parses() {
 
 #[test]
 fn plugin_configs_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "plugin-configs", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "plugin-configs", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::PluginConfigs {
@@ -1420,8 +1402,7 @@ fn plugin_configs_list_parses() {
 
 #[test]
 fn plugin_configs_show_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "plugin-configs", "show", PC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "plugin-configs", "show", PC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::PluginConfigs {
             command: PluginConfigsCommands::Show { id },
@@ -1434,7 +1415,7 @@ fn plugin_configs_show_parses() {
 
 #[test]
 fn plugin_configs_create_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "plugin-configs",
         "create",
@@ -1462,8 +1443,7 @@ fn plugin_configs_create_parses() {
 
 #[test]
 fn plugin_configs_delete_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "plugin-configs", "delete", PC_UUID])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "plugin-configs", "delete", PC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::PluginConfigs {
             command: PluginConfigsCommands::Delete { id },
@@ -1476,8 +1456,8 @@ fn plugin_configs_delete_parses() {
 
 #[test]
 fn plugin_configs_discover_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "plugin-configs", "discover", PC_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "plugin-configs", "discover", PC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::PluginConfigs {
             command: PluginConfigsCommands::Discover { id },
@@ -1490,8 +1470,7 @@ fn plugin_configs_discover_parses() {
 
 #[test]
 fn parse_plugin_type_settings_list() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "plugin-type-settings", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "plugin-type-settings", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::PluginTypeSettings {
@@ -1502,7 +1481,7 @@ fn parse_plugin_type_settings_list() {
 
 #[test]
 fn parse_plugin_type_settings_show() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "plugin-type-settings",
         "show",
@@ -1521,7 +1500,7 @@ fn parse_plugin_type_settings_show() {
 
 #[test]
 fn parse_plugin_type_settings_set() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "plugin-type-settings",
         "set",
@@ -1547,7 +1526,7 @@ fn parse_plugin_type_settings_set() {
 
 #[test]
 fn parse_plugin_type_settings_reset() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "plugin-type-settings",
         "reset",
@@ -1566,8 +1545,7 @@ fn parse_plugin_type_settings_reset() {
 
 #[test]
 fn enrollment_tokens_list_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "enrollment-tokens", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "enrollment-tokens", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::EnrollmentTokens {
@@ -1581,7 +1559,7 @@ fn enrollment_tokens_list_parses() {
 
 #[test]
 fn enrollment_tokens_list_with_pagination() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "enrollment-tokens",
         "list",
@@ -1604,7 +1582,7 @@ fn enrollment_tokens_list_with_pagination() {
 
 #[test]
 fn enrollment_tokens_create_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "enrollment-tokens",
         "create",
@@ -1642,7 +1620,7 @@ fn enrollment_tokens_create_parses() {
 
 #[test]
 fn enrollment_tokens_create_minimal() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "enrollment-tokens",
         "create",
@@ -1671,8 +1649,7 @@ fn enrollment_tokens_create_minimal() {
 
 #[test]
 fn enrollment_tokens_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "enrollment-tokens", "show", ET_UUID])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "enrollment-tokens", "show", ET_UUID]).expect("should parse");
     match args.command {
         Some(Commands::EnrollmentTokens {
             command: EnrollmentTokensCommands::Show { id },
@@ -1685,8 +1662,8 @@ fn enrollment_tokens_show_parses() {
 
 #[test]
 fn enrollment_tokens_revoke_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "enrollment-tokens", "revoke", ET_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "enrollment-tokens", "revoke", ET_UUID]).expect("should parse");
     match args.command {
         Some(Commands::EnrollmentTokens {
             command: EnrollmentTokensCommands::Revoke { id },
@@ -1699,8 +1676,7 @@ fn enrollment_tokens_revoke_parses() {
 
 #[test]
 fn system_enrollment_tokens_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "system-enrollment-tokens", "list"])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "system-enrollment-tokens", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::SystemEnrollmentTokens {
@@ -1714,7 +1690,7 @@ fn system_enrollment_tokens_list_parses() {
 
 #[test]
 fn system_enrollment_tokens_create_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "system-enrollment-tokens",
         "create",
@@ -1745,7 +1721,7 @@ fn system_enrollment_tokens_create_parses() {
 
 #[test]
 fn system_enrollment_tokens_create_minimal() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "system-enrollment-tokens",
         "create",
@@ -1772,7 +1748,7 @@ fn system_enrollment_tokens_create_minimal() {
 
 #[test]
 fn system_enrollment_tokens_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "system-enrollment-tokens", "show", SYS_ET_UUID])
+    let args = parse_cli(["uptrakit", "system-enrollment-tokens", "show", SYS_ET_UUID])
         .expect("should parse");
     match args.command {
         Some(Commands::SystemEnrollmentTokens {
@@ -1786,7 +1762,7 @@ fn system_enrollment_tokens_show_parses() {
 
 #[test]
 fn system_enrollment_tokens_revoke_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "system-enrollment-tokens",
         "revoke",
@@ -1805,8 +1781,7 @@ fn system_enrollment_tokens_revoke_parses() {
 
 #[test]
 fn autodiscovery_ignores_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "autodiscovery", "ignores", "list"])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "autodiscovery", "ignores", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Autodiscovery {
@@ -1819,7 +1794,7 @@ fn autodiscovery_ignores_list_parses() {
 
 #[test]
 fn autodiscovery_ignores_create_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "autodiscovery",
         "ignores",
@@ -1843,7 +1818,7 @@ fn autodiscovery_ignores_create_parses() {
 
 #[test]
 fn autodiscovery_ignores_delete_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "autodiscovery",
         "ignores",
@@ -1866,7 +1841,7 @@ fn autodiscovery_ignores_delete_parses() {
 
 #[test]
 fn settings_registration_update_rejects_invalid_mode() {
-    let result = Cli::try_parse_from([
+    let result = parse_cli([
         "uptrakit",
         "settings",
         "registration",
@@ -1879,20 +1854,19 @@ fn settings_registration_update_rejects_invalid_mode() {
 
 #[test]
 fn rejects_invalid_uuid_for_id_arguments() {
-    let result = Cli::try_parse_from(["uptrakit", "hosts", "show", "not-a-uuid"]);
+    let result = parse_cli(["uptrakit", "hosts", "show", "not-a-uuid"]);
     assert!(result.is_err());
 }
 
 #[test]
 fn global_timeout_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "--timeout", "60", "hosts", "list"])
-        .expect("should parse");
+    let args = parse_cli(["uptrakit", "--timeout", "60", "hosts", "list"]).expect("should parse");
     assert_eq!(args.timeout, Some(60));
 }
 
 #[test]
 fn global_timeout_defaults_to_none() {
-    let args = Cli::try_parse_from(["uptrakit", "hosts", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "hosts", "list"]).expect("should parse");
     assert!(args.timeout.is_none());
 }
 
@@ -1900,7 +1874,7 @@ fn global_timeout_defaults_to_none() {
 
 #[test]
 fn users_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "users", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "users", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Users {
@@ -1911,7 +1885,7 @@ fn users_list_parses() {
 
 #[test]
 fn users_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "users", "show", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "users", "show", SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Users {
             command: UsersCommands::Show { id },
@@ -1922,7 +1896,7 @@ fn users_show_parses() {
 
 #[test]
 fn users_set_roles_parses() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "users",
         "set-roles",
@@ -1952,8 +1926,8 @@ fn users_set_roles_parses() {
 
 #[test]
 fn users_set_roles_parses_uuid_form() {
-    let args = Cli::try_parse_from(["uptrakit", "users", "set-roles", SVC_UUID, SVC_UUID])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "users", "set-roles", SVC_UUID, SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Users {
             command: UsersCommands::SetRoles {
@@ -1969,7 +1943,7 @@ fn users_set_roles_parses_uuid_form() {
 
 #[test]
 fn users_set_roles_parses_names_form() {
-    let args = Cli::try_parse_from([
+    let args = parse_cli([
         "uptrakit",
         "users",
         "set-roles",
@@ -1998,7 +1972,7 @@ fn users_set_roles_parses_names_form() {
 fn users_set_roles_rejects_neither_form() {
     // Sibling idiom: assert!(…is_err()), not expect_err.
     assert!(
-        Cli::try_parse_from(["uptrakit", "users", "set-roles", SVC_UUID]).is_err(),
+        parse_cli(["uptrakit", "users", "set-roles", SVC_UUID]).is_err(),
         "the roles_input group is required"
     );
 }
@@ -2006,7 +1980,7 @@ fn users_set_roles_rejects_neither_form() {
 #[test]
 fn users_set_roles_rejects_both_forms() {
     assert!(
-        Cli::try_parse_from([
+        parse_cli([
             "uptrakit",
             "users",
             "set-roles",
@@ -2022,8 +1996,7 @@ fn users_set_roles_rejects_both_forms() {
 
 #[test]
 fn users_activate_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "users", "activate", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "users", "activate", SVC_UUID]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Users {
@@ -2034,8 +2007,7 @@ fn users_activate_parses() {
 
 #[test]
 fn users_deactivate_parses() {
-    let args =
-        Cli::try_parse_from(["uptrakit", "users", "deactivate", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "users", "deactivate", SVC_UUID]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Users {
@@ -2048,7 +2020,7 @@ fn users_deactivate_parses() {
 
 #[test]
 fn roles_list_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "roles", "list"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "roles", "list"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Roles {
@@ -2059,7 +2031,7 @@ fn roles_list_parses() {
 
 #[test]
 fn roles_show_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "roles", "show", SVC_UUID]).expect("should parse");
+    let args = parse_cli(["uptrakit", "roles", "show", SVC_UUID]).expect("should parse");
     match args.command {
         Some(Commands::Roles {
             command: RolesCommands::Show { id },
@@ -2072,7 +2044,7 @@ fn roles_show_parses() {
 
 #[test]
 fn auth_login_tofu_bare_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "auth", "login", "--tofu"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "auth", "login", "--tofu"]).expect("should parse");
     match args.command {
         Some(Commands::Auth {
             command: AuthCommands::Login { tofu },
@@ -2087,8 +2059,8 @@ fn auth_login_tofu_bare_parses() {
 #[test]
 fn auth_login_tofu_with_fingerprint_parses() {
     let fp = "a".repeat(64);
-    let args = Cli::try_parse_from(["uptrakit", "auth", "login", &format!("--tofu={fp}")])
-        .expect("should parse");
+    let args =
+        parse_cli(["uptrakit", "auth", "login", &format!("--tofu={fp}")]).expect("should parse");
     match args.command {
         Some(Commands::Auth {
             command: AuthCommands::Login { tofu },
@@ -2101,7 +2073,7 @@ fn auth_login_tofu_with_fingerprint_parses() {
 
 #[test]
 fn auth_login_without_tofu_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "auth", "login"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "auth", "login"]).expect("should parse");
     match args.command {
         Some(Commands::Auth {
             command: AuthCommands::Login { tofu },
@@ -2117,7 +2089,7 @@ fn auth_login_insecure_and_tofu_together_are_rejected() {
     // --insecure + --tofu mutual exclusion is enforced at runtime in dispatch
     // (clap-level enforcement is not possible because --insecure is a global flag
     // at the Cli level while --tofu lives inside a nested subcommand).
-    let args = Cli::try_parse_from(["uptrakit", "--insecure", "auth", "login", "--tofu"])
+    let args = parse_cli(["uptrakit", "--insecure", "auth", "login", "--tofu"])
         .expect("clap accepts both flags — runtime dispatch rejects them");
     let insecure = args.insecure;
     assert!(insecure, "insecure flag should be set");
@@ -2135,7 +2107,7 @@ fn auth_login_insecure_and_tofu_together_are_rejected() {
 
 #[test]
 fn auth_ca_trust_bare_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "auth", "ca", "trust"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "auth", "ca", "trust"]).expect("should parse");
     match args.command {
         Some(Commands::Auth {
             command:
@@ -2152,7 +2124,7 @@ fn auth_ca_trust_bare_parses() {
 #[test]
 fn auth_ca_trust_with_tofu_parses() {
     let fp = "a".repeat(64);
-    let args = Cli::try_parse_from(["uptrakit", "auth", "ca", "trust", &format!("--tofu={fp}")])
+    let args = parse_cli(["uptrakit", "auth", "ca", "trust", &format!("--tofu={fp}")])
         .expect("should parse");
     match args.command {
         Some(Commands::Auth {
@@ -2169,7 +2141,7 @@ fn auth_ca_trust_with_tofu_parses() {
 
 #[test]
 fn auth_ca_status_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "auth", "ca", "status"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "auth", "ca", "status"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Auth {
@@ -2182,7 +2154,7 @@ fn auth_ca_status_parses() {
 
 #[test]
 fn auth_ca_forget_parses() {
-    let args = Cli::try_parse_from(["uptrakit", "auth", "ca", "forget"]).expect("should parse");
+    let args = parse_cli(["uptrakit", "auth", "ca", "forget"]).expect("should parse");
     assert!(matches!(
         args.command,
         Some(Commands::Auth {
@@ -2191,4 +2163,202 @@ fn auth_ca_forget_parses() {
             }
         })
     ));
+}
+
+// -- global --profile flag + ArgOrigin provenance ---------------------------
+//
+// These probe real clap parsing through the actual `Cli` -> `Commands` ->
+// sub-enum nesting via `Cli::command().get_matches_from(...)`, never
+// `Command::debug_assert()` — the latter proves nothing about runtime
+// `ValueSource` behavior.
+//
+// `UPTRAKIT_PROFILE` (like the other `env = ...` globals) is global process
+// state, and `cargo test` runs tests as parallel threads within one process.
+// Mutating it via `std::env::set_var` concurrently with any clap parse that
+// reads it is exactly the getenv/setenv data race Rust 2024 made `set_var`
+// `unsafe` to flag — undefined behavior. To make the env-var cases sound,
+// EVERY environment-reading clap parse in this binary goes through
+// [`parse_cli`] / [`matches_from`], which take a shared read lock on
+// [`ENV_LOCK`]; [`with_profile_env`] takes the exclusive write lock across
+// its whole set -> parse -> restore window. Concurrent reads are not UB, so
+// the read lock never serializes ordinary parses against each other — only
+// against an in-flight env mutation.
+
+/// Guards `UPTRAKIT_PROFILE` mutation against every environment-reading clap
+/// parse in this test binary. Parses take the read lock; the sole mutator,
+/// [`with_profile_env`], takes the write lock.
+static ENV_LOCK: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
+
+/// Parse `Cli` under a shared read lock, so a parse can never observe a
+/// half-updated environment mid-mutation by [`with_profile_env`].
+fn parse_cli<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let _guard = ENV_LOCK.read();
+    Cli::try_parse_from(args)
+}
+
+/// Top-level `ArgMatches` under a shared read lock (see [`parse_cli`]).
+fn matches_from(args: &[&str]) -> clap::ArgMatches {
+    let _guard = ENV_LOCK.read();
+    Cli::command().get_matches_from(args)
+}
+
+/// Top-level `ArgMatches` WITHOUT taking [`ENV_LOCK`]. Only for callers that
+/// already hold the exclusive write lock — i.e. code running inside
+/// [`with_profile_env`]'s closure — where re-taking the non-reentrant lock
+/// would deadlock.
+fn matches_from_env_held(args: &[&str]) -> clap::ArgMatches {
+    Cli::command().get_matches_from(args)
+}
+
+/// Run `f` with `UPTRAKIT_PROFILE` set to `value` (`None` removes it) for the
+/// duration of the call, restoring whatever value was present beforehand.
+/// Holds [`ENV_LOCK`]'s exclusive write lock across the whole
+/// set -> `f` -> restore window, so no environment-reading parse (all of
+/// which take the read lock via [`parse_cli`] / [`matches_from`]) runs
+/// concurrently with the mutation. Parses INSIDE `f` must use the raw
+/// [`matches_from_env_held`] / `Cli::try_parse_from` variants — [`ENV_LOCK`]
+/// is not reentrant.
+fn with_profile_env<T>(value: Option<&str>, f: impl FnOnce() -> T) -> T {
+    const VAR: &str = "UPTRAKIT_PROFILE";
+    let _guard = ENV_LOCK.write();
+    let prev = std::env::var(VAR).ok();
+
+    match value {
+        // SAFETY: `ENV_LOCK`'s write lock is held for this whole function and
+        // every environment-reading parse in this binary takes its read lock,
+        // so no other thread reads or writes the environment concurrently
+        // with this mutation.
+        Some(v) => unsafe { std::env::set_var(VAR, v) },
+        // SAFETY: see above.
+        None => unsafe { std::env::remove_var(VAR) },
+    }
+
+    let result = f();
+
+    match prev {
+        // SAFETY: see above.
+        Some(v) => unsafe { std::env::set_var(VAR, v) },
+        // SAFETY: see above.
+        None => unsafe { std::env::remove_var(VAR) },
+    }
+
+    result
+}
+
+#[test]
+fn origin_server_flag_when_given() {
+    let m = matches_from(&["uptrakit", "--server", "https://x", "hosts", "list"]);
+    assert_eq!(arg_origin(&m, "server"), commands::ArgOrigin::Flag);
+}
+
+#[test]
+fn origin_server_absent_when_not_given() {
+    let m = matches_from(&["uptrakit", "hosts", "list"]);
+    assert_eq!(arg_origin(&m, "server"), commands::ArgOrigin::Absent);
+}
+
+#[test]
+fn origin_token_flag_when_given() {
+    let m = matches_from(&["uptrakit", "--token", "abc", "hosts", "list"]);
+    assert_eq!(arg_origin(&m, "token"), commands::ArgOrigin::Flag);
+}
+
+#[test]
+fn origin_token_absent_when_not_given() {
+    let m = matches_from(&["uptrakit", "hosts", "list"]);
+    assert_eq!(arg_origin(&m, "token"), commands::ArgOrigin::Absent);
+}
+
+#[test]
+fn origin_profile_flag_pre_subcommand() {
+    let m = matches_from(&["uptrakit", "--profile", "prod", "hosts", "list"]);
+    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Flag);
+    let cli = Cli::from_arg_matches(&m).expect("parses");
+    assert_eq!(cli.profile.as_deref(), Some("prod"));
+}
+
+#[test]
+fn origin_profile_flag_post_subcommand() {
+    // Known clap footgun: a `global = true` arg given AFTER the subcommand
+    // must still surface `Flag` on the retained TOP-LEVEL `ArgMatches` —
+    // exactly the shape `uptrakit auth login --profile prod` uses.
+    let m = matches_from(&["uptrakit", "auth", "login", "--profile", "prod"]);
+    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Flag);
+    let cli = Cli::from_arg_matches(&m).expect("parses");
+    assert_eq!(cli.profile.as_deref(), Some("prod"));
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Auth {
+            command: AuthCommands::Login { .. }
+        })
+    ));
+}
+
+#[test]
+fn origin_profile_absent_when_not_given() {
+    let m = matches_from(&["uptrakit", "auth", "login"]);
+    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Absent);
+    assert_eq!(arg_origin(&m, "server"), commands::ArgOrigin::Absent);
+    assert_eq!(arg_origin(&m, "token"), commands::ArgOrigin::Absent);
+}
+
+#[test]
+fn origin_profile_env_when_exported() {
+    with_profile_env(Some("prod"), || {
+        let m = matches_from_env_held(&["uptrakit", "hosts", "list"]);
+        assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Env);
+        let cli = Cli::from_arg_matches(&m).expect("parses");
+        assert_eq!(cli.profile.as_deref(), Some("prod"));
+    });
+}
+
+#[test]
+fn origin_profile_empty_env_is_env_not_absent() {
+    // clap treats an exported empty string as present, not absent.
+    with_profile_env(Some(""), || {
+        let m = matches_from_env_held(&["uptrakit", "hosts", "list"]);
+        assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Env);
+        let cli = Cli::from_arg_matches(&m).expect("parses");
+        assert_eq!(cli.profile.as_deref(), Some(""));
+    });
+}
+
+#[test]
+fn origin_profile_flag_wins_over_env_source() {
+    with_profile_env(Some("from-env"), || {
+        let m = matches_from_env_held(&["uptrakit", "--profile", "from-flag", "hosts", "list"]);
+        assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Flag);
+        let cli = Cli::from_arg_matches(&m).expect("parses");
+        assert_eq!(cli.profile.as_deref(), Some("from-flag"));
+    });
+}
+
+#[test]
+fn origin_profile_malformed_env_does_not_fail_clap_parsing() {
+    // Whitespace is invalid for `ProfileName`, but clap parse-time never
+    // runs `ProfileName::from_str` — validation is deferred to
+    // `profile::parse_profile_selection` at consumption sites, so a
+    // malformed exported value must still parse successfully here.
+    with_profile_env(Some("has whitespace"), || {
+        // Raw parse: this runs inside `with_profile_env`, which already holds
+        // `ENV_LOCK`'s write lock; `parse_cli` would re-take the read lock and
+        // deadlock the non-reentrant lock.
+        let cli = Cli::try_parse_from(["uptrakit", "hosts", "list"])
+            .expect("malformed env value must not fail clap parsing");
+        assert_eq!(cli.profile.as_deref(), Some("has whitespace"));
+    });
+}
+
+#[test]
+fn origin_unrelated_globals_unaffected_by_profile_env() {
+    with_profile_env(Some("prod"), || {
+        let m = matches_from_env_held(&["uptrakit", "--server", "https://x", "hosts", "list"]);
+        assert_eq!(arg_origin(&m, "server"), commands::ArgOrigin::Flag);
+        assert_eq!(arg_origin(&m, "token"), commands::ArgOrigin::Absent);
+        assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Env);
+    });
 }
