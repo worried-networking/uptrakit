@@ -801,7 +801,7 @@ pub async fn login(
         .map(|h| h.to_string_lossy().to_string())
         .unwrap_or_else(|_| "unknown".to_string());
     let date = chrono_date();
-    let client_name = format!("cli-{host}-{date}");
+    let client_name = format!("cli-{host}-{date}-{}", client_name_suffix());
 
     let client =
         UptrakitClient::new(&server, None, insecure, resolved_pin.as_deref(), None).context_to()?;
@@ -829,10 +829,24 @@ pub async fn login(
         None,
     )
     .context_to()?;
-    let user = identity_client.me().await.context_to()?;
+    // Post-grant: poll_for_token already succeeded, so a live, non-expiring
+    // `api_tokens` row named `client_name` now exists Controller-side. Every
+    // abort from here on must warn about that orphan before propagating —
+    // there is no other point in the flow that will ever mention it again.
+    let user = match identity_client.me().await.context_to() {
+        Ok(user) => user,
+        Err(err) => {
+            // Identity is not yet known here, so the remedy can only defer
+            // to the next successful login.
+            for line in orphan_token_warning_lines(&client_name, &OrphanForm::Deferred, origins) {
+                eprintln!("{line}");
+            }
+            return Err(err);
+        }
+    };
     let canonical_email = MaskedEmail::canonical_form(&user.email);
 
-    let write_outcome = write_login_result(
+    let write_outcome = match write_login_result(
         dirs,
         &server,
         login_target.as_ref(),
@@ -841,7 +855,22 @@ pub async fn login(
         resolved_pin.as_deref(),
         access_token,
     )
-    .await?;
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            // Identity is known here; name the surviving profile directly
+            // when a full same-server same-identity profile still resolves
+            // against the pre-grant config snapshot, keyed on identity (not
+            // just server) since a same-server profile for a different
+            // identity can neither see nor revoke this orphan.
+            let form = compute_orphan_form(&config, &server, &canonical_email);
+            for line in orphan_token_warning_lines(&client_name, &form, origins) {
+                eprintln!("{line}");
+            }
+            return Err(err);
+        }
+    };
 
     eprintln!();
     if newly_established_pin {
@@ -1463,6 +1492,103 @@ fn chrono_date() -> String {
         now.month() as u8,
         now.day()
     )
+}
+
+/// Six lowercase hex characters distinguishing one login attempt's
+/// `client_name` from any other created the same day on the same host, so a
+/// token orphaned by a failed or retried attempt is never confused with a
+/// different attempt's live token in `auth token list`.
+fn client_name_suffix() -> String {
+    Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(6)
+        .collect()
+}
+
+/// Which post-grant orphan-token recovery form applies.
+///
+/// `poll_for_token` succeeding means a live, non-expiring `api_tokens` row
+/// now exists Controller-side under `client_name`, no matter what happens
+/// next in `login()`. Recovery is keyed on *identity*, not just server,
+/// because Controller token endpoints are per-user: a same-server profile
+/// for a different identity can neither see nor revoke this orphan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OrphanForm {
+    /// A full (email-bearing) profile matching both the normalized server
+    /// and the just-authenticated identity still resolves — the remedy can
+    /// name it directly.
+    Immediate { profile_name: ProfileName },
+    /// No such profile resolves (identity unknown, e.g. a failed `/auth/me`;
+    /// or the identity is known but no full same-server same-identity
+    /// profile survives, including when a same-server profile for a
+    /// *different* identity does) — the remedy defers to the next
+    /// successful login.
+    Deferred,
+}
+
+/// Computes which orphan-recovery form applies once identity is known (the
+/// `write_login_result` abort point): a full same-server same-identity
+/// profile against the pre-grant `config` snapshot resolves to `Immediate`;
+/// anything else — no match, or a same-server profile for a *different*
+/// identity — falls back to `Deferred`, since [`find_identity_at_server`] is
+/// keyed on identity, not just server.
+fn compute_orphan_form(config: &Config, server: &str, canonical_email: &str) -> OrphanForm {
+    match find_identity_at_server(config, server, canonical_email) {
+        Some(profile_name) => OrphanForm::Immediate { profile_name },
+        None => OrphanForm::Deferred,
+    }
+}
+
+/// Builds the orphan-token warning lines for one post-grant abort.
+///
+/// Pure — no I/O — so the full form x origin matrix is unit-testable
+/// without capturing stderr from a real process. The caller `eprintln!`s
+/// each returned line in order.
+fn orphan_token_warning_lines(
+    client_name: &str,
+    form: &OrphanForm,
+    origins: GlobalOrigins,
+) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Warning: login did not complete, but an API token named `{client_name}` was already \
+         granted on the Controller and is now orphaned there."
+    )];
+
+    match form {
+        OrphanForm::Immediate { profile_name } => {
+            if origins.server == ArgOrigin::Env {
+                lines.push("  unset UPTRAKIT_SERVER".to_string());
+            }
+            if origins.token == ArgOrigin::Env {
+                lines.push("  unset UPTRAKIT_TOKEN".to_string());
+            }
+            lines.push(format!(
+                "  To revoke it, run `uptrakit auth token list --profile {profile_name}`, find \
+                 the entry named `{client_name}`, and `uptrakit auth token revoke <id> \
+                 --profile {profile_name}`."
+            ));
+        }
+        OrphanForm::Deferred => {
+            if origins.server == ArgOrigin::Env {
+                lines.push("  unset UPTRAKIT_SERVER".to_string());
+            }
+            if origins.token == ArgOrigin::Env {
+                lines.push("  unset UPTRAKIT_TOKEN".to_string());
+            }
+            if origins.profile == ArgOrigin::Env {
+                lines.push("  unset UPTRAKIT_PROFILE".to_string());
+            }
+            lines.push(format!(
+                "  After your next successful login to this Controller, run `uptrakit auth \
+                 token list`, find the entry named `{client_name}`, and `uptrakit auth token \
+                 revoke <id>`."
+            ));
+        }
+    }
+
+    lines
 }
 
 /// Validate that a URL uses a safe scheme before opening in a browser.
@@ -3283,5 +3409,259 @@ mod login_write_on_success_tests {
             config.profiles.is_empty(),
             "a failed /auth/me must persist nothing"
         );
+    }
+}
+
+#[cfg(test)]
+mod orphan_token_warning_tests {
+    use super::*;
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid profile name")
+    }
+
+    fn origins(server: ArgOrigin, token: ArgOrigin, profile: ArgOrigin) -> GlobalOrigins {
+        GlobalOrigins {
+            server,
+            token,
+            profile,
+        }
+    }
+
+    fn all_absent() -> GlobalOrigins {
+        origins(ArgOrigin::Absent, ArgOrigin::Absent, ArgOrigin::Absent)
+    }
+
+    // -- client_name_suffix ------------------------------------------------
+
+    #[test]
+    fn client_name_suffix_is_six_lowercase_hex_chars_and_differs_across_calls() {
+        let a = client_name_suffix();
+        let b = client_name_suffix();
+
+        assert_eq!(a.len(), 6);
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        assert_ne!(a, b, "two invocations must produce different suffixes");
+    }
+
+    #[test]
+    fn login_client_name_carries_the_suffix_shape() {
+        let host = "myhost";
+        let date = "2026-09-04";
+        let client_name = format!("cli-{host}-{date}-{}", client_name_suffix());
+
+        let suffix = client_name
+            .strip_prefix(&format!("cli-{host}-{date}-"))
+            .expect("must carry the -{6hex} suffix after host-date");
+        assert_eq!(suffix.len(), 6);
+        assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    // -- compute_orphan_form (identity-keyed, not just server) -------------
+
+    #[test]
+    fn compute_orphan_form_immediate_when_full_same_server_same_identity_profile_survives() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("prod"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("alice@example.com".to_string()),
+                None,
+            ),
+        );
+
+        let form = compute_orphan_form(&config, "https://ctrl.example.com", "alice@example.com");
+        assert_eq!(
+            form,
+            OrphanForm::Immediate {
+                profile_name: name("prod")
+            }
+        );
+    }
+
+    #[test]
+    fn compute_orphan_form_deferred_when_no_full_same_server_same_identity_profile_survives() {
+        let config = Config::default();
+        let form = compute_orphan_form(&config, "https://ctrl.example.com", "alice@example.com");
+        assert_eq!(form, OrphanForm::Deferred);
+    }
+
+    /// Negative control proving the keying is on *identity*, not just
+    /// server: a full profile survives at the exact same server, but for a
+    /// different identity — it must not be named. If identity keying were
+    /// dropped (falling back to a server-only match), this would wrongly
+    /// resolve to `Immediate { "bob-profile" }`.
+    #[test]
+    fn compute_orphan_form_deferred_when_different_identity_survives_at_same_server() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("bob-profile"),
+            ProfileConfig::new(
+                "https://ctrl.example.com".to_string(),
+                Some("bob@example.com".to_string()),
+                None,
+            ),
+        );
+
+        let form = compute_orphan_form(&config, "https://ctrl.example.com", "alice@example.com");
+        assert_eq!(form, OrphanForm::Deferred);
+    }
+
+    // -- orphan_token_warning_lines: matrix ---------------------------------
+
+    #[test]
+    fn immediate_form_names_the_profile_on_both_remedy_commands() {
+        let lines = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Immediate {
+                profile_name: name("prod"),
+            },
+            all_absent(),
+        );
+        let joined = lines.join("\n");
+
+        assert!(joined.contains("cli-host-2026-09-04-abc123"));
+        assert!(joined.contains("uptrakit auth token list --profile prod"));
+        assert!(joined.contains("uptrakit auth token revoke <id> --profile prod"));
+        assert!(
+            !joined.contains("next successful login"),
+            "immediate form must not use the deferred remedy wording"
+        );
+    }
+
+    #[test]
+    fn deferred_form_uses_next_login_remedy_without_a_profile_flag() {
+        let lines = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Deferred,
+            all_absent(),
+        );
+        let joined = lines.join("\n");
+
+        assert!(joined.contains("cli-host-2026-09-04-abc123"));
+        assert!(
+            joined
+                .to_lowercase()
+                .contains("after your next successful login to this controller")
+        );
+        assert!(joined.contains("uptrakit auth token list`"));
+        assert!(joined.contains("uptrakit auth token revoke <id>`"));
+        assert!(
+            !joined.contains("--profile"),
+            "deferred form must never reference --profile"
+        );
+    }
+
+    #[test]
+    fn deferred_form_never_names_a_different_identitys_surviving_profile() {
+        // Guards the pairing between compute_orphan_form and the message
+        // builder: a Deferred form (as returned when only a different
+        // identity's profile survives) must never leak that profile's name.
+        let lines = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Deferred,
+            all_absent(),
+        );
+        let joined = lines.join("\n");
+        assert!(!joined.contains("bob-profile"));
+    }
+
+    #[test]
+    fn unset_server_prefix_present_on_both_forms_when_server_is_env() {
+        let origins = origins(ArgOrigin::Env, ArgOrigin::Absent, ArgOrigin::Absent);
+
+        let immediate = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Immediate {
+                profile_name: name("prod"),
+            },
+            origins,
+        )
+        .join("\n");
+        let deferred = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Deferred,
+            origins,
+        )
+        .join("\n");
+
+        assert!(immediate.contains("unset UPTRAKIT_SERVER"));
+        assert!(deferred.contains("unset UPTRAKIT_SERVER"));
+    }
+
+    #[test]
+    fn unset_token_prefix_present_on_both_forms_when_token_is_env() {
+        let origins = origins(ArgOrigin::Absent, ArgOrigin::Env, ArgOrigin::Absent);
+
+        let immediate = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Immediate {
+                profile_name: name("prod"),
+            },
+            origins,
+        )
+        .join("\n");
+        let deferred = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Deferred,
+            origins,
+        )
+        .join("\n");
+
+        assert!(immediate.contains("unset UPTRAKIT_TOKEN"));
+        assert!(deferred.contains("unset UPTRAKIT_TOKEN"));
+    }
+
+    #[test]
+    fn unset_profile_prefix_only_on_deferred_form_when_profile_is_env() {
+        let origins = origins(ArgOrigin::Absent, ArgOrigin::Absent, ArgOrigin::Env);
+
+        let immediate = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Immediate {
+                profile_name: name("prod"),
+            },
+            origins,
+        )
+        .join("\n");
+        let deferred = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Deferred,
+            origins,
+        )
+        .join("\n");
+
+        assert!(
+            !immediate.contains("unset UPTRAKIT_PROFILE"),
+            "an explicit --profile flag outranks the env var, so immediate form must not prefix it"
+        );
+        assert!(deferred.contains("unset UPTRAKIT_PROFILE"));
+    }
+
+    #[test]
+    fn flag_sourced_globals_get_no_unset_prefix() {
+        let origins = origins(ArgOrigin::Flag, ArgOrigin::Flag, ArgOrigin::Flag);
+
+        let immediate = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Immediate {
+                profile_name: name("prod"),
+            },
+            origins,
+        )
+        .join("\n");
+        let deferred = orphan_token_warning_lines(
+            "cli-host-2026-09-04-abc123",
+            &OrphanForm::Deferred,
+            origins,
+        )
+        .join("\n");
+
+        assert!(!immediate.contains("unset "));
+        assert!(!deferred.contains("unset "));
     }
 }
