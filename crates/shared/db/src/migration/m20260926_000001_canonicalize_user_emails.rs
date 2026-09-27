@@ -102,6 +102,16 @@ mod tests {
     }
 
     async fn insert_raw_user(db: &DatabaseConnection, id: Uuid, email: &str) {
+        try_insert_raw_user(db, id, email)
+            .await
+            .expect("insert raw user");
+    }
+
+    async fn try_insert_raw_user(
+        db: &DatabaseConnection,
+        id: Uuid,
+        email: &str,
+    ) -> Result<sea_orm::ExecResult, DbErr> {
         // Raw insert on purpose: every typed path canonicalizes, and these
         // fixtures must create NON-canonical rows.
         let now = time::OffsetDateTime::now_utc();
@@ -130,7 +140,7 @@ mod tests {
                 now.into(),
             ])
             .to_owned();
-        db.execute(&stmt).await.expect("insert raw user");
+        db.execute(&stmt).await
     }
 
     async fn select_email(db: &DatabaseConnection, id: Uuid) -> String {
@@ -191,6 +201,8 @@ mod tests {
 
     async fn insert_pending_oidc_registration(db: &DatabaseConnection) {
         let now = time::OffsetDateTime::now_utc();
+        // Unexpired on purpose: an expired-only delete filter must fail the test.
+        let expires = now + time::Duration::hours(1);
         db.execute(
             &Query::insert()
                 .into_table(Alias::new("pending_oidc_registrations"))
@@ -212,7 +224,7 @@ mod tests {
                     "pending-reg@x.com".into(),
                     "[]".into(),
                     now.into(),
-                    now.into(),
+                    expires.into(),
                 ])
                 .to_owned(),
         )
@@ -222,6 +234,8 @@ mod tests {
 
     async fn insert_pending_account_link(db: &DatabaseConnection, user_id: Uuid) {
         let now = time::OffsetDateTime::now_utc();
+        // Unexpired on purpose: an expired-only delete filter must fail the test.
+        let expires = now + time::Duration::hours(1);
         db.execute(
             &Query::insert()
                 .into_table(Alias::new("pending_account_links"))
@@ -245,7 +259,7 @@ mod tests {
                     user_id.into(),
                     "[]".into(),
                     now.into(),
-                    now.into(),
+                    expires.into(),
                 ])
                 .to_owned(),
         )
@@ -327,6 +341,16 @@ mod tests {
         assert!(
             has_sqlite_index(&db, "uix_users_lower_email").await,
             "backstop index must exist after up()"
+        );
+        // The index must key on lower(email): a case variant of the
+        // normalized row is rejected even though the BINARY unique
+        // constraint on `email` alone would accept it.
+        let err = try_insert_raw_user(&db, Uuid::now_v7(), "MIXED@case.com")
+            .await
+            .expect_err("uix_users_lower_email must reject a case variant of an existing email");
+        assert!(
+            err.to_string().contains("uix_users_lower_email"),
+            "rejection must come from the backstop index, got: {err}"
         );
     }
 
