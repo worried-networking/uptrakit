@@ -3,13 +3,13 @@
 //!
 //! Reuses boot's own phases (`config::load` → `directories::resolve_with`,
 //! the body of boot's `directories::resolve` → `persistence::open`) — a
-//! hand-rolled config/DB resolution that diverged
-//! from boot (e.g. a different derived SQLite path when `runtime.db.url` is
-//! empty) would migrate a DIFFERENT database, report success, and leave the
-//! server to hit the collision abort anyway. Scope is DB migration only:
-//! boot runs `crypto::verify_and_migrate` AFTER `persistence::open`, so
-//! migrations need no key ring and the documented flag description ("Run
-//! database migrations and exit") stays accurate.
+//! hand-rolled config/DB resolution that diverged from boot (e.g. a different
+//! derived SQLite path when `runtime.db.url` is empty) would migrate a
+//! DIFFERENT database, report success, and leave the server to hit the
+//! collision abort anyway. Scope is DB migration only: boot runs
+//! `crypto::verify_and_migrate` AFTER `persistence::open`, so migrations need
+//! no key ring and the documented flag description ("Run database migrations
+//! and exit") stays accurate.
 
 use std::path::Path;
 
