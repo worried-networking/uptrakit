@@ -1289,7 +1289,10 @@ uptrakit-controller \
 
 `core_tables()` is the single authority for which core tables db-migrate covers.
 To add a table, add one `CoreTableDescriptor::for_entity::<PreludeAlias>("table_name")`
-line at an FK-safe position. The always-on `migration_coverage_complete` test in
+line at an FK-safe position. A table that must be emptied on the target but never
+copied (the pending-flow tables whose claim emails predate email canonicalization)
+uses `CoreTableDescriptor::clean_only`, and `verify` requires it to be empty on the
+target. The always-on `migration_coverage_complete` test in
 `controller-runtime/src/db_migrate/tables.rs` fails until every live table is either
 listed in `core_tables()`, registered by a plugin descriptor, or in the
 `AGENT_ONLY_TABLES` exclusion.

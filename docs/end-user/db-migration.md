@@ -190,9 +190,12 @@ source again.
 - **No concurrent writes** — the controller must be stopped during the
   migration. Running both simultaneously is unsupported.
 - **Ephemeral state is included** — sessions, pending OAuth flows, pending
-  device-auth flows, and rate-limit counters are copied. Most of these expire
-  shortly after the controller restarts on the new database, which is the
-  expected behaviour.
+  device-auth flows, and rate-limit counters are copied. Exception: pending
+  OIDC registrations, pending account links, and pending email-change
+  requests are **not** copied; the target starts with these tables empty. A
+  user with such a flow in progress starts it again after the migration.
+  Most of the copied ephemeral state expires shortly after the controller
+  restarts on the new database, which is the expected behaviour.
 - **Offset pagination** — batching uses `OFFSET + LIMIT` pagination. For very
   large tables (> 1 M rows), this can be slow on some backends because the
   database must scan all preceding rows to compute the offset. Increase

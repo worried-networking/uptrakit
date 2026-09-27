@@ -26,6 +26,8 @@ use crate::cli::{Args, DbMigrateArgs};
 /// This function:
 /// 1. Initializes the master encryption key (same as `serve` mode).
 /// 2. Connects to `source_db` and `target_db`.
+///    Then verifies the master key and checks the source users table for
+///    canonical-email collisions, before any target write.
 /// 3. Runs schema migrations on the target.
 /// 4. Checks that the target has no user data (unless `--force`).
 /// 5. Prompts for confirmation (unless `--yes`).
@@ -89,6 +91,12 @@ pub(crate) async fn run(args: &Args, migrate_args: &DbMigrateArgs) -> Result<()>
     crate::boot::init::init_data_key_ring(&src)
         .await
         .map_err(|e| report!(DbMigrateError::Connection(format!("data key ring: {e}"))))?;
+
+    // ── 2c. Source email collision pre-check ─────────────────────────────────
+    // Before ANY target write (step 3 migrates the target, step 6 erases it):
+    // a colliding source must abort while the target is still intact.
+    eprintln!("Checking source user emails for canonical collisions…");
+    tables::precheck_source(&src, &dst).await?;
 
     // ── 3. Schema migrations on target ───────────────────────────────────────
     eprintln!("Running schema migrations on target…");
@@ -199,9 +207,8 @@ mod tests {
         ])
         .expect("should parse db-migrate subcommand");
 
-        let cmd = args.command.expect("command should be Some");
-        let ControllerCommand::DbMigrate(ref db_args) = cmd else {
-            panic!("expected DbMigrate command, got {cmd:?}");
+        let Some(ControllerCommand::DbMigrate(ref db_args)) = args.command else {
+            panic!("expected DbMigrate command, got {:?}", args.command);
         };
         assert_eq!(db_args.source_db, "sqlite::memory:");
         assert_eq!(db_args.target_db, "sqlite::memory:");
@@ -543,5 +550,501 @@ mod tests {
             totp_secret,
             "TOTP secret must decrypt at the destination after copy"
         );
+    }
+
+    /// Raw insert on purpose: every typed path canonicalizes, and these
+    /// fixtures must create NON-canonical rows (mirrors
+    /// `uptrakit_shared_db::email_canonical::tests::insert_raw_user`).
+    async fn insert_raw_user(db: &sea_orm::DatabaseConnection, id: uuid::Uuid, email: &str) {
+        use sea_orm::ConnectionTrait;
+        use sea_orm::sea_query::{Alias, Query};
+
+        let now = time::OffsetDateTime::now_utc();
+        let stmt = Query::insert()
+            .into_table(Alias::new("users"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("email"),
+                Alias::new("first_name"),
+                Alias::new("last_name"),
+                Alias::new("password_hash"),
+                Alias::new("is_active"),
+                Alias::new("deactivated_at"),
+                Alias::new("created_at"),
+                Alias::new("updated_at"),
+            ])
+            .values_panic([
+                id.into(),
+                email.into(),
+                "Test".into(),
+                "User".into(),
+                Option::<String>::None.into(),
+                true.into(),
+                Option::<time::OffsetDateTime>::None.into(),
+                now.into(),
+                now.into(),
+            ])
+            .to_owned();
+        db.execute(&stmt).await.expect("insert raw user");
+    }
+
+    /// One raw row per `clean_only` pending-flow table, FK-anchored to
+    /// `user_id` where a constraint requires it (`email_change_requests`).
+    ///
+    /// Raw insert on purpose: this fixture only exercises `clean_all` /
+    /// `copy_all` row-presence bookkeeping, never reads the ciphertext or
+    /// hash columns back, so there is no need to route through the typed
+    /// `EncryptedString`-validating `ActiveModel` paths.
+    async fn insert_raw_pending_rows(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
+        use sea_orm::ConnectionTrait;
+        use sea_orm::sea_query::{Alias, Query};
+
+        let now = time::OffsetDateTime::now_utc();
+
+        let email_change_request_stmt = Query::insert()
+            .into_table(Alias::new("email_change_requests"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("user_id"),
+                Alias::new("new_email"),
+                Alias::new("token_hash"),
+                Alias::new("expires_at"),
+                Alias::new("created_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                user_id.into(),
+                "new-email-ciphertext-placeholder".into(),
+                "token-hash-placeholder".into(),
+                (now + time::Duration::minutes(30)).into(),
+                now.into(),
+            ])
+            .to_owned();
+        db.execute(&email_change_request_stmt)
+            .await
+            .expect("insert raw email_change_request");
+
+        let pending_account_link_stmt = Query::insert()
+            .into_table(Alias::new("pending_account_links"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("link_token_hash"),
+                Alias::new("provider_id"),
+                Alias::new("oidc_subject"),
+                Alias::new("email"),
+                Alias::new("user_id"),
+                Alias::new("mapped_roles"),
+                Alias::new("created_at"),
+                Alias::new("expires_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                format!("link-token-hash-{}", uuid::Uuid::now_v7()).into(),
+                uuid::Uuid::now_v7().into(),
+                "oidc-subject-placeholder".into(),
+                "pending-link@example.com".into(),
+                user_id.into(),
+                serde_json::json!([]).into(),
+                now.into(),
+                (now + time::Duration::minutes(30)).into(),
+            ])
+            .to_owned();
+        db.execute(&pending_account_link_stmt)
+            .await
+            .expect("insert raw pending_account_link");
+
+        let pending_oidc_registration_stmt = Query::insert()
+            .into_table(Alias::new("pending_oidc_registrations"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("registration_code_hash"),
+                Alias::new("provider_id"),
+                Alias::new("oidc_subject"),
+                Alias::new("email"),
+                Alias::new("mapped_roles"),
+                Alias::new("created_at"),
+                Alias::new("expires_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                format!("reg-code-hash-{}", uuid::Uuid::now_v7()).into(),
+                uuid::Uuid::now_v7().into(),
+                "oidc-subject-placeholder".into(),
+                "pending-registration@example.com".into(),
+                serde_json::json!([]).into(),
+                now.into(),
+                (now + time::Duration::minutes(30)).into(),
+            ])
+            .to_owned();
+        db.execute(&pending_oidc_registration_stmt)
+            .await
+            .expect("insert raw pending_oidc_registration");
+    }
+
+    async fn count_rows(db: &sea_orm::DatabaseConnection, table: &str) -> i64 {
+        use sea_orm::sea_query::{Alias, Expr, Func, Query};
+        use sea_orm::{ConnectionTrait, TryGetable as _};
+
+        let stmt = Query::select()
+            .expr(Func::count(Expr::col(Alias::new("id"))))
+            .from(Alias::new(table))
+            .to_owned();
+        let row = db
+            .query_one(&stmt)
+            .await
+            .expect("count query")
+            .expect("count row");
+        i64::try_get_by_index(&row, 0).expect("count column")
+    }
+
+    /// `copy_all` canonicalizes `users.email` as part of the copy: a
+    /// non-canonical source row (raw update, bypassing every typed
+    /// validating path) lands canonical on the target.
+    #[tokio::test]
+    async fn copy_canonicalizes_source_emails() {
+        use sea_orm::{ConnectOptions, Database, EntityTrait};
+        use uptrakit_shared_db::entity::prelude::User;
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        let dst = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("target db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("target migrations");
+            db
+        };
+        super::tables::clean_all(&dst).await.expect("clean_all");
+
+        let user_id = uuid::Uuid::now_v7();
+        insert_raw_user(&src, user_id, "mixed@case.com").await;
+        // Rewrite the seeded row NON-canonical with a raw update: every
+        // typed write path canonicalizes, so only a raw statement can put
+        // a pre-canonicalization email into the source.
+        {
+            use sea_orm::ConnectionTrait;
+            use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+            let stmt = Query::update()
+                .table(Alias::new("users"))
+                .value(Alias::new("email"), "MiXeD@Case.COM")
+                .and_where(Expr::col(Alias::new("id")).eq(user_id))
+                .to_owned();
+            let res = src.execute(&stmt).await.expect("raw email rewrite");
+            assert_eq!(
+                res.rows_affected(),
+                1,
+                "raw rewrite must hit the seeded row"
+            );
+        }
+
+        super::tables::copy_all(&src, &dst, 500)
+            .await
+            .expect("copy_all");
+
+        let dst_user = User::find_by_id(user_id)
+            .one(&dst)
+            .await
+            .expect("query dst user")
+            .expect("dst user row");
+        assert_eq!(dst_user.email.expose_email(), "mixed@case.com");
+    }
+
+    /// A colliding source blocks `copy_all` entirely, before any target
+    /// write — not a partial copy that dies mid-way on `users`. The
+    /// collision pair is whitespace-only (not a case pair): a case pair
+    /// (e.g. `Dup@x.com`/`dup@x.com`) would already collide under SQLite's
+    /// own `lower(email)` unique index and get rejected by the SECOND raw
+    /// insert below, before `copy_all` ever runs — that would not exercise
+    /// the pre-check at all. `MaskedEmail::canonical_form` trims but
+    /// SQLite's ASCII-only `lower()` does not, so a leading-whitespace pair
+    /// passes the raw inserts and is only caught by `precheck_source`.
+    #[tokio::test]
+    async fn copy_aborts_on_source_collision_before_any_write() {
+        use sea_orm::{ConnectOptions, Database, EntityTrait, PaginatorTrait};
+        use uptrakit_shared_db::entity::prelude::{Tenant, User};
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        let dst = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("target db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("target migrations");
+            db
+        };
+        super::tables::clean_all(&dst).await.expect("clean_all");
+
+        insert_raw_user(&src, uuid::Uuid::now_v7(), "dup@x.com").await;
+        insert_raw_user(&src, uuid::Uuid::now_v7(), "  dup@x.com").await;
+
+        let err = super::tables::copy_all(&src, &dst, 500)
+            .await
+            .expect_err("colliding source must abort the copy");
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("canonical email collision"),
+            "error should surface the email collision: {rendered}"
+        );
+        assert!(
+            rendered.contains("table: \"users\""),
+            "error should name the `users` table via the explicit \
+             EmailCollision -> TableOp{{table: \"users\"}} arm, not the wildcard \
+             `<unknown>` arm: {rendered}"
+        );
+
+        assert_eq!(
+            User::find().count(&dst).await.expect("count dst users"),
+            0,
+            "target users must stay untouched when the source pre-check aborts"
+        );
+        assert_eq!(
+            Tenant::find().count(&dst).await.expect("count dst tenants"),
+            0,
+            "target tenants (copied before users in core_tables()) must also stay \
+             untouched — this pins the pre-check running before ANY write"
+        );
+    }
+
+    /// `precheck_source` keys the collision check on the TARGET's backend
+    /// (`dst.get_database_backend()`), not the source's: a pair that only
+    /// collides under Postgres' Unicode-aware `lower()` must abort a copy
+    /// into a Postgres target even though the SOURCE is SQLite (whose
+    /// ASCII-only `lower()` index happily accepted both raw rows). The
+    /// target here is a `MockDatabase` so the mock's empty transaction log
+    /// after the failed `copy_all` proves the pre-check ran before ANY
+    /// statement reached the (would-be) Postgres target.
+    #[tokio::test]
+    async fn copy_precheck_uses_target_backend() {
+        use sea_orm::{ConnectOptions, Database, DbBackend, MockDatabase};
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        let dst = MockDatabase::new(DbBackend::Postgres).into_connection();
+
+        // Collide only under Postgres' Unicode-aware lower(); SQLite's own
+        // ASCII-only lower() index accepts both raw rows (kept distinct
+        // strings), so the source-side raw inserts succeed either way.
+        insert_raw_user(&src, uuid::Uuid::now_v7(), "Ä@x.com").await;
+        insert_raw_user(&src, uuid::Uuid::now_v7(), " ä@x.com").await;
+
+        let err = super::tables::copy_all(&src, &dst, 500).await.expect_err(
+            "copy must abort: keyed by the SOURCE backend (SQLite) the pair would pass",
+        );
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("canonical email collision"),
+            "error should surface the email collision: {rendered}"
+        );
+
+        assert!(
+            dst.into_transaction_log().is_empty(),
+            "the mock target must receive zero statements: the pre-check aborts \
+             before any dst statement is issued"
+        );
+    }
+
+    /// `precheck_source` (the `db_migrate::run` step-2c wrapper, distinct
+    /// from `copy_all`'s own internal call) also keys the collision check on
+    /// the TARGET's backend, not the source's: the `Ä@x.com` / ` ä@x.com`
+    /// pair only collides under Postgres' Unicode-aware `lower()`, so it
+    /// aborts against a Postgres `dst` (mock: empty transaction log proves no
+    /// statement reached it) but succeeds against a SQLite `dst`, whose
+    /// ASCII-only `lower()` does not fold `Ä`/`ä`.
+    #[tokio::test]
+    async fn precheck_source_uses_target_backend() {
+        use sea_orm::{ConnectOptions, Database, DbBackend, MockDatabase};
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        insert_raw_user(&src, uuid::Uuid::now_v7(), "Ä@x.com").await;
+        insert_raw_user(&src, uuid::Uuid::now_v7(), " ä@x.com").await;
+
+        let pg_dst = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let err = super::tables::precheck_source(&src, &pg_dst)
+            .await
+            .expect_err("Postgres target must see the Unicode-folded collision");
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("canonical email collision"),
+            "error should surface the email collision: {rendered}"
+        );
+        assert!(
+            rendered.contains("table: \"users\""),
+            "error should name the `users` table: {rendered}"
+        );
+        assert!(
+            pg_dst.into_transaction_log().is_empty(),
+            "the mock target must receive zero statements: precheck is read-only"
+        );
+
+        let sqlite_dst = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("sqlite target db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("sqlite target migrations");
+            db
+        };
+        super::tables::precheck_source(&src, &sqlite_dst)
+            .await
+            .expect(
+                "a SQLite target's ASCII-only lower() does not fold Ä/ä, so the \
+                 same pair does not collide — proving the wrapper keys on dst's \
+                 backend, not src's",
+            );
+    }
+
+    /// A source with no `users` table at all (unmigrated) makes the
+    /// collision-check select itself fail; that failure must still map to
+    /// the explicit `table: "users"` arm (`TableMigrateError::Db`), not the
+    /// wildcard `<unknown>` arm.
+    #[tokio::test]
+    async fn precheck_source_maps_source_select_error_to_users_table() {
+        use sea_orm::{ConnectOptions, Database};
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            Database::connect(opt).await.expect("source db")
+            // Deliberately no `run_migrations`: no `users` table exists.
+        };
+        let target = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("target db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("target migrations");
+            db
+        };
+
+        let err = super::tables::precheck_source(&src, &target)
+            .await
+            .expect_err("select against a missing users table must fail");
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("table: \"users\""),
+            "error should name the `users` table via the explicit \
+             TableMigrateError::Db {{ table: \"users\", .. }} arm: {rendered}"
+        );
+        assert!(
+            !rendered.contains("<unknown>"),
+            "error must not fall through to the wildcard <unknown> arm: {rendered}"
+        );
+    }
+
+    /// `clean_only` tables are always emptied by `clean_all` (including the
+    /// `--force`-into-populated-target path) and never repopulated by
+    /// `copy_all`, even when the source has matching rows.
+    #[tokio::test]
+    async fn force_copy_empties_clean_only_pending_tables() {
+        use sea_orm::{ConnectOptions, Database};
+
+        const PENDING_TABLES: [&str; 3] = [
+            "email_change_requests",
+            "pending_account_links",
+            "pending_oidc_registrations",
+        ];
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        let dst = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("target db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("target migrations");
+            db
+        };
+
+        // Raw inserts on purpose (see `insert_raw_user` / `insert_raw_pending_rows`
+        // doc comments): every typed path canonicalizes / validates, and these
+        // fixtures only need row presence, not typed round-tripping.
+        let src_user_id = uuid::Uuid::now_v7();
+        insert_raw_user(&src, src_user_id, "pending-owner@x.com").await;
+        insert_raw_pending_rows(&src, src_user_id).await;
+
+        // Simulate a populated target (the `--force` scenario): seed the
+        // same three tables on `dst` before the migration's clean step.
+        let dst_user_id = uuid::Uuid::now_v7();
+        insert_raw_user(&dst, dst_user_id, "pending-owner@x.com").await;
+        insert_raw_pending_rows(&dst, dst_user_id).await;
+
+        for table in PENDING_TABLES {
+            assert_eq!(
+                count_rows(&dst, table).await,
+                1,
+                "seed row missing: {table}"
+            );
+        }
+
+        // `run()` step 6: clean the target before copying.
+        super::tables::clean_all(&dst).await.expect("clean_all");
+        for table in PENDING_TABLES {
+            assert_eq!(
+                count_rows(&dst, table).await,
+                0,
+                "clean_all must empty {table}"
+            );
+        }
+
+        // `run()` step 7: copy. The source has matching rows in all three
+        // tables; `clean_only` must keep them out of the target.
+        let copied = super::tables::copy_all(&src, &dst, 500)
+            .await
+            .expect("copy_all");
+
+        // `run()` step 8: verify.
+        let verified = super::tables::verify_all(&src, &dst)
+            .await
+            .expect("verify_all");
+        assert_eq!(
+            copied, verified,
+            "copy_all and verify_all must agree on the total row count"
+        );
+
+        for table in PENDING_TABLES {
+            assert_eq!(
+                count_rows(&src, table).await,
+                1,
+                "source must stay untouched: {table}"
+            );
+            assert_eq!(
+                count_rows(&dst, table).await,
+                0,
+                "clean_only table must stay empty after copy: {table}"
+            );
+        }
     }
 }

@@ -10,6 +10,21 @@ use super::error::Result;
 #[cfg(test)]
 pub(crate) use uptrakit_shared_db::migrate_core_tables::core_tables;
 
+/// Source-side canonical-email collision pre-check, keyed by the target's
+/// backend. Read-only on both connections.
+pub(crate) async fn precheck_source(
+    src: &DatabaseConnection,
+    dst: &DatabaseConnection,
+) -> Result<()> {
+    uptrakit_shared_db::migrate_core_tables::precheck_source_emails(
+        src,
+        dst.get_database_backend(),
+    )
+    .await
+    .context_to()?;
+    Ok(())
+}
+
 pub(crate) async fn copy_all(
     src: &DatabaseConnection,
     dst: &DatabaseConnection,
