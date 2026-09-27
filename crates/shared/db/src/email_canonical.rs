@@ -245,15 +245,25 @@ mod tests {
     use sea_orm::{
         ConnectOptions, ConnectionTrait, Database, DatabaseConnection, MockDatabase, Value,
     };
+    use sea_orm_migration::prelude::MigratorTrait;
 
     use super::*;
+    use crate::migration::Migrator;
 
+    /// Migrates up to, but not including, the canonicalize migration: these
+    /// tests exercise the helper on pre-migration data, and that migration's
+    /// `uix_users_lower_email` backstop index rejects colliding fixtures.
     async fn test_db() -> DatabaseConnection {
         let opt = ConnectOptions::new("sqlite::memory:");
         let db = Database::connect(opt).await.expect("test db");
-        crate::migration::run_migrations(&db)
+        let idx = Migrator::migrations()
+            .iter()
+            .position(|m| m.name() == "m20260926_000001_canonicalize_user_emails")
+            .expect("canonicalize migration must be registered");
+        let steps: u32 = idx.try_into().expect("migration index fits u32");
+        Migrator::up(&db, Some(steps))
             .await
-            .expect("run migrations");
+            .expect("run prefix migrations");
         db
     }
 
