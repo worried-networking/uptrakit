@@ -24,8 +24,18 @@ pub(crate) struct AppLayout {
 /// Phase 2: resolve application directories and, for embedded-service builds,
 /// read or generate the controller installation ID.
 pub(crate) async fn resolve() -> crate::Result<AppLayout> {
-    let app_dirs =
-        uptrakit_directories::AppDirs::resolve("controller", None, None).map_err(|e| {
+    resolve_with(None, None).await
+}
+
+/// [`resolve`] with explicit config/state directory overrides (the
+/// `AppDirs::resolve` override parameters). `--migrate-and-exit` tests pass a
+/// tempdir so no test writes the real platform directories.
+pub(crate) async fn resolve_with(
+    config_dir: Option<&std::path::Path>,
+    state_dir: Option<&std::path::Path>,
+) -> crate::Result<AppLayout> {
+    let app_dirs = uptrakit_directories::AppDirs::resolve("controller", config_dir, state_dir)
+        .map_err(|e| {
             report!(AppError::Config(format!(
                 "failed to resolve directories: {e}"
             )))

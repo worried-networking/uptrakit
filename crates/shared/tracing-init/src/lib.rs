@@ -208,6 +208,28 @@ impl TracingBuilder {
     ///    journald when stdout IS the systemd journal, `fmt` otherwise.
     /// 2. Any extra layers registered via [`extra_layer`](Self::extra_layer).
     pub fn init(self) {
+        tracing_subscriber::registry()
+            .with(self.into_layers())
+            .init();
+    }
+
+    /// Like [`init`](Self::init) but tolerates an already-installed global
+    /// subscriber (keeps the existing one). Lets pre-flight command paths and
+    /// tests re-enter the boot phases within one process.
+    pub fn try_init(self) {
+        if tracing_subscriber::registry()
+            .with(self.into_layers())
+            .try_init()
+            .is_err()
+        {
+            tracing::warn!("global tracing subscriber already installed; keeping the existing one");
+        }
+    }
+
+    /// Build the main layer (journald or text, per the format selection) plus
+    /// any extra layers. Shared by [`init`](Self::init) and
+    /// [`try_init`](Self::try_init) so both install identical layer stacks.
+    fn into_layers(self) -> Vec<BoxedLayer> {
         let filter = self.build_env_filter();
         let selected = format::use_journald(format::env_log_format(), format::stdout_is_journal());
 
@@ -232,8 +254,7 @@ impl TracingBuilder {
 
         let mut layers: Vec<BoxedLayer> = vec![main_layer];
         layers.extend(self.extra_layers);
-
-        tracing_subscriber::registry().with(layers).init();
+        layers
     }
 }
 

@@ -145,7 +145,8 @@ pub(crate) async fn load(args: crate::cli::Args, info: &BuildInfo) -> crate::Res
         }
     };
 
-    builder.init();
+    // try_init: --migrate-and-exit and tests re-enter the boot phases in-process.
+    builder.try_init();
 
     Ok(BootConfig {
         booted,

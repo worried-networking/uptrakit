@@ -24,6 +24,7 @@ mod dynamic_verifier;
 pub(crate) mod embedded;
 #[cfg(feature = "embedded-frontend")]
 mod embedded_frontend;
+mod migrate_and_exit;
 mod migration;
 mod mtls_acceptor;
 pub(crate) mod pki;
@@ -189,6 +190,15 @@ async fn async_main(info: BuildInfo) -> std::process::ExitCode {
         uptrakit_tracing_init::TracingBuilder::new().init();
         if let Err(report) = uptrakit_agent_runtime::cli::run_command(command).await {
             eprintln!("agent command error: {report:?}");
+            return std::process::ExitCode::FAILURE;
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
+
+    if args.migrate_and_exit {
+        // Tracing comes from config::load inside run() — same as boot.
+        if let Err(report) = Box::pin(migrate_and_exit::run(args, &info)).await {
+            eprintln!("migrate-and-exit error:\n{report}");
             return std::process::ExitCode::FAILURE;
         }
         return std::process::ExitCode::SUCCESS;
