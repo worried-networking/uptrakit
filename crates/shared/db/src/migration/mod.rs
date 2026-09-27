@@ -1135,6 +1135,164 @@ mod tests {
         software_ignore::Entity::find().count(&db).await.unwrap();
     }
 
+    async fn insert_raw_user(db: &DatabaseConnection, id: uuid::Uuid, email: &str) {
+        // Raw insert on purpose: every typed path canonicalizes, and these
+        // fixtures must create NON-canonical rows.
+        let now = time::OffsetDateTime::now_utc();
+        let stmt = Query::insert()
+            .into_table(Alias::new("users"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("email"),
+                Alias::new("first_name"),
+                Alias::new("last_name"),
+                Alias::new("password_hash"),
+                Alias::new("is_active"),
+                Alias::new("deactivated_at"),
+                Alias::new("created_at"),
+                Alias::new("updated_at"),
+            ])
+            .values_panic([
+                id.into(),
+                email.into(),
+                "Test".into(),
+                "User".into(),
+                Option::<String>::None.into(),
+                true.into(),
+                Option::<time::OffsetDateTime>::None.into(),
+                now.into(),
+                now.into(),
+            ])
+            .to_owned();
+        db.execute(&stmt).await.expect("insert raw user");
+    }
+
+    async fn insert_raw_email_change_request(db: &DatabaseConnection, user_id: uuid::Uuid) {
+        let now = time::OffsetDateTime::now_utc();
+        let expires = now + time::Duration::hours(1);
+        db.execute(
+            &Query::insert()
+                .into_table(Alias::new("email_change_requests"))
+                .columns([
+                    Alias::new("id"),
+                    Alias::new("user_id"),
+                    Alias::new("new_email"),
+                    Alias::new("token_hash"),
+                    Alias::new("expires_at"),
+                    Alias::new("created_at"),
+                ])
+                .values_panic([
+                    uuid::Uuid::now_v7().into(),
+                    user_id.into(),
+                    "not-a-real-ciphertext".into(),
+                    "change-token-hash".into(),
+                    expires.into(),
+                    now.into(),
+                ])
+                .to_owned(),
+        )
+        .await
+        .expect("insert email_change_requests row");
+    }
+
+    async fn select_all_emails(db: &DatabaseConnection) -> Vec<String> {
+        db.query_all(
+            &Query::select()
+                .column(Alias::new("email"))
+                .from(Alias::new("users"))
+                .order_by(Alias::new("email"), sea_orm::sea_query::Order::Asc)
+                .to_owned(),
+        )
+        .await
+        .expect("select all emails")
+        .into_iter()
+        .map(|row| row.try_get::<String>("", "email").expect("email column"))
+        .collect()
+    }
+
+    async fn index_exists(db: &DatabaseConnection, name: &str) -> bool {
+        db.query_one(
+            &Query::select()
+                .column(Alias::new("name"))
+                .from(Alias::new("sqlite_master"))
+                .and_where(Expr::col(Alias::new("type")).eq("index"))
+                .and_where(Expr::col(Alias::new("name")).eq(name))
+                .to_owned(),
+        )
+        .await
+        .expect("sqlite_master query")
+        .is_some()
+    }
+
+    async fn count_rows(db: &DatabaseConnection, table: &str) -> usize {
+        db.query_all(
+            &Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new(table))
+                .to_owned(),
+        )
+        .await
+        .expect("count query")
+        .len()
+    }
+
+    /// The collision abort must roll back the ENTIRE migration run under the
+    /// production runner (file-backed SQLite takes the dedicated
+    /// single-connection pool branch — the same code path as production).
+    #[tokio::test]
+    async fn canonicalize_collision_rolls_back_whole_run_file_sqlite() {
+        let dir = tempfile::tempdir().expect("tmp dir");
+        let db_path = dir.path().join("test.db");
+        let url = format!("sqlite://{}?mode=rwc", db_path.display());
+
+        // Seed through a single-connection pool: a bare `Migrator::up` on a
+        // multi-connection file-SQLite pool can send successive DDL to
+        // different connections (see the `run_migrations` doc comment).
+        {
+            let mut seed_opt = ConnectOptions::new(url.clone());
+            seed_opt.max_connections(1);
+            let seed = Database::connect(seed_opt).await.expect("seed connect");
+            let idx = Migrator::migrations()
+                .iter()
+                .position(|m| m.name() == "m20260926_000001_canonicalize_user_emails")
+                .expect("canonicalize migration must be registered");
+            // `u32::try_from` is ambiguous here: `use super::*` brings the
+            // `sea_orm_migration::prelude` glob and its `ValueType::try_from`.
+            let steps: u32 = idx.try_into().expect("migration index fits u32");
+            Migrator::up(&seed, Some(steps))
+                .await
+                .expect("prefix migrations");
+            let first = uuid::Uuid::now_v7();
+            insert_raw_user(&seed, first, "Duplicate@x.com").await;
+            insert_raw_user(&seed, uuid::Uuid::now_v7(), "duplicate@x.com").await;
+            // The migration deletes this row BEFORE its collision check. The
+            // check runs before any email write, so unchanged emails and a
+            // missing index hold even without a transaction; only this row's
+            // survival proves the whole run rolled back.
+            insert_raw_email_change_request(&seed, first).await;
+            seed.close().await.expect("close seed pool");
+        }
+
+        let mut opt = ConnectOptions::new(url);
+        opt.max_connections(10).min_connections(1);
+        let db = Database::connect(opt).await.expect("connect");
+
+        let err = run_migrations(&db).await.expect_err("collision must abort");
+        assert!(
+            err.to_string().contains("canonical email collision"),
+            "unexpected error: {err}"
+        );
+
+        // Whole run rolled back: pending row kept, users byte-unchanged, no index.
+        assert_eq!(count_rows(&db, "email_change_requests").await, 1);
+        let emails = select_all_emails(&db).await;
+        assert_eq!(
+            emails,
+            vec!["Duplicate@x.com".to_string(), "duplicate@x.com".to_string()]
+        );
+        assert!(!index_exists(&db, "uix_users_lower_email").await);
+    }
+
     struct SentinelPluginMigration;
 
     impl MigrationName for SentinelPluginMigration {

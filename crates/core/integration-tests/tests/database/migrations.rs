@@ -6,7 +6,8 @@
 use crate::database_helpers::harness::TestHarness;
 use crate::database_helpers::macros::db_test;
 
-use sea_orm::EntityTrait;
+use sea_orm::sea_query::{Alias, Order, Query};
+use sea_orm::{ConnectionTrait as _, EntityTrait};
 
 async fn test_migrations_run_and_tables_exist(harness: &TestHarness) {
     // If we get here, migrations ran successfully during harness setup.
@@ -505,4 +506,193 @@ async fn test_encrypt_config_columns_down(harness: &TestHarness) {
 db_test!(
     encrypt_config_columns_down,
     test_encrypt_config_columns_down
+);
+
+/// Revert the canonicalize migration and every later one. Computed steps,
+/// never `Some(1)` (that reverts whichever migration is LAST-applied) —
+/// mirrors `test_drop_permissions_down_recreates_schema` in this file.
+async fn rewind_canonicalize(db: &sea_orm::DatabaseConnection) {
+    use sea_orm_migration::MigratorTrait as _;
+    use uptrakit_shared_db::migration::Migrator;
+
+    let total = Migrator::migrations().len();
+    let idx = Migrator::migrations()
+        .iter()
+        .position(|m| m.name() == "m20260926_000001_canonicalize_user_emails")
+        .expect("canonicalize migration must be registered");
+    let steps =
+        <u32 as std::convert::TryFrom<usize>>::try_from(total - idx).expect("steps fit u32");
+    Migrator::down(db, Some(steps))
+        .await
+        .expect("rewind canonicalize migration");
+}
+
+async fn insert_raw_user(db: &sea_orm::DatabaseConnection, id: uuid::Uuid, email: &str) {
+    // Raw insert on purpose: every typed path canonicalizes, and these
+    // fixtures must create NON-canonical rows.
+    let now = time::OffsetDateTime::now_utc();
+    let stmt = Query::insert()
+        .into_table(Alias::new("users"))
+        .columns([
+            Alias::new("id"),
+            Alias::new("email"),
+            Alias::new("first_name"),
+            Alias::new("last_name"),
+            Alias::new("password_hash"),
+            Alias::new("is_active"),
+            Alias::new("deactivated_at"),
+            Alias::new("created_at"),
+            Alias::new("updated_at"),
+        ])
+        .values_panic([
+            id.into(),
+            email.into(),
+            "Test".into(),
+            "User".into(),
+            Option::<String>::None.into(),
+            true.into(),
+            Option::<time::OffsetDateTime>::None.into(),
+            now.into(),
+            now.into(),
+        ])
+        .to_owned();
+    db.execute(&stmt).await.expect("insert raw user");
+}
+
+async fn insert_raw_email_change_request(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
+    let now = time::OffsetDateTime::now_utc();
+    let expires = now + time::Duration::hours(1);
+    db.execute(
+        &Query::insert()
+            .into_table(Alias::new("email_change_requests"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("user_id"),
+                Alias::new("new_email"),
+                Alias::new("token_hash"),
+                Alias::new("expires_at"),
+                Alias::new("created_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                user_id.into(),
+                "not-a-real-ciphertext".into(),
+                "change-token-hash".into(),
+                expires.into(),
+                now.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+    .expect("insert email_change_requests row");
+}
+
+async fn select_all_emails(db: &sea_orm::DatabaseConnection) -> Vec<String> {
+    db.query_all(
+        &Query::select()
+            .column(Alias::new("email"))
+            .from(Alias::new("users"))
+            .order_by(Alias::new("email"), Order::Asc)
+            .to_owned(),
+    )
+    .await
+    .expect("select all emails")
+    .into_iter()
+    .map(|row| row.try_get::<String>("", "email").expect("email column"))
+    .collect()
+}
+
+async fn count_rows(db: &sea_orm::DatabaseConnection, table: &str) -> usize {
+    db.query_all(
+        &Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new(table))
+            .to_owned(),
+    )
+    .await
+    .expect("count query")
+    .len()
+}
+
+/// Collision abort and rollback on both backends. The harness DB is fully
+/// migrated; rewind the canonicalize migration and any later ones (its
+/// down() drops only the index), seed a colliding pair raw, and re-run the
+/// production runner.
+async fn test_email_canonicalize_collision_aborts(harness: &TestHarness) {
+    use uptrakit_shared_db::migration::run_migrations;
+
+    rewind_canonicalize(&harness.db).await;
+    let first = uuid::Uuid::now_v7();
+    insert_raw_user(&harness.db, first, "Duplicate@x.com").await;
+    insert_raw_user(&harness.db, uuid::Uuid::now_v7(), "duplicate@x.com").await;
+    // Deleted by the migration before its collision check: survives only
+    // when the whole run rolls back (see the file-backed SQLite test).
+    insert_raw_email_change_request(&harness.db, first).await;
+
+    let err = run_migrations(&harness.db)
+        .await
+        .expect_err("collision must abort");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("canonical email collision"),
+        "unexpected error: {msg}"
+    );
+    // One group of two rows: a Postgres checker that ran two grouping passes
+    // would name each row twice.
+    assert_eq!(
+        msg.matches("user_id=").count(),
+        2,
+        "pair must be reported once: {msg}"
+    );
+    assert_eq!(count_rows(&harness.db, "email_change_requests").await, 1);
+    let emails = select_all_emails(&harness.db).await;
+    assert!(
+        emails.contains(&"Duplicate@x.com".to_string()),
+        "rolled-back rows must be unchanged"
+    );
+}
+
+/// Happy path + the Postgres-only Unicode pre-check divergence. On Postgres a
+/// pair distinct under the ASCII invariant (`Ä@x` / ` ä@x`) must abort via the
+/// FRIENDLY Postgres grouping key (ids named) — never via a raw duplicate-key
+/// from CREATE UNIQUE INDEX. The leading space matters: `normalize` trims it
+/// before the index sees the value, so a key without trimming misses the pair.
+/// On SQLite (ASCII lower()) the pair is index-distinct after the trim and
+/// the migration must SUCCEED, keeping both rows.
+async fn test_email_canonicalize_unicode_pair(harness: &TestHarness) {
+    use sea_orm::DbBackend;
+    use uptrakit_shared_db::migration::run_migrations;
+
+    rewind_canonicalize(&harness.db).await;
+    insert_raw_user(&harness.db, uuid::Uuid::now_v7(), "Ä@x.com").await;
+    insert_raw_user(&harness.db, uuid::Uuid::now_v7(), " ä@x.com").await;
+
+    let result = run_migrations(&harness.db).await;
+    match harness.db.get_database_backend() {
+        DbBackend::Postgres => {
+            let err = result.expect_err("unicode pair must abort on Postgres");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("canonical email collision"),
+                "must be the friendly abort: {msg}"
+            );
+            assert!(
+                !msg.contains("duplicate key"),
+                "must not be the raw index error: {msg}"
+            );
+        }
+        _ => {
+            result.expect("unicode pair is legal on SQLite");
+            assert_eq!(select_all_emails(&harness.db).await.len(), 2);
+        }
+    }
+}
+
+db_test!(
+    email_canonicalize_collision_aborts,
+    test_email_canonicalize_collision_aborts
+);
+db_test!(
+    email_canonicalize_unicode_pair,
+    test_email_canonicalize_unicode_pair
 );
