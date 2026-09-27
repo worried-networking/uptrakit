@@ -1,8 +1,9 @@
 //! `--migrate-and-exit`: run the boot phases up to and including database
 //! migrations, then exit.
 //!
-//! Reuses boot's own phases VERBATIM (`config::load` → `directories::resolve`
-//! → `persistence::open`) — a hand-rolled config/DB resolution that diverged
+//! Reuses boot's own phases (`config::load` → `directories::resolve_with`,
+//! the body of boot's `directories::resolve` → `persistence::open`) — a
+//! hand-rolled config/DB resolution that diverged
 //! from boot (e.g. a different derived SQLite path when `runtime.db.url` is
 //! empty) would migrate a DIFFERENT database, report success, and leave the
 //! server to hit the collision abort anyway. Scope is DB migration only:
@@ -170,9 +171,6 @@ mod tests {
     /// fixtures must create NON-canonical rows (mirrors
     /// `uptrakit_shared_db::email_canonical::tests::insert_raw_user`).
     async fn insert_raw_user(db: &sea_orm::DatabaseConnection, id: uuid::Uuid, email: &str) {
-        use sea_orm::ConnectionTrait;
-        use sea_orm::sea_query::{Alias, Query};
-
         let now = time::OffsetDateTime::now_utc();
         let stmt = Query::insert()
             .into_table(Alias::new("users"))

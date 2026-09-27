@@ -214,15 +214,17 @@ impl TracingBuilder {
     }
 
     /// Like [`init`](Self::init) but tolerates an already-installed global
-    /// subscriber (keeps the existing one). Lets pre-flight command paths and
-    /// tests re-enter the boot phases within one process.
+    /// subscriber or `log` logger (keeps the existing one). Lets pre-flight
+    /// command paths and tests re-enter the boot phases within one process.
     pub fn try_init(self) {
-        if tracing_subscriber::registry()
+        if let Err(error) = tracing_subscriber::registry()
             .with(self.into_layers())
             .try_init()
-            .is_err()
         {
-            tracing::warn!("global tracing subscriber already installed; keeping the existing one");
+            tracing::warn!(
+                %error,
+                "global tracing init incomplete; keeping the already-installed subscriber or log logger"
+            );
         }
     }
 
