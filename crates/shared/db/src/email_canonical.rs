@@ -4,8 +4,9 @@
 //! via `Alias` idents and raw `QueryResult` rows, never `user::Model` — a
 //! migration referencing the live entity breaks fresh installs as soon as a
 //! later migration adds a `users` column. Shared by the canonicalize migration
-//! (`check` + `normalize`) and the `db-migrate` copy tool's source-side
-//! pre-check (`check` only: the source may be a read-only backup).
+//! (`check_collisions` + `normalize`) and the `db-migrate` copy tool's
+//! source-side pre-check (`check_collisions` only: the source may be a
+//! read-only backup).
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbBackend, DbErr};
@@ -398,6 +399,25 @@ mod tests {
         }
 
         assert_eq!(select_email(&db, id_other).await, "Other@x.com");
+    }
+
+    #[tokio::test]
+    async fn normalize_uses_connection_backend_key() {
+        // normalize() calls check_collisions(db, db.get_database_backend()),
+        // so on a SQLite connection it must use the SQLite key
+        // (canonical_form: trim + ASCII-lowercase), not the Postgres key —
+        // otherwise this ASCII-distinct pair would be reported as a
+        // collision and normalize() would abort instead of succeeding.
+        let db = test_db().await;
+        let id_a = Uuid::now_v7();
+        let id_b = Uuid::now_v7();
+        insert_raw_user(&db, id_a, "Ä@x.com").await;
+        insert_raw_user(&db, id_b, " ä@x.com").await;
+
+        normalize(&db).await.expect("normalize");
+
+        assert_eq!(select_email(&db, id_a).await, "Ä@x.com");
+        assert_eq!(select_email(&db, id_b).await, "ä@x.com");
     }
 
     #[tokio::test]
