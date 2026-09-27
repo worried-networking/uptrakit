@@ -8,7 +8,7 @@
 //! source-side pre-check (`check_collisions` only: the source may be a
 //! read-only backup).
 
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbBackend, DbErr};
 use uptrakit_shared_types::MaskedEmail;
 use uuid::Uuid;
@@ -125,12 +125,14 @@ fn group_by_key(
 /// with a masked warning — silence there would hide that the account is
 /// unreachable by email-keyed login until an operator fixes it).
 ///
-/// Transient-collision safety: a mid-update collision against the BINARY
-/// unique constraint would need some row's new canonical value to equal
-/// another row's current value; if that row is already canonical the pre-check
-/// caught the pair, and if not, a canonical value cannot equal a non-canonical
-/// one. The proof holds only because the pre-check and this update use the
-/// SAME Rust function — do not split them across SQL and Rust.
+/// Transient-collision safety: unique constraints are checked per row as the
+/// single CASE-batched UPDATE below writes each one, so a collision against
+/// the BINARY unique constraint would still need some row's new canonical
+/// value to equal another row's current value; if that row is already
+/// canonical the pre-check caught the pair, and if not, a canonical value
+/// cannot equal a non-canonical one. The proof holds only because the
+/// pre-check and this update use the SAME Rust function — do not split them
+/// across SQL and Rust.
 ///
 /// # Errors
 ///
@@ -149,9 +151,10 @@ pub async fn normalize<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
     let rows = db.query_all(&select).await?;
 
     let mut changed = 0u64;
-    // Per-row loop, justified inline: each row receives a distinct computed
-    // value and this runs once at migration time — the N+1 rule targets
-    // steady-state query paths.
+    // Rewrite is one CASE-batched UPDATE: the loop below only computes each
+    // row's canonical value and collects the ones that changed; the actual
+    // write happens once, after the loop, as a single statement.
+    let mut to_update: Vec<(Uuid, String)> = Vec::new();
     for row in &rows {
         let id: Uuid = row.try_get("", "id")?;
         let email: MaskedEmail = row.try_get("", "email")?;
@@ -177,15 +180,29 @@ pub async fn normalize<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
                 after = %email.canonicalized(),
                 "normalizing user email to canonical form"
             );
-            let update = Query::update()
-                .table(Alias::new("users"))
-                .value(Alias::new("email"), canonical)
-                .and_where(Expr::col(Alias::new("id")).eq(id))
-                .to_owned();
-            db.execute(&update).await?;
+            to_update.push((id, canonical));
             changed += 1;
         }
     }
+
+    if !to_update.is_empty() {
+        let mut case = CaseStatement::new();
+        for (id, canonical) in &to_update {
+            case = case.case(
+                Expr::col(Alias::new("id")).eq(*id),
+                Expr::val(canonical.clone()),
+            );
+        }
+        let case = case.finally(Expr::col(Alias::new("email")));
+        let ids: Vec<Uuid> = to_update.iter().map(|(id, _)| *id).collect();
+        let update = Query::update()
+            .table(Alias::new("users"))
+            .value(Alias::new("email"), case)
+            .and_where(Expr::col(Alias::new("id")).is_in(ids))
+            .to_owned();
+        db.execute(&update).await?;
+    }
+
     tracing::info!(
         rows = rows.len(),
         changed,
@@ -201,9 +218,11 @@ mod tests {
         reason = "test helpers: panic is acceptable in test context"
     )]
 
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
-    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+    use sea_orm::{
+        ConnectOptions, ConnectionTrait, Database, DatabaseConnection, MockDatabase, Value,
+    };
 
     use super::*;
 
@@ -431,5 +450,40 @@ mod tests {
             .expect("normalize tolerates invalid row");
 
         assert_eq!(select_email(&db, id).await, "no-at-sign");
+    }
+
+    #[tokio::test]
+    async fn normalize_postgres_backend_uses_unicode_key() {
+        // normalize() derives its collision key from db.get_database_backend(),
+        // so on a Postgres connection the key must be the Unicode-lowercased
+        // canonical form (matching Postgres's own Unicode-aware lower()). A
+        // normalize() that picked the SQLite key (ASCII-only) would treat this
+        // pair as distinct and let both rows through to the raw unique-index
+        // error instead of this friendly, row-naming abort.
+        let id_a = Uuid::now_v7();
+        let id_b = Uuid::now_v7();
+        let row_a = BTreeMap::from([
+            ("id".to_owned(), Value::from(id_a)),
+            ("email".to_owned(), Value::from("Ä@x.com")),
+        ]);
+        let row_b = BTreeMap::from([
+            ("id".to_owned(), Value::from(id_b)),
+            ("email".to_owned(), Value::from(" ä@x.com")),
+        ]);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![row_a, row_b]])
+            .into_connection();
+
+        let err = normalize(&db)
+            .await
+            .expect_err("must abort on Postgres-key collision");
+        match err {
+            DbErr::Custom(msg) => {
+                assert!(msg.starts_with("canonical email collision"));
+                assert!(msg.contains(&id_a.to_string()));
+                assert!(msg.contains(&id_b.to_string()));
+            }
+            other => panic!("expected DbErr::Custom, got {other:?}"),
+        }
     }
 }
