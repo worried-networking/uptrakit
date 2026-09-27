@@ -38,6 +38,7 @@ zeroize = { workspace = true }
 sea-orm = { workspace = true, features = ["mock"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tracing-test = { workspace = true }
 
 [lints]
 workspace = true

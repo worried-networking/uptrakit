@@ -1289,13 +1289,17 @@ uptrakit-controller \
 
 `core_tables()` is the single authority for which core tables db-migrate covers.
 To add a table, add one `CoreTableDescriptor::for_entity::<PreludeAlias>("table_name")`
-line at an FK-safe position. A table that must be emptied on the target but never
-copied (the pending-flow tables whose claim emails predate email canonicalization)
-uses `CoreTableDescriptor::clean_only`, and `verify` requires it to be empty on the
-target. The always-on `migration_coverage_complete` test in
-`controller-runtime/src/db_migrate/tables.rs` fails until every live table is either
-listed in `core_tables()`, registered by a plugin descriptor, or in the
-`AGENT_ONLY_TABLES` exclusion.
+line at an FK-safe position.
+
+Some pending-flow tables hold claim emails that predate email canonicalization.
+These tables must be emptied on the target but are never copied. They use
+`CoreTableDescriptor::clean_only`, and `verify` requires each to stay empty on
+the target.
+
+The always-on `migration_coverage_complete` test in
+`controller-runtime/src/db_migrate/tables.rs` enforces this coverage. It fails
+until every live table is listed in `core_tables()`, registered by a plugin
+descriptor, or listed in the `AGENT_ONLY_TABLES` exclusion.
 
 Encrypted fields are copied as opaque blobs — no re-encryption occurs during
 migration. The same master key used in normal operation must be supplied to

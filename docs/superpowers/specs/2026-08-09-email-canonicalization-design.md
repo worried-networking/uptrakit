@@ -204,32 +204,52 @@ run where an abort rolls back the entire migration run; Postgres: plain transact
    that would otherwise (a) be inserted non-canonically by the completion path and (b) defeat the
    `oidc_auth.rs:1611` race guard. All three are re-requestable within minutes; deletion is the
    correct disposition for each.
-2. **Collision pre-check and normalization in Rust, not SQL — and entity-free.** The migration must
-   NOT use `user::Entity`/`user::Model`: a migration referencing the live entity is replayed on fresh
-   installs against the schema _as of this migration_, and breaks the moment a later migration adds a
-   `users` column the entity now carries (SELECT of a not-yet-existing column → every new install
-   fails). Use migration-local `Iden`s + `Query::select()` on exactly `(id, email)` reading raw
-   `QueryResult` rows, and `Query::update()` per changed row (the table is small — single-digit rows
-   in the only live deployment). Group loaded rows by `MaskedEmail::canonical_form(email)`. If any
-   group has more than one row: **abort loudly** with a typed error naming each colliding group as
-   user IDs plus **masked** emails; the runner's transaction rolls back the whole run. Never merge.
-   Otherwise, update each row whose stored value differs from its canonical form (a per-row loop,
-   justified inline: each row receives a distinct computed value, this runs once at migration time;
-   the N+1 rule targets steady-state query paths), logging each row at info level as user ID +
-   masked before/after in **intent tense** ("normalizing …") plus one post-success summary line —
-   the per-row lines are emitted inside the transaction, and past-tense wording would assert a fact
-   the rollback can undo while journald keeps the line.
+2. **Collision pre-check and normalization in Rust, not SQL — and
+   entity-free.** The migration must NOT use
+   `user::Entity`/`user::Model`. A migration referencing the live
+   entity replays, on fresh installs, against the schema _as of this
+   migration_. It breaks the moment a later migration adds a `users`
+   column the entity now carries. SELECT of a not-yet-existing column
+   then fails every new install. Use migration-local `Iden`s and
+   `Query::select()` on exactly `(id, email)`, reading raw
+   `QueryResult` rows.
+
+   Grouping key: `MaskedEmail::canonical_form(email)` on SQLite. On
+   Postgres, use that same form with each character further lowercased
+   via `char::to_lowercase` instead. This key replaces the
+   canonical-form key rather than adding a second pass. An ASCII-case
+   pair is never reported twice this way. It also avoids Unicode
+   `str::to_lowercase`'s context rules, such as final sigma. Those
+   rules could over-report a legal pair. The backstop index's Postgres
+   `lower()` is Unicode-aware. A pair distinct under the ASCII
+   invariant (`Ä@x` / `ä@x`) would pass a canonical-only key. It would
+   then kill `CREATE UNIQUE INDEX` in step 3 with a raw duplicate-key
+   error naming no rows. This friendly check must catch it first. Zero
+   extra queries either way. SQLite's `lower()` is ASCII-only and
+   cannot diverge, so it keeps the canonical key.
+
+   If any group has more than one row: **abort loudly** with a typed
+   error naming each colliding group as user IDs plus **masked**
+   emails. The runner's transaction rolls back the whole run. Never
+   merge.
+
+   Otherwise, compute each row's canonical value in a Rust loop. This
+   is justified inline: each row needs a distinct computed value. It
+   also runs once at migration time. The N+1 rule targets
+   steady-state query paths, not this one-time pass. Log each changed
+   row at info level as user ID plus masked before/after in **intent
+   tense** ("normalizing …"). The per-row lines are emitted inside the
+   transaction. Past-tense wording would assert a fact that the
+   rollback can undo. Journald keeps the log line regardless. Write
+   the changed rows through `CaseStatement`-batched `Query::update()`
+   calls, chunked at 1000 rows per statement so neither backend's
+   bound-parameter limit is at risk. Log one post-success summary line
+   after the last chunk.
    Normalization applies `canonical_form` only — it never validates or rejects an existing row.
    Additionally, **warn (masked, non-fatal)** for any row whose canonical form fails the new
    `FromStr` validation (e.g. >254 bytes, malformed): such a row survives the migration but no
    ingress path can ever produce a matching parse again, making the account unreachable by
    email-keyed login until an operator fixes the row — silence here would hide a lockout.
-   **On Postgres, run a second grouping pass** over the same loaded rows keyed by Unicode
-   `str::to_lowercase` and abort (same IDs + masked-emails error) on any group >1: the backstop
-   index's Postgres `lower()` is Unicode-aware, so a pair that is distinct under the ASCII invariant
-   (`Ä@x` / `ä@x`) passes the canonical pre-check yet kills `CREATE UNIQUE INDEX` in step 3 with a
-   raw duplicate-key error naming no rows — the friendly abort must catch it first. Zero extra
-   queries; SQLite skips the pass (its `lower()` is ASCII-only and cannot diverge).
    The shared helper splits into two functions: `check_collisions(&C)` (read-only, returns the
    grouped report) and `normalize(&C)` (writes; calls the checker first) — §5's source-side use
    requires the read-only half alone.
@@ -419,9 +439,10 @@ a compile error, which a grep could only approximate.
 
 ## Deviations from the design-authority mechanism text
 
-The design's _decisions_ (invariant, scope, ordering, deliverable list) are untouched. Four
-_mechanism_ details are adjusted, each because following the letter would break the design's own
-invariant or a binding repo rule:
+The design's _decisions_ (invariant, scope, ordering, deliverable
+list) are untouched. Five _mechanism_ details are adjusted, each
+because following the letter would break the design's own invariant
+or a binding repo rule:
 
 1. **Normalization + pre-check in Rust instead of `Query::update()` + `Func::lower`** — Postgres
    `lower()` is Unicode-aware and diverges from the ASCII-only invariant: silent lockout +
@@ -439,6 +460,14 @@ invariant or a binding repo rule:
    private to `masked_email.rs`; the DB-read path uses it, nothing else can. A public `from_stored`
    plus a grep gate is strictly weaker than a compile error, and this repo's own gate history shows
    `#[cfg(test)]`-aware grep gating is unreliable.
+5. **Writes batched via `CaseStatement`-chunked `Query::update()`, not
+   one `Query::update()` per changed row** — the design text describes
+   a per-row update loop. Row count in the only live deployment is
+   small today, but the table can grow past that. One CASE-batched
+   statement per 1000-row chunk keeps the write cost bounded by chunk
+   count rather than row count. Collision safety is unchanged: each
+   chunk still writes only rows the pre-check already covered, using
+   the same canonical-form computation.
 
 ## Documentation deliverables
 

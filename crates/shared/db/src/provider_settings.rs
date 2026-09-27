@@ -191,6 +191,7 @@ pub async fn upsert_github_provider_defaults(
 }
 
 #[cfg(test)]
+#[cfg(feature = "migration")]
 mod tests {
     #![expect(
         clippy::let_underscore_must_use,

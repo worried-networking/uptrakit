@@ -471,6 +471,7 @@ async fn run_on_dedicated_sqlite_pool(
 }
 
 #[cfg(test)]
+#[cfg(feature = "db-sqlite")]
 mod tests {
     use super::*;
     use sea_orm::{

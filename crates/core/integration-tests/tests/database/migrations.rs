@@ -528,6 +528,23 @@ async fn rewind_canonicalize(db: &sea_orm::DatabaseConnection) {
 }
 
 async fn insert_raw_user(db: &sea_orm::DatabaseConnection, id: uuid::Uuid, email: &str) {
+    raw_user_insert(db, id, email)
+        .await
+        .expect("insert raw user");
+}
+
+async fn try_insert_raw_user(
+    db: &sea_orm::DatabaseConnection,
+    email: &str,
+) -> Result<sea_orm::ExecResult, sea_orm::DbErr> {
+    raw_user_insert(db, uuid::Uuid::now_v7(), email).await
+}
+
+async fn raw_user_insert(
+    db: &sea_orm::DatabaseConnection,
+    id: uuid::Uuid,
+    email: &str,
+) -> Result<sea_orm::ExecResult, sea_orm::DbErr> {
     // Raw insert on purpose: every typed path canonicalizes, and these
     // fixtures must create NON-canonical rows.
     let now = time::OffsetDateTime::now_utc();
@@ -556,7 +573,7 @@ async fn insert_raw_user(db: &sea_orm::DatabaseConnection, id: uuid::Uuid, email
             now.into(),
         ])
         .to_owned();
-    db.execute(&stmt).await.expect("insert raw user");
+    db.execute(&stmt).await
 }
 
 async fn insert_raw_email_change_request(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
@@ -688,6 +705,38 @@ async fn test_email_canonicalize_unicode_pair(harness: &TestHarness) {
     }
 }
 
+/// `down()` drops only the backstop index, on both backends. Before the
+/// rewind, the `lower(email)` index rejects a case-only variant. After it,
+/// the same insert succeeds and the pre-existing row is still there.
+async fn test_email_canonicalize_down_drops_index_only(harness: &TestHarness) {
+    let keep = uuid::Uuid::now_v7();
+    insert_raw_user(&harness.db, keep, "keep@x.com").await;
+    insert_raw_user(&harness.db, uuid::Uuid::now_v7(), "variant@x.com").await;
+
+    let rejected = try_insert_raw_user(&harness.db, "Variant@x.com").await;
+    assert!(
+        rejected.is_err(),
+        "the lower(email) index must reject a case-only variant before down()"
+    );
+
+    rewind_canonicalize(&harness.db).await;
+
+    try_insert_raw_user(&harness.db, "Variant@x.com")
+        .await
+        .expect("down() must drop the lower(email) index");
+    let emails = select_all_emails(&harness.db).await;
+    for expected in ["keep@x.com", "variant@x.com", "Variant@x.com"] {
+        assert!(
+            emails.contains(&expected.to_owned()),
+            "down() must keep the users table and its rows: missing {expected} in {emails:?}"
+        );
+    }
+}
+
+db_test!(
+    email_canonicalize_down_drops_index_only,
+    test_email_canonicalize_down_drops_index_only
+);
 db_test!(
     email_canonicalize_collision_aborts,
     test_email_canonicalize_collision_aborts

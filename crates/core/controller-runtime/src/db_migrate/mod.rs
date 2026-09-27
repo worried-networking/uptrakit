@@ -92,17 +92,8 @@ pub(crate) async fn run(args: &Args, migrate_args: &DbMigrateArgs) -> Result<()>
         .await
         .map_err(|e| report!(DbMigrateError::Connection(format!("data key ring: {e}"))))?;
 
-    // ── 2c. Source email collision pre-check ─────────────────────────────────
-    // Before ANY target write (step 3 migrates the target, step 6 erases it):
-    // a colliding source must abort while the target is still intact.
-    eprintln!("Checking source user emails for canonical collisions…");
-    tables::precheck_source(&src, &dst).await?;
-
-    // ── 3. Schema migrations on target ───────────────────────────────────────
-    eprintln!("Running schema migrations on target…");
-    crate::migration::run_migrations(&dst)
-        .await
-        .map_err(|e| report!(DbMigrateError::TargetMigration(e.to_string())))?;
+    // ── 2c + 3. Source email collision pre-check, then target schema ─────────
+    precheck_then_migrate_target(&src, &dst).await?;
 
     // ── 4. Safety check ──────────────────────────────────────────────────────
     let user_count = uptrakit_shared_db::entity::prelude::User::find()
@@ -171,6 +162,26 @@ pub(crate) async fn run(args: &Args, migrate_args: &DbMigrateArgs) -> Result<()>
     eprintln!("  Rows migrated : {total_rows}");
     eprintln!("  Elapsed       : {elapsed:.1?}");
 
+    Ok(())
+}
+
+/// Check the source for canonical-email collisions, then migrate the target
+/// schema.
+///
+/// The pre-check runs before ANY target write. Step 3 migrates the target and
+/// step 6 erases it, so a colliding source must abort while the target is
+/// still intact.
+async fn precheck_then_migrate_target(
+    src: &sea_orm::DatabaseConnection,
+    dst: &sea_orm::DatabaseConnection,
+) -> Result<()> {
+    eprintln!("Checking source user emails for canonical collisions…");
+    tables::precheck_source(src, dst).await?;
+
+    eprintln!("Running schema migrations on target…");
+    crate::migration::run_migrations(dst)
+        .await
+        .map_err(|e| report!(DbMigrateError::TargetMigration(e.to_string())))?;
     Ok(())
 }
 
@@ -755,6 +766,59 @@ mod tests {
             .expect("query dst user")
             .expect("dst user row");
         assert_eq!(dst_user.email.expose_email(), "mixed@case.com");
+
+        // The source is never written: `copy_users_canonicalized` only reads
+        // from `src` and computes the canonical value in memory before
+        // inserting into `dst`.
+        let src_user = User::find_by_id(user_id)
+            .one(&src)
+            .await
+            .expect("query src user")
+            .expect("src user row");
+        assert_eq!(src_user.email.expose_email(), "MiXeD@Case.COM");
+    }
+
+    /// `copy_all` tolerates a source row whose email fails `FromStr`
+    /// validation (no `@`): `copy_users_canonicalized` uses the infallible
+    /// `canonicalized()`, not the validating parse, so the row still lands
+    /// on the target — trimmed and ASCII-lowercased — instead of aborting
+    /// the whole copy.
+    #[tokio::test]
+    async fn copy_tolerates_invalid_survivor() {
+        use sea_orm::{ConnectOptions, Database, EntityTrait};
+        use uptrakit_shared_db::entity::prelude::User;
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        let dst = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("target db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("target migrations");
+            db
+        };
+        super::tables::clean_all(&dst).await.expect("clean_all");
+
+        let user_id = uuid::Uuid::now_v7();
+        insert_raw_user(&src, user_id, "  No-At-Sign ").await;
+
+        super::tables::copy_all(&src, &dst, 500)
+            .await
+            .expect("copy_all must not abort on an invalid-but-tolerated survivor");
+
+        let dst_user = User::find_by_id(user_id)
+            .one(&dst)
+            .await
+            .expect("query dst user")
+            .expect("dst user row");
+        assert_eq!(dst_user.email.expose_email(), "no-at-sign");
     }
 
     /// A colliding source blocks `copy_all` entirely, before any target
@@ -818,6 +882,62 @@ mod tests {
             "target tenants (copied before users in core_tables()) must also stay \
              untouched — this pins the pre-check running before ANY write"
         );
+    }
+
+    /// `run()` checks the source for collisions before its first target
+    /// write, the target schema migration. The target here is a fresh,
+    /// unmigrated database. After the abort, its `users` table must still
+    /// not exist, which proves that the pre-check ran before
+    /// `run_migrations(&dst)`. A clean source must then migrate the same
+    /// kind of target.
+    #[tokio::test]
+    async fn run_prechecks_source_before_target_migration() {
+        use sea_orm::{ConnectOptions, Database, EntityTrait, PaginatorTrait};
+        use uptrakit_shared_db::entity::prelude::User;
+
+        let src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("source migrations");
+            db
+        };
+        let dst = Database::connect(ConnectOptions::new("sqlite::memory:"))
+            .await
+            .expect("target db");
+
+        insert_raw_user(&src, uuid::Uuid::now_v7(), "dup@x.com").await;
+        insert_raw_user(&src, uuid::Uuid::now_v7(), "  dup@x.com").await;
+
+        let err = super::precheck_then_migrate_target(&src, &dst)
+            .await
+            .expect_err("colliding source must abort before the target migration");
+        let rendered = format!("{err:?}");
+        assert!(
+            rendered.contains("canonical email collision"),
+            "error should surface the email collision: {rendered}"
+        );
+        assert!(
+            User::find().count(&dst).await.is_err(),
+            "target must stay unmigrated: no `users` table after the abort"
+        );
+
+        let clean_src = {
+            let opt = ConnectOptions::new("sqlite::memory:");
+            let db = Database::connect(opt).await.expect("clean source db");
+            crate::migration::run_migrations(&db)
+                .await
+                .expect("clean source migrations");
+            db
+        };
+        super::precheck_then_migrate_target(&clean_src, &dst)
+            .await
+            .expect("clean source must let the target migrate");
+        User::find()
+            .count(&dst)
+            .await
+            .expect("target `users` table exists after the migration");
     }
 
     /// `precheck_source` keys the collision check on the TARGET's backend

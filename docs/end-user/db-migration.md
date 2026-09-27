@@ -192,7 +192,7 @@ source again.
 - **Ephemeral state is included** — sessions, pending OAuth flows, pending
   device-auth flows, and rate-limit counters are copied. Exception: pending
   OIDC registrations, pending account links, and pending email-change
-  requests are **not** copied; the target starts with these tables empty. A
+  requests are **not** copied. The target starts with these tables empty. A
   user with such a flow in progress starts it again after the migration.
   Most of the copied ephemeral state expires shortly after the controller
   restarts on the new database, which is the expected behaviour.

@@ -1082,6 +1082,7 @@ fn apply_mutation(
 }
 
 #[cfg(test)]
+#[cfg(feature = "migration")]
 mod tests {
     use sea_orm::{ConnectOptions, Database, DatabaseConnection, QueryFilter};
     use uptrakit_shared_types::access::bounds::MAX_GRANTS_PER_SUBJECT;

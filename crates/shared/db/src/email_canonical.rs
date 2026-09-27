@@ -246,6 +246,7 @@ mod tests {
         ConnectOptions, ConnectionTrait, Database, DatabaseConnection, MockDatabase, Value,
     };
     use sea_orm_migration::prelude::MigratorTrait;
+    use tracing_test::traced_test;
 
     use super::*;
     use crate::migration::Migrator;
@@ -471,6 +472,11 @@ mod tests {
         assert_eq!(select_email(&db, id_b).await, "ä@x.com");
     }
 
+    /// `#[traced_test]` captures the `tracing::warn!` for a survivor row
+    /// whose canonical form fails `FromStr`. The warn must carry the masked
+    /// form (`MaskedEmail`'s `Display`). No log line may carry the raw
+    /// stored value.
+    #[traced_test]
     #[tokio::test]
     async fn normalize_tolerates_invalid_survivor() {
         let db = test_db().await;
@@ -482,6 +488,25 @@ mod tests {
             .expect("normalize tolerates invalid row");
 
         assert_eq!(select_email(&db, id).await, "no-at-sign");
+        // The per-row "normalizing" info line also carries the masked form,
+        // so only a line that has both the WARN level and the warn text
+        // proves that the warn fired.
+        logs_assert(|lines: &[&str]| {
+            let warned = lines.iter().any(|line| {
+                line.contains("WARN")
+                    && line.contains("fails canonical validation")
+                    && line.contains("No-***")
+            });
+            if warned {
+                Ok(())
+            } else {
+                Err("no WARN line names the masked invalid survivor".to_owned())
+            }
+        });
+        assert!(
+            !logs_contain("No-At-Sign"),
+            "warn log must never contain the raw stored email"
+        );
     }
 
     #[tokio::test]

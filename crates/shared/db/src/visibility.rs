@@ -222,6 +222,7 @@ fn tagged_host_subquery(tenant_id: Uuid, tag_ids: &BTreeSet<Uuid>) -> SelectStat
 }
 
 #[cfg(test)]
+#[cfg(feature = "migration")]
 mod tests {
     use sea_orm::{
         ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, RelationTrait, Set,
