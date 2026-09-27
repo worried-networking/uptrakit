@@ -1,5 +1,7 @@
 pub mod access_grants;
 pub mod db_error;
+#[cfg(any(feature = "migration", feature = "db-migrate"))]
+pub mod email_canonical;
 pub mod encrypted_columns;
 pub mod entity;
 #[cfg(feature = "db-migrate")]
