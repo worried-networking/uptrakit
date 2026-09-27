@@ -119,20 +119,57 @@ fn group_by_key(
         .collect()
 }
 
+/// Maximum rows per CASE-batched UPDATE issued by [`normalize`]. Each row
+/// binds 3 parameters (the `id` equality check, the canonical value, and the
+/// row's `id` in the `IN (...)` list); SQLite's default bound-parameter limit
+/// is 32766 and Postgres's is 65535, so 1000 rows (3000 binds) stays well
+/// under both.
+const NORMALIZE_UPDATE_CHUNK_SIZE: usize = 1000;
+
+/// Issue one CASE-batched UPDATE per chunk of `chunk_size` rows. A chunk must
+/// never be empty: `slice::chunks` never yields an empty slice for a
+/// non-empty `chunk_size`, so an empty `to_update` issues no statement at
+/// all — sea_query renders an empty `CaseStatement`'s `ELSE` arm with no
+/// `WHEN`, which is invalid SQL, so that case must never reach `db.execute`.
+async fn apply_updates_in_chunks<C: ConnectionTrait>(
+    db: &C,
+    to_update: &[(Uuid, String)],
+    chunk_size: usize,
+) -> Result<(), DbErr> {
+    for chunk in to_update.chunks(chunk_size) {
+        let mut case = CaseStatement::new();
+        for (id, canonical) in chunk {
+            case = case.case(
+                Expr::col(Alias::new("id")).eq(*id),
+                Expr::val(canonical.clone()),
+            );
+        }
+        let case = case.finally(Expr::col(Alias::new("email")));
+        let ids: Vec<Uuid> = chunk.iter().map(|(id, _)| *id).collect();
+        let update = Query::update()
+            .table(Alias::new("users"))
+            .value(Alias::new("email"), case)
+            .and_where(Expr::col(Alias::new("id")).is_in(ids))
+            .to_owned();
+        db.execute(&update).await?;
+    }
+    Ok(())
+}
+
 /// Check for collisions, then rewrite every non-canonical `users.email` to its
 /// canonical form. Never merges rows; never validates or rejects an existing
 /// row (a row whose canonical form fails the `FromStr` validation survives,
 /// with a masked warning — silence there would hide that the account is
 /// unreachable by email-keyed login until an operator fixes it).
 ///
-/// Transient-collision safety: unique constraints are checked per row as the
-/// single CASE-batched UPDATE below writes each one, so a collision against
-/// the BINARY unique constraint would still need some row's new canonical
-/// value to equal another row's current value; if that row is already
-/// canonical the pre-check caught the pair, and if not, a canonical value
-/// cannot equal a non-canonical one. The proof holds only because the
-/// pre-check and this update use the SAME Rust function — do not split them
-/// across SQL and Rust.
+/// Transient-collision safety: unique constraints are checked per row as each
+/// CASE-batched UPDATE chunk writes it, chunks running in sequence over rows
+/// already covered by the pre-check above, so a collision against the BINARY
+/// unique constraint would still need some row's new canonical value to equal
+/// another row's current value; if that row is already canonical the
+/// pre-check caught the pair, and if not, a canonical value cannot equal a
+/// non-canonical one. The proof holds only because the pre-check and this
+/// update use the SAME Rust function — do not split them across SQL and Rust.
 ///
 /// # Errors
 ///
@@ -151,9 +188,10 @@ pub async fn normalize<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
     let rows = db.query_all(&select).await?;
 
     let mut changed = 0u64;
-    // Rewrite is one CASE-batched UPDATE: the loop below only computes each
-    // row's canonical value and collects the ones that changed; the actual
-    // write happens once, after the loop, as a single statement.
+    // Rewrite is a series of CASE-batched UPDATEs: the loop below only
+    // computes each row's canonical value and collects the ones that
+    // changed; the actual writes happen after the loop, one statement per
+    // chunk of at most `NORMALIZE_UPDATE_CHUNK_SIZE` rows.
     let mut to_update: Vec<(Uuid, String)> = Vec::new();
     for row in &rows {
         let id: Uuid = row.try_get("", "id")?;
@@ -185,23 +223,7 @@ pub async fn normalize<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
         }
     }
 
-    if !to_update.is_empty() {
-        let mut case = CaseStatement::new();
-        for (id, canonical) in &to_update {
-            case = case.case(
-                Expr::col(Alias::new("id")).eq(*id),
-                Expr::val(canonical.clone()),
-            );
-        }
-        let case = case.finally(Expr::col(Alias::new("email")));
-        let ids: Vec<Uuid> = to_update.iter().map(|(id, _)| *id).collect();
-        let update = Query::update()
-            .table(Alias::new("users"))
-            .value(Alias::new("email"), case)
-            .and_where(Expr::col(Alias::new("id")).is_in(ids))
-            .to_owned();
-        db.execute(&update).await?;
-    }
+    apply_updates_in_chunks(db, &to_update, NORMALIZE_UPDATE_CHUNK_SIZE).await?;
 
     tracing::info!(
         rows = rows.len(),
@@ -485,5 +507,73 @@ mod tests {
             }
             other => panic!("expected DbErr::Custom, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn normalize_rewrites_multiple_rows_in_one_pass() {
+        let db = test_db().await;
+        let id_first = Uuid::now_v7();
+        let id_second = Uuid::now_v7();
+        let id_third = Uuid::now_v7();
+        let id_fourth = Uuid::now_v7();
+        insert_raw_user(&db, id_first, "First@A.com").await;
+        insert_raw_user(&db, id_second, "  second@b.com").await;
+        insert_raw_user(&db, id_third, "THIRD@c.COM").await;
+        insert_raw_user(&db, id_fourth, "fourth@d.com").await;
+
+        normalize(&db).await.expect("normalize");
+
+        // Kills mutations that keep only the last WHEN or reuse one value for
+        // every WHEN: each row must read back its OWN canonical value.
+        assert_eq!(select_email(&db, id_first).await, "first@a.com");
+        assert_eq!(select_email(&db, id_second).await, "second@b.com");
+        assert_eq!(select_email(&db, id_third).await, "third@c.com");
+        assert_eq!(select_email(&db, id_fourth).await, "fourth@d.com");
+    }
+
+    #[tokio::test]
+    async fn normalize_noop_when_nothing_to_rewrite() {
+        // (a) fresh DB, empty users table.
+        let db = test_db().await;
+        normalize(&db).await.expect("normalize on empty table");
+
+        // (b) only already-canonical rows: no rewrite, no change.
+        let id_a = Uuid::now_v7();
+        let id_b = Uuid::now_v7();
+        insert_raw_user(&db, id_a, "a@x.com").await;
+        insert_raw_user(&db, id_b, "b@x.com").await;
+
+        normalize(&db)
+            .await
+            .expect("normalize with only canonical rows");
+
+        assert_eq!(select_email(&db, id_a).await, "a@x.com");
+        assert_eq!(select_email(&db, id_b).await, "b@x.com");
+    }
+
+    #[tokio::test]
+    async fn apply_updates_in_chunks_rewrites_all_rows_across_chunk_boundaries() {
+        // Chunk size 2 over 3 rows: exercises more than one chunk without
+        // waiting for NORMALIZE_UPDATE_CHUNK_SIZE (1000) rows.
+        let db = test_db().await;
+        let id_a = Uuid::now_v7();
+        let id_b = Uuid::now_v7();
+        let id_c = Uuid::now_v7();
+        insert_raw_user(&db, id_a, "a@x.com").await;
+        insert_raw_user(&db, id_b, "b@x.com").await;
+        insert_raw_user(&db, id_c, "c@x.com").await;
+
+        let to_update = vec![
+            (id_a, "a2@x.com".to_owned()),
+            (id_b, "b2@x.com".to_owned()),
+            (id_c, "c2@x.com".to_owned()),
+        ];
+        apply_updates_in_chunks(&db, &to_update, 2)
+            .await
+            .expect("chunked update");
+
+        assert_eq!(select_email(&db, id_a).await, "a2@x.com");
+        assert_eq!(select_email(&db, id_b).await, "b2@x.com");
+        assert_eq!(select_email(&db, id_c).await, "c2@x.com");
     }
 }
