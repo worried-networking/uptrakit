@@ -604,6 +604,91 @@ async fn insert_raw_email_change_request(db: &sea_orm::DatabaseConnection, user_
     .expect("insert email_change_requests row");
 }
 
+async fn insert_raw_pending_oidc_registration(db: &sea_orm::DatabaseConnection) {
+    let now = time::OffsetDateTime::now_utc();
+    // Unexpired on purpose: an expired-only delete filter must fail the test.
+    let expires = now + time::Duration::hours(1);
+    db.execute(
+        &Query::insert()
+            .into_table(Alias::new("pending_oidc_registrations"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("registration_code_hash"),
+                Alias::new("provider_id"),
+                Alias::new("oidc_subject"),
+                Alias::new("email"),
+                Alias::new("mapped_roles"),
+                Alias::new("created_at"),
+                Alias::new("expires_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                "reg-code-hash".into(),
+                uuid::Uuid::now_v7().into(),
+                "subject-1".into(),
+                "Pending-Reg@X.com".into(),
+                serde_json::json!([]).into(),
+                now.into(),
+                expires.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+    .expect("insert pending_oidc_registrations row");
+}
+
+async fn insert_raw_pending_account_link(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
+    let now = time::OffsetDateTime::now_utc();
+    // Unexpired on purpose: an expired-only delete filter must fail the test.
+    let expires = now + time::Duration::hours(1);
+    db.execute(
+        &Query::insert()
+            .into_table(Alias::new("pending_account_links"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("link_token_hash"),
+                Alias::new("provider_id"),
+                Alias::new("oidc_subject"),
+                Alias::new("email"),
+                Alias::new("user_id"),
+                Alias::new("mapped_roles"),
+                Alias::new("created_at"),
+                Alias::new("expires_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                "link-token-hash".into(),
+                uuid::Uuid::now_v7().into(),
+                "subject-2".into(),
+                "Pending-Link@X.com".into(),
+                user_id.into(),
+                serde_json::json!([]).into(),
+                now.into(),
+                expires.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+    .expect("insert pending_account_links row");
+}
+
+async fn select_email_by_id(db: &sea_orm::DatabaseConnection, id: uuid::Uuid) -> String {
+    use sea_orm::sea_query::{Expr, ExprTrait as _};
+
+    db.query_one(
+        &Query::select()
+            .column(Alias::new("email"))
+            .from(Alias::new("users"))
+            .and_where(Expr::col(Alias::new("id")).eq(id))
+            .to_owned(),
+    )
+    .await
+    .expect("select email by id")
+    .expect("user row must exist")
+    .try_get::<String>("", "email")
+    .expect("email column")
+}
+
 async fn select_all_emails(db: &sea_orm::DatabaseConnection) -> Vec<String> {
     db.query_all(
         &Query::select()
@@ -629,6 +714,61 @@ async fn count_rows(db: &sea_orm::DatabaseConnection, table: &str) -> usize {
     .await
     .expect("count query")
     .len()
+}
+
+/// Success path on both backends. Rewind the canonicalize migration, seed a
+/// mixed-case user and one row in each pending table, and re-run the
+/// production runner. The user email must be canonical, the pending tables
+/// must be empty, and the `lower(email)` index must reject a case variant.
+async fn test_email_canonicalize_up_normalizes(harness: &TestHarness) {
+    use uptrakit_shared_db::migration::run_migrations;
+
+    rewind_canonicalize(&harness.db).await;
+    let user_id = uuid::Uuid::now_v7();
+    insert_raw_user(&harness.db, user_id, " MiXeD@Case.COM ").await;
+    insert_raw_pending_oidc_registration(&harness.db).await;
+    insert_raw_pending_account_link(&harness.db, user_id).await;
+    insert_raw_email_change_request(&harness.db, user_id).await;
+    for table in [
+        "pending_oidc_registrations",
+        "pending_account_links",
+        "email_change_requests",
+    ] {
+        assert_eq!(
+            count_rows(&harness.db, table).await,
+            1,
+            "fixture must seed one {table} row"
+        );
+    }
+
+    run_migrations(&harness.db)
+        .await
+        .expect("canonicalize migration must succeed");
+
+    assert_eq!(
+        select_email_by_id(&harness.db, user_id).await,
+        "mixed@case.com"
+    );
+    for table in [
+        "pending_oidc_registrations",
+        "pending_account_links",
+        "email_change_requests",
+    ] {
+        assert_eq!(
+            count_rows(&harness.db, table).await,
+            0,
+            "{table} must be emptied by up()"
+        );
+    }
+    // The BINARY unique constraint on `email` accepts this variant. Only the
+    // backstop index can reject it.
+    let err = try_insert_raw_user(&harness.db, "MIXED@case.com")
+        .await
+        .expect_err("uix_users_lower_email must reject a case variant");
+    assert!(
+        err.to_string().contains("uix_users_lower_email"),
+        "rejection must come from the backstop index, got: {err}"
+    );
 }
 
 /// Collision abort and rollback on both backends. The harness DB is fully
@@ -733,6 +873,10 @@ async fn test_email_canonicalize_down_drops_index_only(harness: &TestHarness) {
     }
 }
 
+db_test!(
+    email_canonicalize_up_normalizes,
+    test_email_canonicalize_up_normalizes
+);
 db_test!(
     email_canonicalize_down_drops_index_only,
     test_email_canonicalize_down_drops_index_only
