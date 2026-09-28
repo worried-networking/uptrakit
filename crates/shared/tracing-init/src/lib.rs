@@ -592,4 +592,15 @@ mod tests {
             "unrelated targets must pass"
         );
     }
+
+    /// A second global install through `try_init` keeps the installed
+    /// subscriber and returns instead of panicking like `init` does. Boot
+    /// re-entry (`--migrate-and-exit`, tests) depends on this.
+    #[test]
+    fn try_init_tolerates_installed_global_subscriber() {
+        TracingBuilder::new().try_init();
+        assert!(tracing::dispatcher::has_been_set());
+        TracingBuilder::new().try_init();
+        assert!(tracing::dispatcher::has_been_set());
+    }
 }

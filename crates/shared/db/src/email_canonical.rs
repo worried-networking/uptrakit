@@ -233,13 +233,10 @@ pub async fn normalize<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
     Ok(())
 }
 
-#[cfg(all(test, feature = "migration", feature = "db-sqlite"))]
+#[cfg(test)]
+#[cfg(feature = "migration")]
+#[cfg(feature = "db-sqlite")]
 mod tests {
-    #![expect(
-        clippy::expect_used,
-        reason = "test helpers: panic is acceptable in test context"
-    )]
-
     use std::collections::{BTreeMap, BTreeSet};
 
     use sea_orm::{
