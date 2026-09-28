@@ -337,6 +337,10 @@ mod tests {
         assert!(message.contains("Dup***@x.com"));
         assert!(!message.contains("duplicate@x.com"));
         assert!(!message.contains("Duplicate@x.com"));
+        assert!(
+            message.contains("re-run migrations via --migrate-and-exit"),
+            "abort message must tell the operator how to resume: {message}"
+        );
     }
 
     #[tokio::test]
@@ -503,6 +507,61 @@ mod tests {
         assert!(
             !logs_contain("No-At-Sign"),
             "warn log must never contain the raw stored email"
+        );
+    }
+
+    /// `#[traced_test]` captures the per-row info line and the summary line.
+    /// The per-row line uses intent tense and carries the user ID and the
+    /// masked before/after forms. Only a changed row gets a per-row line. No
+    /// log line may carry the raw before or after value.
+    #[traced_test]
+    #[tokio::test]
+    async fn normalize_logs_masked_intent_and_summary() {
+        let db = test_db().await;
+        let id_mixed = Uuid::now_v7();
+        let id_fine = Uuid::now_v7();
+        insert_raw_user(&db, id_mixed, "MixedCase@Example.COM").await;
+        insert_raw_user(&db, id_fine, "already@fine.com").await;
+
+        normalize(&db).await.expect("normalize");
+
+        let id_text = id_mixed.to_string();
+        logs_assert(|lines: &[&str]| {
+            let per_row: Vec<&&str> = lines
+                .iter()
+                .filter(|line| line.contains("normalizing user email to canonical form"))
+                .collect();
+            let [line] = per_row.as_slice() else {
+                return Err(format!("expected one per-row line, got {}", per_row.len()));
+            };
+            if !(line.contains("INFO")
+                && line.contains(&id_text)
+                && line.contains("before=Mix***@Example.COM")
+                && line.contains("after=mix***@example.com"))
+            {
+                return Err(format!(
+                    "per-row line lacks level, ID, or masked forms: {line}"
+                ));
+            }
+            let summary = lines.iter().any(|line| {
+                line.contains("INFO")
+                    && line.contains("user email normalization pass complete")
+                    && line.contains("rows=2")
+                    && line.contains("changed=1")
+            });
+            if summary {
+                Ok(())
+            } else {
+                Err("no INFO summary line with rows=2 changed=1".to_owned())
+            }
+        });
+        assert!(
+            !logs_contain("MixedCase@Example.COM"),
+            "log must never contain the raw before value"
+        );
+        assert!(
+            !logs_contain("mixedcase@example.com"),
+            "log must never contain the raw after value"
         );
     }
 
