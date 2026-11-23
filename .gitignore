@@ -40,17 +40,3 @@ __pycache__/
 # Local scratch artifacts
 rust_out
 .worktrees/
-
-# Beads / Dolt files (added by bd init)
-.dolt/
-*.db
-.beads-credential-key
-.beads/proxieddb/
-
-# Gas City
-.beads/*
-!.beads/identity.toml
-.gc/
-.claude/skills/.gc-skill-ownership.json
-.claude/skills/core.gc-*
-.claude/skills/gascity.*
