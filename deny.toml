@@ -314,8 +314,8 @@ skip = [
     { crate = "windows_x86_64_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
     { crate = "windows_x86_64_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
 
-    # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.21 and sqlx-sqlite 0.9
-    { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.21 and sqlx-sqlite 0.9" },
+    # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.22 and sqlx-sqlite 0.9
+    { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.22 and sqlx-sqlite 0.9" },
 
     # base64: 0.22.1 via axum/reqwest/sqlx, 0.23.1 via ureq 3.4 (bollard test stack)
     { crate = "base64@0.22.1", reason = "pulled by axum, reqwest, sqlx; newer 0.23.x used by ureq 3.4 (bollard-buildkit-proto)" },
