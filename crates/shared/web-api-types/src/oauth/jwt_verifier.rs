@@ -26,6 +26,23 @@ pub enum JwtError {
     /// A required application-level claim was present but empty.
     #[error("missing required claim: {0}")]
     MissingRequiredClaim(&'static str),
+    /// The HMAC signing secret passed to a signer or verifier constructor was
+    /// empty. It carries no payload, thus the secret never reaches messages or
+    /// logs.
+    #[error("HMAC signing secret must not be empty")]
+    EmptySecret,
+}
+
+/// Build an HMAC [`DecodingKey`], mapping an empty secret to
+/// [`JwtError::EmptySecret`].
+///
+/// `jsonwebtoken` 12 also rejects empty HMAC keys. The explicit check gives
+/// callers a dedicated variant instead of a generic `InvalidKeyFormat`.
+fn hmac_decoding_key(secret: &[u8]) -> Result<DecodingKey, JwtError> {
+    if secret.is_empty() {
+        return Err(JwtError::EmptySecret);
+    }
+    Ok(DecodingKey::from_secret(secret)?)
 }
 
 /// Verifies MCP OAuth access tokens issued by `McpOAuthJwtSigner`.
@@ -48,13 +65,23 @@ impl McpOAuthJwtVerifier {
     /// - `secret`: the same HMAC secret used by the matching `McpOAuthJwtSigner`.
     /// - `expected_issuer`: the `iss` claim value that tokens must carry.
     /// - `accepted_audiences`: the set of `aud` values that are considered valid.
-    pub fn new(secret: &[u8], expected_issuer: String, accepted_audiences: Vec<String>) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// - [`JwtError::EmptySecret`] — `secret` is empty.
+    /// - [`JwtError::Jwt`] — `jsonwebtoken` rejected the key for another reason.
+    pub fn new(
+        secret: &[u8],
+        expected_issuer: String,
+        accepted_audiences: Vec<String>,
+    ) -> Result<Self, JwtError> {
+        let key = hmac_decoding_key(secret)?;
         let set = accepted_audiences.into_iter().collect();
-        Self {
-            key: DecodingKey::from_secret(secret),
+        Ok(Self {
+            key,
             expected_issuer,
             accepted_audiences: set,
-        }
+        })
     }
 
     /// Verify a compact JWT string.
@@ -142,8 +169,8 @@ mod tests {
         let mut header = Header::new(Algorithm::HS256);
         header.typ = Some("at+jwt".to_string());
         header.kid = Some(kid);
-        encode(&header, claims, &EncodingKey::from_secret(secret))
-            .expect("test token encoding must succeed")
+        let key = EncodingKey::from_secret(secret).expect("test secret must be non-empty");
+        encode(&header, claims, &key).expect("test token encoding must succeed")
     }
 
     #[test]
@@ -154,7 +181,8 @@ mod tests {
             &fixed_secret(),
             "https://example.com".into(),
             vec!["https://example.com/mcp".into()],
-        );
+        )
+        .expect("non-empty secret");
         let decoded = verifier.verify(&token).expect("valid token must verify");
         assert_eq!(decoded.sub, claims.sub);
     }
@@ -167,7 +195,8 @@ mod tests {
             &fixed_secret(),
             "https://example.com".into(),
             vec!["https://example.com/mcp".into()],
-        );
+        )
+        .expect("non-empty secret");
         verifier.verify(none_token).unwrap_err();
     }
 
@@ -180,11 +209,22 @@ mod tests {
             &fixed_secret(),
             "https://example.com".into(),
             vec!["https://example.com/mcp".into()],
-        );
+        )
+        .expect("non-empty secret");
         let result = verifier.verify(&token);
         assert!(matches!(
             result,
             Err(JwtError::MissingRequiredClaim("client_id"))
         ));
+    }
+
+    #[test]
+    fn new_rejects_empty_secret() {
+        let result = McpOAuthJwtVerifier::new(
+            b"",
+            "https://example.com".into(),
+            vec!["https://example.com/mcp".into()],
+        );
+        assert!(matches!(result, Err(JwtError::EmptySecret)));
     }
 }

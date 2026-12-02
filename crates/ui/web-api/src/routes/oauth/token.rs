@@ -629,12 +629,17 @@ mod mcp_token_tests {
         OAuthState {
             enabled: true,
             canonical,
-            signer: Arc::new(McpOAuthJwtSigner::new(b"test-secret-not-used")),
-            verifier: Arc::new(McpOAuthJwtVerifier::new(
-                b"test-secret-not-used",
-                "https://controller.example.com".into(),
-                vec![TEST_RESOURCE.into()],
-            )),
+            signer: Arc::new(
+                McpOAuthJwtSigner::new(b"test-secret-not-used").expect("non-empty secret"),
+            ),
+            verifier: Arc::new(
+                McpOAuthJwtVerifier::new(
+                    b"test-secret-not-used",
+                    "https://controller.example.com".into(),
+                    vec![TEST_RESOURCE.into()],
+                )
+                .expect("non-empty secret"),
+            ),
             clock: Arc::new(OffsetDateTime::now_utc),
             instance_id: uuid::Uuid::nil(),
             dcr_enabled: false,

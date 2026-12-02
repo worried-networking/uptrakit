@@ -77,6 +77,12 @@ pub enum AuthError {
     #[error("JWT validation failed: {0}")]
     JwtDecode(String),
 
+    /// `jsonwebtoken` rejected the JWT signing secret (an empty secret) while
+    /// it built the HMAC keys. It carries no payload, thus secret material
+    /// never reaches messages or logs.
+    #[error("JWT signing secret is invalid (empty)")]
+    InvalidJwtSecret,
+
     #[error("invalid refresh token")]
     InvalidRefreshToken,
 

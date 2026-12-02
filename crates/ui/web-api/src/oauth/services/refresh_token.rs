@@ -676,7 +676,9 @@ mod tests {
         let consent_id = insert_consent(&db, user_id, &client_id, "openid mcp:read").await;
 
         let clock_cell = Arc::new(Mutex::new(OffsetDateTime::now_utc()));
-        let signer = Arc::new(crate::oauth::jwt::McpOAuthJwtSigner::new(TEST_SECRET));
+        let signer = Arc::new(
+            crate::oauth::jwt::McpOAuthJwtSigner::new(TEST_SECRET).expect("non-empty secret"),
+        );
         let emitter = make_emitter();
 
         let svc = OAuthRefreshTokenService::with_defaults(
@@ -885,7 +887,9 @@ mod tests {
         let consent_id = insert_consent(&db, user_id, &client_id, "openid mcp:read").await;
 
         let clock_cell = Arc::new(Mutex::new(OffsetDateTime::now_utc()));
-        let signer = Arc::new(crate::oauth::jwt::McpOAuthJwtSigner::new(TEST_SECRET));
+        let signer = Arc::new(
+            crate::oauth::jwt::McpOAuthJwtSigner::new(TEST_SECRET).expect("non-empty secret"),
+        );
         let emitter = make_emitter();
         // sliding 30 d, family 35 d — so we can step the clock past family
         // without immediately tripping the sliding check first.

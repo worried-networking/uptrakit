@@ -149,9 +149,10 @@ async fn build_test_state(
         axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config))
     };
 
-    let jwt = Arc::new(JwtManager::from_secret(
-        b"integration-test-jwt-secret-key-do-not-use",
-    ));
+    let jwt = Arc::new(
+        JwtManager::from_secret(b"integration-test-jwt-secret-key-do-not-use")
+            .expect("non-empty secret"),
+    );
 
     let service_connections =
         uptrakit_web_api::service_connections::ServiceConnectionRegistry::new();

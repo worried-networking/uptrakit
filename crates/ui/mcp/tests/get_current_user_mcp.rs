@@ -82,12 +82,14 @@ impl McpTestApp {
         Self::build(false, None, None).await
     }
 
+    #[expect(clippy::expect_used, reason = "test harness — panic on setup failure")]
     async fn new_with_oauth() -> Self {
         let verifier = McpOAuthJwtVerifier::new(
             TEST_JWT_SECRET,
             TEST_ISSUER.to_string(),
             vec![TEST_AUD.to_string()],
-        );
+        )
+        .expect("non-empty secret");
         Self::build(true, Some(Arc::new(verifier)), None).await
     }
 
@@ -99,7 +101,11 @@ impl McpTestApp {
         Self::build(false, None, Some(registry)).await
     }
 
-    #[expect(clippy::unwrap_used, reason = "test harness — panic on setup failure")]
+    #[expect(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "test harness — panic on setup failure"
+    )]
     async fn build(
         oauth_enabled: bool,
         oauth_verifier: Option<Arc<McpOAuthJwtVerifier>>,
@@ -115,7 +121,7 @@ impl McpTestApp {
 
         let tenant_id = insert_tenant(&db).await;
 
-        let jwt = Arc::new(JwtManager::from_secret(INTERNAL_JWT_SECRET));
+        let jwt = Arc::new(JwtManager::from_secret(INTERNAL_JWT_SECRET).expect("non-empty secret"));
 
         let settings = Settings::new(
             RegistrationSettings {
@@ -468,7 +474,8 @@ impl McpSession {
 
 #[expect(
     clippy::unwrap_used,
-    reason = "test helper — unwrap on infallible token encoding"
+    clippy::expect_used,
+    reason = "test helper — unwrap on infallible token encoding, expect on non-empty test secret"
 )]
 fn mint_test_jwt(user_id: Uuid, tenant_id: Uuid) -> String {
     let claims = McpAccessTokenClaims::new(
@@ -486,7 +493,12 @@ fn mint_test_jwt(user_id: Uuid, tenant_id: Uuid) -> String {
 
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("at+jwt".to_string());
-    encode(&header, &claims, &EncodingKey::from_secret(TEST_JWT_SECRET)).unwrap()
+    encode(
+        &header,
+        &claims,
+        &EncodingKey::from_secret(TEST_JWT_SECRET).expect("non-empty secret"),
+    )
+    .unwrap()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

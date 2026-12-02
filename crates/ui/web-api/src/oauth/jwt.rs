@@ -23,7 +23,16 @@ pub struct McpOAuthJwtSigner {
 
 impl McpOAuthJwtSigner {
     /// Create a new signer from a raw HMAC secret.
-    pub fn new(secret: &[u8]) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// - [`JwtError::EmptySecret`] — `secret` is empty.
+    /// - [`JwtError::Jwt`] — `jsonwebtoken` rejected the key for another reason.
+    pub fn new(secret: &[u8]) -> Result<Self, JwtError> {
+        if secret.is_empty() {
+            return Err(JwtError::EmptySecret);
+        }
+        let key = EncodingKey::from_secret(secret)?;
         let mut hasher = Sha256::new();
         hasher.update(secret);
         let digest = hasher.finalize();
@@ -31,10 +40,7 @@ impl McpOAuthJwtSigner {
         // lint; hex output is pure ASCII so no multi-byte boundary risk, but the
         // lint fires on index expressions regardless of content.
         let kid: String = hex::encode(digest).chars().take(16).collect();
-        Self {
-            key: EncodingKey::from_secret(secret),
-            kid,
-        }
+        Ok(Self { key, kid })
     }
 
     /// Mint an `at+jwt`-typed access token with HS256 signature and `kid` header.
@@ -81,14 +87,15 @@ mod tests {
 
     #[test]
     fn round_trips_minted_claims() {
-        let signer = McpOAuthJwtSigner::new(&fixed_secret());
+        let signer = McpOAuthJwtSigner::new(&fixed_secret()).expect("non-empty secret");
         let claims = sample_claims();
         let token = signer.mint(&claims).unwrap();
         let verifier = McpOAuthJwtVerifier::new(
             &fixed_secret(),
             "https://example.com".into(),
             vec!["https://example.com/mcp".into()],
-        );
+        )
+        .expect("non-empty secret");
         let decoded = verifier.verify(&token).unwrap();
         assert_eq!(decoded.sub, claims.sub);
     }
@@ -101,13 +108,14 @@ mod tests {
             &fixed_secret(),
             "https://example.com".into(),
             vec!["https://example.com/mcp".into()],
-        );
+        )
+        .expect("non-empty secret");
         verifier.verify(none_token).unwrap_err();
     }
 
     #[test]
     fn rejects_empty_client_id() {
-        let signer = McpOAuthJwtSigner::new(&fixed_secret());
+        let signer = McpOAuthJwtSigner::new(&fixed_secret()).expect("non-empty secret");
         let mut claims = sample_claims();
         claims.client_id = String::new();
         let token = signer.mint(&claims).unwrap();
@@ -115,11 +123,20 @@ mod tests {
             &fixed_secret(),
             "https://example.com".into(),
             vec!["https://example.com/mcp".into()],
-        );
+        )
+        .expect("non-empty secret");
         let result = verifier.verify(&token);
         assert!(matches!(
             result,
             Err(JwtError::MissingRequiredClaim("client_id"))
+        ));
+    }
+
+    #[test]
+    fn new_rejects_empty_secret() {
+        assert!(matches!(
+            McpOAuthJwtSigner::new(b""),
+            Err(JwtError::EmptySecret)
         ));
     }
 }

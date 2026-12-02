@@ -2121,7 +2121,7 @@ mod tests {
                 auth: crate::app_state::AuthState::new(
                     Arc::new(crate::auth::jwt::JwtManager::from_secret(
                         b"test-secret-surfaces",
-                    )),
+                    ).expect("non-empty secret")),
                     crate::auth::device_flow::DeviceFlowStore::new(db.clone()),
                     crate::auth::rate_limit::RateLimitStore::new(db.clone()),
                     Arc::new(crate::auth::token_denylist::TokenDenylist::new()),
@@ -2207,7 +2207,7 @@ mod tests {
                 master_key_config_rx: config_rx_for_surfaces.master_key,
                 embedded_services_config_rx: config_rx_for_surfaces.embedded_services,
                 zeroconf_config_rx: config_rx_for_surfaces.zeroconf,
-                oauth: crate::oauth::OAuthState::disabled(),
+                oauth: crate::oauth::OAuthState::disabled().expect("placeholder secret is non-empty"),
                 config_file_state: tokio::sync::watch::channel(
                     uptrakit_config_reload::ConfigFileState::default(),
                 ).1,

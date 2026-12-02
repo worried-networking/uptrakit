@@ -587,12 +587,17 @@ async fn oauth_enabled_client() -> crate::test_harness::http_client::TestClient 
     let oauth = OAuthState {
         enabled: true,
         canonical,
-        signer: Arc::new(McpOAuthJwtSigner::new(b"test-secret-not-used")),
-        verifier: Arc::new(McpOAuthJwtVerifier::new(
-            b"test-secret-not-used",
-            "https://controller.example.com".into(),
-            vec![],
-        )),
+        signer: Arc::new(
+            McpOAuthJwtSigner::new(b"test-secret-not-used").expect("non-empty secret"),
+        ),
+        verifier: Arc::new(
+            McpOAuthJwtVerifier::new(
+                b"test-secret-not-used",
+                "https://controller.example.com".into(),
+                vec![],
+            )
+            .expect("non-empty secret"),
+        ),
         clock: Arc::new(time::OffsetDateTime::now_utc),
         instance_id: uuid::Uuid::nil(),
         dcr_enabled: false,

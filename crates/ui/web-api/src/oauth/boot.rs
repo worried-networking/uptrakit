@@ -90,12 +90,18 @@ pub enum OAuthBootError {
     Database(sea_orm::DbErr),
     #[error("OAuth settings error: {0}")]
     Settings(String),
+    /// Building the MCP OAuth JWT signer or verifier failed (e.g. an empty
+    /// signing secret). The wrapped [`super::jwt::JwtError`] never carries
+    /// secret material.
+    #[error("OAuth JWT key construction failed: {0}")]
+    JwtKey(super::jwt::JwtError),
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Report<OAuthBootError>>;
 
 impl_report_conversion! {
     sea_orm::DbErr => OAuthBootError::Database,
+    super::jwt::JwtError => OAuthBootError::JwtKey,
 }
 
 /// Validate OAuth boot configuration and register this controller instance.
@@ -270,7 +276,7 @@ pub async fn boot_oauth_state(db: &DatabaseConnection) -> Result<super::OAuthSta
 
     // ── Step 2: Resolve → fast-path disabled ──
     if !super::resolve_mcp_enabled(mcp_raw) {
-        return Ok(super::OAuthState::disabled());
+        return super::OAuthState::disabled().context_to();
     }
 
     // ── Step 3: Read-only settings (outside tx) ──
@@ -331,14 +337,17 @@ pub async fn boot_oauth_state(db: &DatabaseConnection) -> Result<super::OAuthSta
     Ok(super::OAuthState {
         enabled: true,
         canonical,
-        signer: Arc::new(super::jwt::McpOAuthJwtSigner::new(
-            &boot_settings.jwt_signing_secret,
-        )),
-        verifier: Arc::new(super::jwt::McpOAuthJwtVerifier::new(
-            &boot_settings.jwt_signing_secret,
-            issuer,
-            accepted_audiences,
-        )),
+        signer: Arc::new(
+            super::jwt::McpOAuthJwtSigner::new(&boot_settings.jwt_signing_secret).context_to()?,
+        ),
+        verifier: Arc::new(
+            super::jwt::McpOAuthJwtVerifier::new(
+                &boot_settings.jwt_signing_secret,
+                issuer,
+                accepted_audiences,
+            )
+            .context_to()?,
+        ),
         clock: Arc::new(OffsetDateTime::now_utc),
         instance_id,
         dcr_enabled,

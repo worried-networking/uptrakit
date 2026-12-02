@@ -20,7 +20,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 use crate::oauth::canonical_url::{CanonicalUrlConfig, disabled_placeholder};
-use crate::oauth::jwt::{McpOAuthJwtSigner, McpOAuthJwtVerifier};
+use crate::oauth::jwt::{JwtError, McpOAuthJwtSigner, McpOAuthJwtVerifier};
 
 /// Runtime state for the MCP OAuth 2.1 authorization server.
 ///
@@ -68,24 +68,35 @@ impl OAuthState {
     ///
     /// All fields carry inert placeholder values.  Route handlers MUST check
     /// `state.oauth.enabled` before doing any OAuth-related work.
-    #[must_use]
-    pub fn disabled() -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`JwtError`] if the placeholder signer or verifier cannot be
+    /// built. The placeholder secret is a non-empty constant, thus this error
+    /// is not expected. The constructors are fallible because `jsonwebtoken`
+    /// 12 rejects empty HMAC keys.
+    pub fn disabled() -> Result<Self, JwtError> {
+        Ok(Self {
             enabled: false,
             canonical: disabled_placeholder(),
-            signer: Arc::new(McpOAuthJwtSigner::new(b"disabled-placeholder-not-used")),
+            signer: Arc::new(McpOAuthJwtSigner::new(DISABLED_PLACEHOLDER_SECRET)?),
             verifier: Arc::new(McpOAuthJwtVerifier::new(
-                b"disabled-placeholder-not-used",
+                DISABLED_PLACEHOLDER_SECRET,
                 "https://disabled.invalid".into(),
                 vec![],
-            )),
+            )?),
             clock: Arc::new(OffsetDateTime::now_utc),
             instance_id: uuid::Uuid::nil(),
             dcr_enabled: false,
             cimd_enabled: false,
-        }
+        })
     }
 }
+
+/// HMAC secret for the inert signer/verifier in [`OAuthState::disabled`].
+/// Never used to mint or accept tokens: every OAuth route checks
+/// `state.oauth.enabled` first.
+const DISABLED_PLACEHOLDER_SECRET: &[u8] = b"disabled-placeholder-not-used";
 
 /// Resolve whether MCP OAuth is enabled.
 ///
@@ -109,5 +120,11 @@ mod tests {
         assert!(!resolve_mcp_enabled(Some(false)));
         // Explicit true → true
         assert!(resolve_mcp_enabled(Some(true)));
+    }
+
+    #[test]
+    fn disabled_placeholder_state_builds() {
+        let state = OAuthState::disabled().expect("placeholder secret is non-empty");
+        assert!(!state.enabled);
     }
 }

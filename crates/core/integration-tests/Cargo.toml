@@ -58,7 +58,7 @@ parking_lot = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 uptrakit-tracing-init = { workspace = true, features = ["test-support"] }
-jsonwebtoken = { workspace = true }
+jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 
 [lints]
 workspace = true

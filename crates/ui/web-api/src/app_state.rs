@@ -1177,9 +1177,12 @@ impl AppStateBuilder {
             master_key_config_rx: config_receivers.master_key,
             embedded_services_config_rx: config_receivers.embedded_services,
             zeroconf_config_rx: config_receivers.zeroconf,
-            oauth: self
-                .oauth
-                .unwrap_or_else(crate::oauth::OAuthState::disabled),
+            oauth: match self.oauth {
+                Some(oauth) => oauth,
+                None => crate::oauth::OAuthState::disabled().context(AppStateBuildError(
+                    "oauth (failed to construct disabled-OAuth placeholder keys)",
+                ))?,
+            },
             config_file_state,
             last_reload,
             recent_reload_events,

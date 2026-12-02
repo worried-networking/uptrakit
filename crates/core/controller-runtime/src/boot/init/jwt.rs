@@ -17,7 +17,9 @@ pub(crate) async fn init_jwt(
         .await
         .context(AppError::Config("JWT key initialization failed".into()))?;
 
-    let jwt_manager = uptrakit_web_api::auth::jwt::JwtManager::from_secret(&jwt_secret);
+    let jwt_manager = uptrakit_web_api::auth::jwt::JwtManager::from_secret(&jwt_secret).context(
+        AppError::Config("JWT signing key construction failed".into()),
+    )?;
     tracing::info!("JWT signing key initialized from database");
     Ok(jwt_manager)
 }

@@ -3,7 +3,8 @@
 //! Per spec §6 + §9.1 RFC 8707 audience binding.
 #![expect(
     clippy::unwrap_used,
-    reason = "integration test helpers — unwrap on infallible token encoding"
+    clippy::expect_used,
+    reason = "integration test helpers — unwrap on infallible token encoding, expect on non-empty test secret"
 )]
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -31,12 +32,18 @@ fn mint_token_with_aud(aud: &str) -> String {
 
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("at+jwt".to_string());
-    encode(&header, &claims, &EncodingKey::from_secret(SECRET)).unwrap()
+    encode(
+        &header,
+        &claims,
+        &EncodingKey::from_secret(SECRET).expect("non-empty secret"),
+    )
+    .unwrap()
 }
 
 #[test]
 fn verifier_rejects_token_with_wrong_audience() {
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![CORRECT_AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![CORRECT_AUD.into()])
+        .expect("non-empty secret");
     let token = mint_token_with_aud(WRONG_AUD);
     let result = verifier.verify(&token);
     assert!(
@@ -47,7 +54,8 @@ fn verifier_rejects_token_with_wrong_audience() {
 
 #[test]
 fn verifier_accepts_token_with_correct_audience() {
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![CORRECT_AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![CORRECT_AUD.into()])
+        .expect("non-empty secret");
     let token = mint_token_with_aud(CORRECT_AUD);
     let result = verifier.verify(&token);
     assert!(

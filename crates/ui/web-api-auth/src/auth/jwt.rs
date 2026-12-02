@@ -40,11 +40,17 @@ pub struct JwtManager {
 
 impl JwtManager {
     /// Create a `JwtManager` from a raw secret.
-    pub fn from_secret(secret: &[u8]) -> Self {
-        Self {
-            encoding_key: EncodingKey::from_secret(secret),
-            decoding_key: DecodingKey::from_secret(secret),
-        }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::InvalidJwtSecret`] when `jsonwebtoken` rejects the
+    /// secret. `jsonwebtoken` 12 rejects an empty secret. The error carries
+    /// no secret material.
+    pub fn from_secret(secret: &[u8]) -> Result<Self> {
+        Ok(Self {
+            encoding_key: EncodingKey::from_secret(secret).context(AuthError::InvalidJwtSecret)?,
+            decoding_key: DecodingKey::from_secret(secret).context(AuthError::InvalidJwtSecret)?,
+        })
     }
 
     /// Create a signed JWT access token.
@@ -118,6 +124,7 @@ mod tests {
 
     fn test_manager() -> JwtManager {
         JwtManager::from_secret(b"test-secret-key-for-jwt-testing-only-do-not-use")
+            .expect("non-empty secret")
     }
 
     /// Pre-M1.7 tokens carry a `permissions` array; serde must ignore the
@@ -125,7 +132,7 @@ mod tests {
     #[test]
     fn access_token_with_legacy_permissions_claim_still_decodes() {
         let secret = b"test-secret-key-for-jwt-testing-only-do-not-use";
-        let manager = JwtManager::from_secret(secret);
+        let manager = JwtManager::from_secret(secret).expect("non-empty secret");
         let user_id = uuid::Uuid::now_v7();
 
         let token = manager
@@ -159,7 +166,7 @@ mod tests {
         let legacy_token = jsonwebtoken::encode(
             &Header::default(),
             &legacy_payload,
-            &EncodingKey::from_secret(secret),
+            &EncodingKey::from_secret(secret).expect("non-empty secret"),
         )
         .expect("encode legacy token");
 
@@ -209,8 +216,8 @@ mod tests {
 
     #[test]
     fn test_decode_wrong_secret() {
-        let manager1 = JwtManager::from_secret(b"secret-one");
-        let manager2 = JwtManager::from_secret(b"secret-two");
+        let manager1 = JwtManager::from_secret(b"secret-one").expect("non-empty secret");
+        let manager2 = JwtManager::from_secret(b"secret-two").expect("non-empty secret");
         let user_id = uuid::Uuid::now_v7();
 
         let token = manager1
@@ -228,7 +235,7 @@ mod tests {
         use jsonwebtoken::{EncodingKey, Header};
 
         let secret = b"test-secret-key-for-jwt-testing-only-do-not-use";
-        let manager = JwtManager::from_secret(secret);
+        let manager = JwtManager::from_secret(secret).expect("non-empty secret");
 
         // Simulate a legacy token struct that does not include `aud` or `iss`.
         #[derive(serde::Serialize)]
@@ -254,7 +261,7 @@ mod tests {
         let token = jsonwebtoken::encode(
             &Header::default(),
             &legacy,
-            &EncodingKey::from_secret(secret),
+            &EncodingKey::from_secret(secret).expect("non-empty secret"),
         )
         .expect("encode legacy token");
 
@@ -270,8 +277,8 @@ mod tests {
     #[test]
     fn test_from_secret_is_deterministic() {
         let secret = b"deterministic-secret-for-jwt-testing-only";
-        let manager1 = JwtManager::from_secret(secret);
-        let manager2 = JwtManager::from_secret(secret);
+        let manager1 = JwtManager::from_secret(secret).expect("non-empty secret");
+        let manager2 = JwtManager::from_secret(secret).expect("non-empty secret");
 
         let user_id = uuid::Uuid::now_v7();
         let token = manager1
@@ -284,7 +291,8 @@ mod tests {
 
     #[test]
     fn setup_required_claim_round_trips() {
-        let manager = JwtManager::from_secret(b"test-secret-that-is-long-enough!!");
+        let manager = JwtManager::from_secret(b"test-secret-that-is-long-enough!!")
+            .expect("non-empty secret");
         let user_id = uuid::Uuid::now_v7();
         let token = manager
             .create_access_token(user_id, "password", None, Some(true))
@@ -295,7 +303,8 @@ mod tests {
 
     #[test]
     fn setup_required_absent_when_none() {
-        let manager = JwtManager::from_secret(b"test-secret-that-is-long-enough!!");
+        let manager = JwtManager::from_secret(b"test-secret-that-is-long-enough!!")
+            .expect("non-empty secret");
         let user_id = uuid::Uuid::now_v7();
         let token = manager
             .create_access_token(user_id, "password", None, None)
@@ -309,5 +318,16 @@ mod tests {
             .expect("decode b64");
         let json: serde_json::Value = serde_json::from_slice(&payload).expect("json");
         assert!(json.get("setup_required").is_none());
+    }
+
+    #[test]
+    fn from_secret_rejects_empty_secret() {
+        let result = JwtManager::from_secret(b"");
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|r| matches!(r.current_context(), AuthError::InvalidJwtSecret)),
+            "empty secret must be rejected with AuthError::InvalidJwtSecret"
+        );
     }
 }

@@ -1089,6 +1089,7 @@ async fn auth_error_all_variants() {
         "auth.jwt_decode_failed",
     )
     .await;
+    check(report!(AuthError::InvalidJwtSecret), 500, "auth.internal").await;
     check(
         report!(AuthError::InvalidRefreshToken),
         401,

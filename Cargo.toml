@@ -195,7 +195,7 @@ mail-builder = { version = "2.0", default-features = false }
 mail-send = { version = "0.7", default-features = false }
 hmac = "0.13"
 argon2 = { version = "0.6", default-features = false }
-jsonwebtoken = { version = "11", default-features = false }
+jsonwebtoken = { version = "12", default-features = false }
 openidconnect = { version = "4", default-features = false }
 client-ip = { version = "0.2", default-features = false }
 pep440_rs = "0.7.3"

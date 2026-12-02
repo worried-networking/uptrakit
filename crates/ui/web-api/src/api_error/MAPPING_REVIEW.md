@@ -231,6 +231,7 @@ needed — they are available for future use.
 | `AuthError::NoAuthMethodsRemaining` | 409 | static | `auth.no_auth_methods_remaining` |
 | `AuthError::JwtEncode` | 500 | static | `auth.internal` |
 | `AuthError::JwtDecode` | 401 | static | `auth.jwt_decode_failed` |
+| `AuthError::InvalidJwtSecret` | 500 | static | `auth.internal` |
 | `AuthError::InvalidRefreshToken` | 401 | static | `auth.invalid_refresh_token` |
 | `AuthError::RefreshTokenExpired` | 401 | static | `auth.refresh_token_expired` |
 | `AuthError::RefreshTokenRevoked` | 401 | static | `auth.refresh_token_revoked` |

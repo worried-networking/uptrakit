@@ -219,9 +219,9 @@ async fn build_state(
         .cert_signer(Arc::new(NoopCertSigner))
         .service_connections(service_connections)
         .revocation_notify(Arc::new(tokio::sync::Notify::const_new()))
-        .jwt(Arc::new(JwtManager::from_secret(
-            b"test-secret-reverse-proxy",
-        )))
+        .jwt(Arc::new(
+            JwtManager::from_secret(b"test-secret-reverse-proxy").expect("non-empty secret"),
+        ))
         .device_flow_store(DeviceFlowStore::new(db.clone()))
         .rate_limit_store(RateLimitStore::new(db.clone()))
         .oidc_flow_store(uptrakit_web_api::auth::oidc_state::OidcFlowStore::new(

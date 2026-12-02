@@ -914,6 +914,12 @@ impl From<Report<AuthError>> for ApiError {
                 "auth.jwt_decode_failed",
                 None,
             ),
+            InvalidJwtSecret => ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "An internal error occurred.",
+                "auth.internal",
+                Some(format_report_summary(&report)),
+            ),
             InvalidRefreshToken => ApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "Invalid refresh token.",

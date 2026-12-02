@@ -516,9 +516,10 @@ pub(crate) async fn build_test_state_with_plugin_ops(
         168,
     );
 
-    let jwt = Arc::new(JwtManager::from_secret(
-        b"integration-test-jwt-secret-key-do-not-use",
-    ));
+    let jwt = Arc::new(
+        JwtManager::from_secret(b"integration-test-jwt-secret-key-do-not-use")
+            .expect("non-empty secret"),
+    );
 
     let service_connections = crate::service_connections::ServiceConnectionRegistry::new();
     let controller_id = uuid::Uuid::nil();
@@ -693,7 +694,7 @@ pub(crate) async fn build_test_state_with_plugin_ops(
         master_key_config_rx: config_rx_for_harness.master_key,
         embedded_services_config_rx: config_rx_for_harness.embedded_services,
         zeroconf_config_rx: config_rx_for_harness.zeroconf,
-        oauth: crate::oauth::OAuthState::disabled(),
+        oauth: crate::oauth::OAuthState::disabled().expect("placeholder secret is non-empty"),
         config_file_state: tokio::sync::watch::channel(
             uptrakit_config_reload::ConfigFileState::default(),
         )

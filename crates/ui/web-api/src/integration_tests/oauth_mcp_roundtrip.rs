@@ -69,12 +69,15 @@ async fn setup_client() -> (TestClient, sea_orm::DatabaseConnection) {
         oauth: OAuthState {
             enabled: true,
             canonical,
-            signer: Arc::new(McpOAuthJwtSigner::new(TEST_SECRET)),
-            verifier: Arc::new(McpOAuthJwtVerifier::new(
-                TEST_SECRET,
-                "https://controller.example.com".to_string(),
-                vec![RESOURCE.to_string()],
-            )),
+            signer: Arc::new(McpOAuthJwtSigner::new(TEST_SECRET).expect("non-empty secret")),
+            verifier: Arc::new(
+                McpOAuthJwtVerifier::new(
+                    TEST_SECRET,
+                    "https://controller.example.com".to_string(),
+                    vec![RESOURCE.to_string()],
+                )
+                .expect("non-empty secret"),
+            ),
             clock: Arc::new(OffsetDateTime::now_utc),
             instance_id: uuid::Uuid::nil(),
             dcr_enabled: false,
@@ -187,7 +190,8 @@ async fn mcp_oauth_auth_code_pkce_roundtrip_token_claims_valid() {
         TEST_SECRET,
         "https://controller.example.com".to_string(),
         vec![RESOURCE.to_string()],
-    );
+    )
+    .expect("non-empty secret");
     let claims = verifier
         .verify(&token.access_token)
         .expect("JWT must verify with matching secret and issuer");

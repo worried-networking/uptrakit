@@ -805,9 +805,10 @@ mod tests {
                 ca_rotation_trigger: Arc::new(tokio::sync::Notify::const_new()),
             },
             auth: crate::app_state::AuthState::new(
-                Arc::new(crate::auth::jwt::JwtManager::from_secret(
-                    b"test-mfa-secret",
-                )),
+                Arc::new(
+                    crate::auth::jwt::JwtManager::from_secret(b"test-mfa-secret")
+                        .expect("non-empty secret"),
+                ),
                 crate::auth::device_flow::DeviceFlowStore::new(db.clone()),
                 crate::auth::rate_limit::RateLimitStore::new(db.clone()),
                 Arc::new(crate::auth::token_denylist::TokenDenylist::new()),
@@ -899,7 +900,7 @@ mod tests {
             master_key_config_rx: config_rx_for_auth.master_key,
             embedded_services_config_rx: config_rx_for_auth.embedded_services,
             zeroconf_config_rx: config_rx_for_auth.zeroconf,
-            oauth: crate::oauth::OAuthState::disabled(),
+            oauth: crate::oauth::OAuthState::disabled().expect("placeholder secret is non-empty"),
             config_file_state: tokio::sync::watch::channel(
                 uptrakit_config_reload::ConfigFileState::default(),
             )

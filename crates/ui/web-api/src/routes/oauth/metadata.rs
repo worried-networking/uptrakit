@@ -77,12 +77,17 @@ mod tests {
         OAuthState {
             enabled: true,
             canonical,
-            signer: Arc::new(McpOAuthJwtSigner::new(b"test-secret-not-used")),
-            verifier: Arc::new(McpOAuthJwtVerifier::new(
-                b"test-secret-not-used",
-                "https://controller.example.com".into(),
-                vec![],
-            )),
+            signer: Arc::new(
+                McpOAuthJwtSigner::new(b"test-secret-not-used").expect("non-empty secret"),
+            ),
+            verifier: Arc::new(
+                McpOAuthJwtVerifier::new(
+                    b"test-secret-not-used",
+                    "https://controller.example.com".into(),
+                    vec![],
+                )
+                .expect("non-empty secret"),
+            ),
             clock: Arc::new(OffsetDateTime::now_utc),
             instance_id: uuid::Uuid::nil(),
             dcr_enabled: dcr,
@@ -98,7 +103,7 @@ mod tests {
         patched.oauth = if enabled {
             enabled_oauth_state(false, false)
         } else {
-            OAuthState::disabled()
+            OAuthState::disabled().expect("placeholder secret is non-empty")
         };
         build_router(Arc::new(patched))
     }

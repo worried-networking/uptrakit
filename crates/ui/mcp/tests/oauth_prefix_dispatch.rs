@@ -9,7 +9,8 @@
 //! covered by integration tests in the Docker test suite (Task 14).
 #![expect(
     clippy::unwrap_used,
-    reason = "integration test helpers — unwrap on infallible JWT token encoding"
+    clippy::expect_used,
+    reason = "integration test helpers — unwrap on infallible JWT token encoding, expect on non-empty test secret"
 )]
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -39,7 +40,12 @@ fn mint_valid_token() -> String {
     );
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("at+jwt".to_string());
-    encode(&header, &claims, &EncodingKey::from_secret(SECRET)).unwrap()
+    encode(
+        &header,
+        &claims,
+        &EncodingKey::from_secret(SECRET).expect("non-empty secret"),
+    )
+    .unwrap()
 }
 
 /// Mint a token whose signature is produced with a different secret so it will
@@ -63,7 +69,7 @@ fn mint_wrong_signature_token() -> String {
     encode(
         &header,
         &claims,
-        &EncodingKey::from_secret(b"WRONG-secret-32-bytes-minimum!!!"),
+        &EncodingKey::from_secret(b"WRONG-secret-32-bytes-minimum!!!").expect("non-empty secret"),
     )
     .unwrap()
 }
@@ -76,7 +82,8 @@ fn mint_wrong_signature_token() -> String {
 /// audience, and signature is accepted by `McpOAuthJwtVerifier`.
 #[test]
 fn valid_oauth_jwt_accepted_by_verifier() {
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()])
+        .expect("non-empty secret");
     let token = mint_valid_token();
     assert!(
         verifier.verify(&token).is_ok(),
@@ -94,7 +101,8 @@ fn valid_oauth_jwt_accepted_by_verifier() {
 /// causes a 401 response with a `WWW-Authenticate` header (when OAuth enabled).
 #[test]
 fn invalid_oauth_jwt_rejected_by_verifier() {
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()])
+        .expect("non-empty secret");
     let bad_token = mint_wrong_signature_token();
     assert!(
         verifier.verify(&bad_token).is_err(),
@@ -119,9 +127,15 @@ fn expired_oauth_jwt_rejected_by_verifier() {
     );
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("at+jwt".to_string());
-    let expired_token = encode(&header, &claims, &EncodingKey::from_secret(SECRET)).unwrap();
+    let expired_token = encode(
+        &header,
+        &claims,
+        &EncodingKey::from_secret(SECRET).expect("non-empty secret"),
+    )
+    .unwrap();
 
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()])
+        .expect("non-empty secret");
     assert!(
         verifier.verify(&expired_token).is_err(),
         "expired JWT must be rejected"
@@ -145,9 +159,15 @@ fn mismatched_issuer_jwt_rejected_by_verifier() {
     );
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("at+jwt".to_string());
-    let token = encode(&header, &claims, &EncodingKey::from_secret(SECRET)).unwrap();
+    let token = encode(
+        &header,
+        &claims,
+        &EncodingKey::from_secret(SECRET).expect("non-empty secret"),
+    )
+    .unwrap();
 
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()])
+        .expect("non-empty secret");
     assert!(
         verifier.verify(&token).is_err(),
         "JWT with wrong issuer must be rejected"
@@ -192,7 +212,8 @@ fn garbage_tokens_are_not_jwt_shaped() {
 /// (The actual `MissingCredentials` branch is in `McpAuthService::call`.)
 #[test]
 fn empty_token_string_fails_verification() {
-    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()]);
+    let verifier = McpOAuthJwtVerifier::new(SECRET, ISSUER.into(), vec![AUD.into()])
+        .expect("non-empty secret");
     assert!(
         verifier.verify("").is_err(),
         "empty token string must fail JWT verification"
@@ -221,7 +242,8 @@ fn jwt_not_accepted_when_verifier_uses_wrong_audience() {
         SECRET,
         ISSUER.into(),
         vec!["https://other-resource.example.com/mcp".into()], // wrong aud
-    );
+    )
+    .expect("non-empty secret");
     let token = mint_valid_token(); // token has AUD = "https://controller.example.com/mcp"
     assert!(
         verifier.verify(&token).is_err(),
