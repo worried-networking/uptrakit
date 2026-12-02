@@ -375,12 +375,12 @@ export type ConfigStateResponse = {
      * Current coordinator state: `"idle"`, `"reloading"`, or `"degraded"`.
      */
     coordinator_state: string;
-    degraded?: null | DegradedInfoView;
+    degraded?: DegradedInfoView | null;
     /**
      * Current config file on disk.
      */
     file: FileStateView;
-    last_reload?: null | LastReloadView;
+    last_reload?: LastReloadView | null;
     /**
      * Recent reload lifecycle events (up to 20, newest last).
      */
@@ -699,7 +699,7 @@ export type DeviceAuthorizationResponse = {
  * Body for `POST /api/v1/auth/me/2fa/totp/disable`.
  */
 export type DisableTotpRequest = {
-    password?: null | SecretString;
+    password?: SecretString | null;
     totp_code?: string | null;
 };
 
@@ -817,7 +817,7 @@ export type GitHubProviderSettingsResponse = {
  * Combined response for all global (infrastructure-scoped) settings.
  */
 export type GlobalSettingsCombinedResponse = {
-    nats?: null | NatsSettingsResponse;
+    nats?: NatsSettingsResponse | null;
     network: NetworkSettingsResponse;
 };
 
@@ -878,7 +878,7 @@ export type HostDiscoveryAllowlistEntry = {
  * A plugin assignment for a specific role on a host-software pair.
  */
 export type HostPluginRoleAssignment = {
-    config_override?: null | JsonObjectMap;
+    config_override?: JsonObjectMap | null;
     /**
      * Controls where this plugin's operation is executed.
      * - `"auto"`: system decides based on plugin capabilities (default)
@@ -894,7 +894,7 @@ export type HostPluginRoleAssignment = {
      * Plugin-specific package identifier.
      */
     package_identifier: string;
-    plugin_config?: null | CreatePluginConfigRequest;
+    plugin_config?: CreatePluginConfigRequest | null;
     /**
      * UUID of an existing plugin config to use.
      */
@@ -913,7 +913,7 @@ export type HostPluginRoleAssignment = {
  * is read directly from the HSIP row's `plugin_type` column.
  */
 export type HostPluginRoleSummary = {
-    config_override?: null | JsonObjectMap;
+    config_override?: JsonObjectMap | null;
     execution_site: string;
     /**
      * Ordinal (0-based) for hook roles; always 0 for non-hook roles.
@@ -1099,7 +1099,7 @@ export type LoginRequest = {
 };
 
 export type LogoutRequest = {
-    refresh_token?: null | SecretString;
+    refresh_token?: SecretString | null;
 };
 
 /**
@@ -1241,7 +1241,7 @@ export type NatsSettingsResponse = {
      * Whether a NATS URL is currently configured.
      */
     has_url: boolean;
-    url?: null | MaskedUrl;
+    url?: MaskedUrl | null;
 };
 
 export type NetworkSettingsResponse = {
@@ -1474,7 +1474,7 @@ export type OidcExchangeRequest = {
 
 export type OidcLinkRequest = {
     link_token: SecretString;
-    password?: null | SecretString;
+    password?: SecretString | null;
 };
 
 export type OidcProviderInfo = {
@@ -2263,7 +2263,7 @@ export type PluginTypeSettingsResponse = {
 };
 
 export type RefreshRequest = {
-    refresh_token?: null | SecretString;
+    refresh_token?: SecretString | null;
 };
 
 export type RefreshResponse = {
@@ -2280,7 +2280,7 @@ export type RefreshResponse = {
  * Body for `POST /api/v1/auth/me/2fa/recovery-codes/regenerate`.
  */
 export type RegenerateRecoveryCodesRequest = {
-    password?: null | SecretString;
+    password?: SecretString | null;
     totp_code?: string | null;
 };
 
@@ -2296,7 +2296,7 @@ export type RegisterRequest = {
     first_name: string;
     last_name: string;
     password: SecretString;
-    registration_token?: null | SecretString;
+    registration_token?: SecretString | null;
 };
 
 /**
@@ -3058,7 +3058,7 @@ export type TotpConfirmResponse = {
      * Plaintext recovery codes shown once.
      */
     recovery_codes: Array<string>;
-    session?: null | AuthResponse;
+    session?: AuthResponse | null;
 };
 
 /**
@@ -3112,7 +3112,7 @@ export type TriggerUpdateRequest = {
      * When true, the agent allocates a PTY and keeps stdin open for forwarding.
      */
     interactive?: boolean;
-    release_info?: null | ReleaseInfoRequest;
+    release_info?: ReleaseInfoRequest | null;
     /**
      * Target version to update to.
      */
@@ -3177,7 +3177,7 @@ export type UpdateAccessSettingsRequest = {
     mode: RegistrationMode;
     password_auth_enabled?: boolean | null;
     require_token_for_oidc?: boolean | null;
-    token?: null | SecretString;
+    token?: SecretString | null;
     two_factor_required?: boolean | null;
 };
 
@@ -3340,12 +3340,12 @@ export type UpdateHostAssignmentRequest = {
      */
     ordinal?: number;
     package_identifier?: string | null;
-    plugin_config?: null | CreatePluginConfigRequest;
+    plugin_config?: CreatePluginConfigRequest | null;
     /**
      * UUID of an existing plugin config to use.
      */
     plugin_config_id?: string | null;
-    plugin_type?: null | PluginTypeId;
+    plugin_type?: PluginTypeId | null;
     /**
      * The role to update (e.g. `detect_version`, `fetch_releases`, `execute_update`).
      */
@@ -3416,14 +3416,14 @@ export type UpdateNetworkSettingsRequest = {
 };
 
 export type UpdateNotificationChannelRequest = {
-    config?: null | JsonObjectInput;
+    config?: JsonObjectInput | null;
     enabled?: boolean | null;
     name?: string | null;
 };
 
 export type UpdateNotificationRuleRequest = {
     enabled?: boolean | null;
-    event_type?: null | NotificationEventType;
+    event_type?: NotificationEventType | null;
     /**
      * Scope filter: absent = keep current value, `null` = clear, `"uuid"` = set.
      */
@@ -3470,7 +3470,7 @@ export type UpdateOidcProviderRequest = {
     allow_private_network_issuers?: boolean | null;
     auto_create_users?: boolean | null;
     client_id?: string | null;
-    client_secret?: null | SecretString;
+    client_secret?: SecretString | null;
     issuer_url?: string | null;
     logo_url?: string | null;
     name?: string | null;
@@ -3989,7 +3989,7 @@ export type ListAccessGrantsData = {
         /**
          * Filter to one subject (requires `subject_id`).
          */
-        subject_type?: null | GrantSubjectTypeParam;
+        subject_type?: GrantSubjectTypeParam | null;
         /**
          * Filter to one subject (requires `subject_type`).
          */
@@ -7636,7 +7636,7 @@ export type ListServicesData = {
         /**
          * Filter by status: `pending`, `approved`, `rejected`, `deactivated`.
          */
-        status?: null | ServiceStatus;
+        status?: ServiceStatus | null;
         /**
          * Page number (1-indexed). Defaults to 1.
          */
@@ -9787,7 +9787,7 @@ export type ListSystemServicesData = {
         /**
          * Filter by status: `pending`, `approved`, `rejected`, `deactivated`.
          */
-        status?: null | ServiceStatus;
+        status?: ServiceStatus | null;
         /**
          * Page number (1-indexed). Defaults to 1.
          */
@@ -10191,7 +10191,7 @@ export type ListUpdateHistoryData = {
         /**
          * Filter by status (queued, pending, in_progress, awaiting_restart, completed, failed, interrupted).
          */
-        status?: null | UpdateStatus;
+        status?: UpdateStatus | null;
         /**
          * Page number (1-indexed). Defaults to 1.
          */

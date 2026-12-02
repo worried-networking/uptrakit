@@ -261,6 +261,10 @@ deny = [
 #     yoke-derive 0.8.2, zerofrom-derive 0.1.7): yoke-derive 0.8.4 and
 #     zerofrom-derive 0.1.8 depend on synstructure 0.14, a second copy next
 #     to the synstructure 0.13 that asn1-rs-derive uses.
+#   - zip 9.4.1: utoipa-swagger-ui 10 build-depends on zip 9. Later zip 9.x
+#     releases add second copies of nix (0.32) and constant_time_eq (0.6).
+#     cargo-deny does not see them: it runs with all-features=false, and
+#     swagger-ui is an optional feature.
 # A plain `cargo update` removes these pins. Apply them again after it, in this
 # order. Use `name@<current-version>` when the lock has more than one version:
 #   cargo update -p itertools@<0.15.x> --precise 0.14.0
@@ -273,6 +277,7 @@ deny = [
 #   cargo update -p yoke --precise 0.8.3
 #   cargo update -p yoke-derive --precise 0.8.2
 #   cargo update -p zerofrom-derive --precise 0.1.7
+#   cargo update -p zip --precise 9.4.1
 # If a pin stops working (the resolver rejects it, or a dependent raises its
 # floor), remove the pin. Add a skip entry with a reason instead.
 skip = [

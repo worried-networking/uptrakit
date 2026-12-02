@@ -383,10 +383,10 @@
             "schema": {
               "oneOf": [
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/GrantSubjectTypeParam"
                 },
                 {
-                  "$ref": "#/components/schemas/GrantSubjectTypeParam"
+                  "type": "null"
                 }
               ]
             }
@@ -6082,10 +6082,10 @@
             "schema": {
               "oneOf": [
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/ServiceStatus"
                 },
                 {
-                  "$ref": "#/components/schemas/ServiceStatus"
+                  "type": "null"
                 }
               ]
             }
@@ -9549,10 +9549,10 @@
             "schema": {
               "oneOf": [
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/ServiceStatus"
                 },
                 {
-                  "$ref": "#/components/schemas/ServiceStatus"
+                  "type": "null"
                 }
               ]
             }
@@ -10201,10 +10201,10 @@
             "schema": {
               "oneOf": [
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/UpdateStatus"
                 },
                 {
-                  "$ref": "#/components/schemas/UpdateStatus"
+                  "type": "null"
                 }
               ]
             }
@@ -11539,11 +11539,11 @@
           "degraded": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/DegradedInfoView",
                 "description": "Details when the coordinator is in a degraded state."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -11554,11 +11554,11 @@
           "last_reload": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/LastReloadView",
                 "description": "Summary of the last successfully applied reload cycle."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -12245,10 +12245,10 @@
           "password": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SecretString"
               },
               {
-                "$ref": "#/components/schemas/SecretString"
+                "type": "null"
               }
             ]
           },
@@ -12501,10 +12501,10 @@
           "nats": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/NatsSettingsResponse"
               },
               {
-                "$ref": "#/components/schemas/NatsSettingsResponse"
+                "type": "null"
               }
             ]
           },
@@ -12606,11 +12606,11 @@
           "config_override": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/JsonObjectMap",
                 "description": "Plugin-specific overrides merged onto the base config at resolution time."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -12630,11 +12630,11 @@
           "plugin_config": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/CreatePluginConfigRequest",
                 "description": "Inline plugin config to create (mutually exclusive with `plugin_config_id`)."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -12665,10 +12665,10 @@
           "config_override": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/JsonObjectMap"
               },
               {
-                "$ref": "#/components/schemas/JsonObjectMap"
+                "type": "null"
               }
             ]
           },
@@ -13100,11 +13100,11 @@
           "refresh_token": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/SecretString",
                 "description": "The refresh token to revoke. Optional when the token is provided\nvia the `refresh_token` `HttpOnly` cookie."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -13475,11 +13475,11 @@
           "url": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/MaskedUrl",
                 "description": "NATS URL with any password component redacted, e.g. `nats://user:***@host:4222`.\n`None` when no NATS URL is configured."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -14038,10 +14038,10 @@
           "password": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SecretString"
               },
               {
-                "$ref": "#/components/schemas/SecretString"
+                "type": "null"
               }
             ]
           }
@@ -16135,11 +16135,11 @@
           "refresh_token": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/SecretString",
                 "description": "The refresh token. Optional when the token is provided via the\n`refresh_token` `HttpOnly` cookie."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -16177,10 +16177,10 @@
           "password": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SecretString"
               },
               {
-                "$ref": "#/components/schemas/SecretString"
+                "type": "null"
               }
             ]
           },
@@ -16234,11 +16234,11 @@
           "registration_token": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/SecretString",
                 "description": "Required when registration mode is `invite`."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -17741,11 +17741,11 @@
           "session": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AuthResponse",
                 "description": "New full-session tokens (replaces the restricted session, if any)."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -17821,11 +17821,11 @@
           "release_info": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ReleaseInfoRequest",
                 "description": "Optional release information (for plugins that need it)."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -17935,10 +17935,10 @@
           "token": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SecretString"
               },
               {
-                "$ref": "#/components/schemas/SecretString"
+                "type": "null"
               }
             ]
           },
@@ -18310,11 +18310,11 @@
           "plugin_config": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/CreatePluginConfigRequest",
                 "description": "Inline plugin config to create and link. At most one of plugin_config_id,\nplugin_config, plugin_type may be set; omit all three to keep the existing plugin source."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -18329,11 +18329,11 @@
           "plugin_type": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/PluginTypeId",
                 "description": "Plugin type for a truly inline assignment with no shared config row.\nAt most one source may be set; omitting all three keeps the existing plugin source.\nThe full plugin config is supplied via `config_override`."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -18453,10 +18453,10 @@
           "config": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/JsonObjectInput"
               },
               {
-                "$ref": "#/components/schemas/JsonObjectInput"
+                "type": "null"
               }
             ]
           },
@@ -18486,10 +18486,10 @@
           "event_type": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/NotificationEventType"
               },
               {
-                "$ref": "#/components/schemas/NotificationEventType"
+                "type": "null"
               }
             ]
           },
@@ -18562,10 +18562,10 @@
           "client_secret": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SecretString"
               },
               {
-                "$ref": "#/components/schemas/SecretString"
+                "type": "null"
               }
             ]
           },
