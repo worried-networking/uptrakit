@@ -1,3 +1,5 @@
+use std::num::NonZeroU16;
+
 /// Render raw terminal bytes (VT100/ANSI) into plain text.
 ///
 /// Feeds `raw` through a vt100 terminal emulator (80 rows × 220 cols) and
@@ -15,8 +17,10 @@
 /// assert!(plain.contains("world"));
 /// ```
 pub fn render_terminal_output(raw: &[u8]) -> String {
-    const ROWS: u16 = 80;
-    const COLS: u16 = 220;
+    // vt100 0.18 takes `NonZeroU16` dimensions. `MIN` is 1, thus these values
+    // are 80 and 220, and no fallible constructor is necessary.
+    const ROWS: NonZeroU16 = NonZeroU16::MIN.saturating_add(79);
+    const COLS: NonZeroU16 = NonZeroU16::MIN.saturating_add(219);
 
     if raw.is_empty() {
         return String::new();
@@ -27,7 +31,7 @@ pub fn render_terminal_output(raw: &[u8]) -> String {
     let screen = parser.screen();
 
     let lines: Vec<String> = screen
-        .rows(0, COLS)
+        .rows(0, COLS.get())
         .map(|row| row.trim_end().to_owned())
         .collect();
 
