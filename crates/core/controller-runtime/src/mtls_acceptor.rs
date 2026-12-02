@@ -9,12 +9,14 @@ use tokio_rustls::server::TlsStream;
 use tower::Service;
 
 use axum_server::accept::Accept;
+use axum_server::tls::TlsService;
 use axum_server::tls_rustls::RustlsAcceptor;
 
 use uptrakit_web_api::extract::ServiceIdentity;
 
 /// Pinned, boxed future returned by the inner TLS acceptor.
-type BoxedAcceptFuture<I, S> = Pin<Box<dyn Future<Output = io::Result<(TlsStream<I>, S)>> + Send>>;
+type BoxedAcceptFuture<I, S> =
+    Pin<Box<dyn Future<Output = io::Result<(TlsStream<I>, TlsService<S>)>> + Send>>;
 
 /// Custom TLS acceptor that supports both enrolled and unenrolled agents on a
 /// single listener.
@@ -53,7 +55,7 @@ where
     S: Send + 'static,
 {
     type Stream = TlsStream<I>;
-    type Service = MtlsService<S>;
+    type Service = MtlsService<TlsService<S>>;
     type Future = MtlsAcceptFuture<I, S>;
 
     fn accept(&self, stream: I, service: S) -> Self::Future {
@@ -75,7 +77,7 @@ impl<I, S> Future for MtlsAcceptFuture<I, S>
 where
     I: AsyncRead + AsyncWrite + Unpin,
 {
-    type Output = io::Result<(TlsStream<I>, MtlsService<S>)>;
+    type Output = io::Result<(TlsStream<I>, MtlsService<TlsService<S>>)>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match self.inner.as_mut().poll(cx) {

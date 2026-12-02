@@ -26,7 +26,7 @@ publish = ["uptrakit-private"]
 # Version pinned here; features declared per-crate.
 tokio = { version = "1" }
 axum = { version = "0.8", features = ["ws"] }
-axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 clap = { version = "4", features = ["derive", "env", "string"] }
 rootcause = "0.13"
 thiserror = "2"
