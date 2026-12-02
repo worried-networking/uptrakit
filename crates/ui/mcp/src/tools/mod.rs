@@ -1,7 +1,7 @@
 use rmcp::{
     ErrorData, Json, ServerHandler,
     handler::server::wrapper::Parameters,
-    model::{Implementation, ServerCapabilities, ServerInfo},
+    model::{Implementation, ProtocolVersion, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
 };
 
@@ -111,19 +111,30 @@ impl McpHandler {
 
 #[tool_handler]
 impl ServerHandler for McpHandler {
-    // Protocol version: deliberately left at rmcp's default
-    // (`ProtocolVersion::LATEST`, which is `2025-11-25` in rmcp 3.1). That value
-    // is only the *fallback* used when a client asks for a version the server
-    // does not know — `negotiate_protocol_version` honours any client-requested
-    // version present in `supported_protocol_versions()`, which defaults to
-    // `ProtocolVersion::KNOWN_VERSIONS` and already includes `V_2026_07_28`.
-    // So a 2026-07-28 client negotiates 2026-07-28 without an override here,
-    // while older clients keep working. Pinning `with_protocol_version` would
-    // only narrow that, and opting the *fallback* up to 2026-07-28 would make
-    // SEP-2243 standard headers mandatory for clients that never asked for
-    // them. Revisit if the fallback needs to move.
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    // Protocol version. Since rmcp 3.12, `ProtocolVersion::LATEST` is
+    // `2026-07-28`. It is the first revision without an `initialize` handshake
+    // (SEP-2567 uses per-request `_meta` instead). It is also the first
+    // revision that makes the SEP-2243 standard HTTP headers mandatory.
+    // `LATEST_WITH_INITIALIZE` is `2025-11-25`.
+    //
+    // The version set here is only the `initialize` fallback.
+    // `negotiate_protocol_version` echoes a client-requested version that has a
+    // handshake and is in `supported_protocol_versions()` (default:
+    // `ProtocolVersion::KNOWN_VERSIONS`). Otherwise it uses this value. If this
+    // value has no handshake, it uses the newest version with a handshake.
+    // 2026-07-28 clients never send `initialize`. rmcp checks their
+    // per-request version against `supported_protocol_versions()`, and this
+    // setting does not change that check.
+    //
+    // Thus the explicit `LATEST_WITH_INITIALIZE` changes no behaviour. It
+    // documents the intended fallback, so the code does not depend on rmcp
+    // silently replacing the default `LATEST`. It does not narrow negotiation
+    // (only an override of `supported_protocol_versions` does). Older clients
+    // keep working, and only clients that ask for 2026-07-28 must send the
+    // SEP-2243 headers.
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
             .with_server_info(Implementation::new("uptrakit", env!("CARGO_PKG_VERSION")))
     }
 }

@@ -78,10 +78,6 @@ fn build_summary(
 /// Resolve a plugin type to its descriptor, or return a 404 if unknown or not
 /// Instance-scoped. The 404 body is identical for both cases to avoid
 /// existence leaks.
-#[expect(
-    clippy::result_large_err,
-    reason = "error variant carries a Response which is large but unavoidable at this API boundary"
-)]
 fn resolve_instance_plugin<'a>(
     ops: &'a dyn PluginOps,
     id: &PluginTypeId,

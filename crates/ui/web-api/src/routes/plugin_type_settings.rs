@@ -44,10 +44,6 @@ fn model_to_response(
 /// present), rejects a lingering mask sentinel, then validates the plugin
 /// type and its config. `config` is mutated in place by the restore step —
 /// callers must persist the (possibly restored) value afterward.
-#[expect(
-    clippy::result_large_err,
-    reason = "error variant carries a Response which is large but unavoidable at this API boundary"
-)]
 fn validate_type_settings_payload(
     plugin_ops: &dyn PluginOps,
     plugin_type: &PluginTypeId,

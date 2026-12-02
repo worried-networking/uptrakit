@@ -249,6 +249,35 @@ deny = [
 #exact = true
 
 # Certain crates/versions that will be skipped when doing duplicate detection.
+#
+# Cargo.lock pins. `cargo update --precise` applies them. Each pin holds a
+# crate below its newest semver-compatible release only to prevent a new
+# duplicate version. Thus these crates need no skip entry:
+#   - itertools 0.14.0: prost-derive 0.14.6 accepts 0.14. Without the pin it
+#     resolves to 0.15, a second copy next to the 0.14 that sea-orm,
+#     openidconnect and testcontainers use.
+#   - windows-sys 0.61.2: without the pin, dirs-sys 0.5.0 resolves to 0.101
+#     (and windows-link 0.101), a second copy next to the 0.61 that tokio and
+#     most of the ecosystem use.
+#   - ICU 2.3-era set (icu_normalizer 2.3.0, icu_provider 2.3.1,
+#     icu_locale_core 2.3.0, tinystr 0.8.4, zerovec 0.11.8, yoke 0.8.3,
+#     yoke-derive 0.8.2, zerofrom-derive 0.1.7): yoke-derive 0.8.4 and
+#     zerofrom-derive 0.1.8 depend on synstructure 0.14, a second copy next
+#     to the synstructure 0.13 that asn1-rs-derive uses.
+# A plain `cargo update` removes these pins. Apply them again after it, in this
+# order. Use `name@<current-version>` when the lock has more than one version:
+#   cargo update -p itertools@<0.15.x> --precise 0.14.0
+#   cargo update -p windows-sys@<0.101.x> --precise 0.61.2
+#   cargo update -p icu_normalizer --precise 2.3.0
+#   cargo update -p icu_provider --precise 2.3.1
+#   cargo update -p icu_locale_core --precise 2.3.0
+#   cargo update -p tinystr --precise 0.8.4
+#   cargo update -p zerovec --precise 0.11.8
+#   cargo update -p yoke --precise 0.8.3
+#   cargo update -p yoke-derive --precise 0.8.2
+#   cargo update -p zerofrom-derive --precise 0.1.7
+# If a pin stops working (the resolver rejects it, or a dependent raises its
+# floor), remove the pin. Add a skip entry with a reason instead.
 skip = [
     # getrandom: 0.2.17 via ring, 0.3.4 via newer crates. Will resolve when ring updates.
     { crate = "getrandom@0.2.17", reason = "pulled by ring 0.17.14; waiting for ring update to resolve" },
@@ -288,18 +317,14 @@ skip = [
     # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.21 and sqlx-sqlite 0.9
     { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.21 and sqlx-sqlite 0.9" },
 
-    # base64: 0.21.7 via openidconnect, 0.22.1 via axum/reqwest/sqlx, 0.23.1 via ureq 3.4 (bollard test stack)
-    { crate = "base64@0.21.7", reason = "pulled by openidconnect; newer 0.22.x used by axum, reqwest, sqlx" },
+    # base64: 0.22.1 via axum/reqwest/sqlx, 0.23.1 via ureq 3.4 (bollard test stack)
     { crate = "base64@0.22.1", reason = "pulled by axum, reqwest, sqlx; newer 0.23.x used by ureq 3.4 (bollard-buildkit-proto)" },
 
-    # darling: 0.20.x via sea-query-derive, 0.23.x via serde_with_macros, 0.24.x via rmcp-macros.
-    # All three are proc-macro build dependencies with no runtime binary impact.
+    # darling: 0.20.x via sea-query-derive, 0.24.x via rmcp-macros and serde_with_macros.
+    # Both are proc-macro build dependencies with no runtime binary impact.
     { crate = "darling@0.20.11", reason = "pulled by sea-query-derive 1.0 (proc-macro); newer 0.24.x used by rmcp-macros" },
     { crate = "darling_core@0.20.11", reason = "pulled by darling 0.20 (sea-query-derive); newer 0.24.x used by darling 0.24" },
     { crate = "darling_macro@0.20.11", reason = "pulled by darling 0.20 (sea-query-derive); newer 0.24.x used by darling 0.24" },
-    { crate = "darling@0.23.0", reason = "pulled by serde_with_macros 3.22 (proc-macro); newer 0.24.x used by rmcp-macros 3.1.2" },
-    { crate = "darling_core@0.23.0", reason = "pulled by darling 0.23 (serde_with_macros); newer 0.24.x used by darling 0.24" },
-    { crate = "darling_macro@0.23.0", reason = "pulled by darling 0.23 (serde_with_macros); newer 0.24.x used by darling 0.24" },
 
     # hashbrown: 0.14.x via dashmap (russh-sftp), 0.16.x via indexmap/rootcause, 0.17.x via newer crates
     { crate = "hashbrown@0.14.5", reason = "pulled by dashmap 6.x (russh-sftp); newer 0.16.x used by indexmap, rootcause" },
@@ -308,8 +333,6 @@ skip = [
     # heck: 0.4.x via sea-orm macros, 0.5.x via clap/sea-orm-macros
     { crate = "heck@0.4.1", reason = "pulled by sea-orm derive macros; newer 0.5.x used by clap, sea-orm-macros" },
 
-    # itertools: 0.10.x via openidconnect, 0.14.x via sea-orm
-    { crate = "itertools@0.10.5", reason = "pulled by openidconnect; newer 0.14.x used by sea-orm" },
 
     # ordered-float: 2.x via serde-value (openidconnect), 4.x/5.x via sea-query
     { crate = "ordered-float@2.10.1", reason = "pulled by serde-value (openidconnect); newer 4.x/5.x used by sea-query" },
@@ -329,18 +352,18 @@ skip = [
 # crypto stack duplicates: older 0.10.x/0.1.x series pulled by the openidconnect crypto crates;
     # newer 0.11.x/0.2.x series pulled by russh 0.63 crypto stack. Will resolve when upstream converges.
     { crate = "block-buffer@0.10.4", reason = "pulled by digest 0.10 (openidconnect crypto); newer 0.12 used by digest 0.11" },
-    { crate = "crypto-common@0.1.6", reason = "pulled by digest 0.10; newer 0.2 used by digest 0.11" },
+    { crate = "crypto-common@0.1.7", reason = "pulled by digest 0.10 and cipher 0.4; newer 0.2 used by digest 0.11" },
     { crate = "digest@0.10.7", reason = "pulled by ecdsa, ed25519-dalek (openidconnect); newer 0.11 used by sha2, hmac, argon2 0.6" },
-    { crate = "generic-array@0.14.9", reason = "pulled by crypto-common 0.1 (digest 0.10 chain); newer 1.x used by russh 0.63" },
+    { crate = "generic-array@0.14.7", reason = "pulled by crypto-common 0.1, block-buffer 0.10 and inout 0.1 (digest 0.10 / cipher 0.4 chain), and by generic-array 1.x itself for 0.14 compatibility; newer 1.x used by russh" },
     { crate = "const-oid@0.9.6", reason = "pulled by spki/pkcs8 0.7 (openidconnect ecdsa/rsa chain); newer 0.10 used by spki/pkcs8 0.8" },
     { crate = "sha1@0.10.7", reason = "pulled by openidconnect (oauth2); newer 0.11 used by russh 0.63" },
     { crate = "signature@2.2.0", reason = "pulled by ecdsa/ed25519 (openidconnect); newer 3.x-rc used by russh 0.63 crypto" },
 
-    # getrandom: 0.3 via jobserver/cc (build dep), 0.4 via rand 0.9
-    { crate = "getrandom@0.3.4", reason = "pulled by jobserver (cc build dep); newer 0.4 used by rand 0.9" },
+    # getrandom: 0.3 via rand_core 0.9 (rand 0.9), 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
+    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via bollard 0.20, tungstenite 0.29 and metrics-util (dev)); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
 
-    # r-efi: 5.3.0 via getrandom 0.3.4 (cc/jobserver build dep), 6.0.0 via getrandom 0.4.2 (rand 0.9)
-    { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (cc/jobserver build dep); newer 6.0.0 used by getrandom 0.4.2 (rand 0.9)" },
+    # r-efi: 5.3.0 via getrandom 0.3.4 (rand_core 0.9), 6.x via getrandom 0.4
+    { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (rand_core 0.9 / rand 0.9); newer 6.x used by getrandom 0.4" },
 
     # rand_core: 0.9 via rand 0.9 (bollard/tungstenite), 0.10 via the workspace rand 0.10 pin
     { crate = "rand_core@0.9.5", reason = "pulled by rand 0.9 (bollard, tungstenite); the workspace rand 0.10 pin uses rand_core 0.10" },
@@ -352,40 +375,25 @@ skip = [
 
     # RustCrypto stack duplicates: older stable versions pulled by openidconnect/ecdsa/elliptic-curve;
     # newer stable/RC versions pulled by russh 0.63 crypto stack. Will resolve when upstream crates converge.
-    { crate = "base16ct@0.2.0", reason = "pulled by elliptic-curve 0.13 (openidconnect); newer 1.0 used by russh 0.63 crypto" },
     { crate = "cipher@0.4.4", reason = "pulled by chacha20 0.9 (openidconnect); newer 0.5 used by russh 0.63" },
     { crate = "cpufeatures@0.2.17", reason = "pulled by aes 0.8 (openidconnect crypto); newer 0.3 used by aes 0.9 (russh 0.63)" },
     { crate = "curve25519-dalek@4.1.3", reason = "pulled by ed25519-dalek 2.x (openidconnect); newer 5.0-pre used by russh 0.63" },
-    { crate = "crypto-bigint@0.5.5", reason = "pulled by elliptic-curve 0.13 (openidconnect); newer 0.7 used by russh 0.63 crypto" },
     { crate = "der@0.7.10", reason = "pulled by spki/pkcs8 0.7/0.10 (openidconnect ecdsa/rsa chain); newer 0.8 used by russh 0.63 crypto" },
-    { crate = "ecdsa@0.16.9", reason = "pulled by elliptic-curve 0.13 / p256 0.13 (openidconnect); newer 0.17-rc used by russh 0.63" },
     { crate = "ed25519@2.2.3", reason = "pulled by ed25519-dalek 2.x (openidconnect); newer 3.0-rc used by russh 0.63" },
     { crate = "ed25519-dalek@2.2.0", reason = "pulled by openidconnect JWT signing; newer 3.0-pre used by russh 0.63" },
-    { crate = "elliptic-curve@0.13.8", reason = "pulled by p256/p384/ecdsa (openidconnect); newer 0.14-rc used by russh 0.63" },
-    { crate = "ff@0.13.1", reason = "pulled by elliptic-curve 0.13 (openidconnect); newer 0.14 used by elliptic-curve 0.14-rc (russh 0.63)" },
     { crate = "fiat-crypto@0.2.9", reason = "pulled by p256/p384 0.13 (openidconnect); newer 0.3 used by russh 0.63 crypto" },
-    { crate = "group@0.13.0", reason = "pulled by elliptic-curve 0.13 (openidconnect); newer 0.14 used by elliptic-curve 0.14-rc (russh 0.63)" },
-    { crate = "hkdf@0.12.4", reason = "pulled by openidconnect crypto chain; newer 0.13 used by russh 0.63" },
     { crate = "hmac@0.12.1", reason = "pulled by openidconnect; newer 0.13 is the workspace pin (hmac = \"0.13\") and is also used by totp-rs 6, sqlx-postgres, russh" },
     { crate = "inout@0.1.4", reason = "pulled by cipher 0.4 (openidconnect crypto chain); newer 0.2 used by russh 0.63" },
-{ crate = "p256@0.13.2", reason = "pulled by elliptic-curve 0.13 (openidconnect); newer 0.14-rc used by russh 0.63" },
-    { crate = "p384@0.13.1", reason = "pulled by elliptic-curve 0.13 (openidconnect); newer 0.14-rc used by russh 0.63" },
     { crate = "pem-rfc7468@0.7.0", reason = "pulled by pkcs8 0.10 (openidconnect); newer 1.0 used by russh 0.63 crypto" },
     { crate = "pkcs1@0.7.5", reason = "pulled by rsa 0.9 (openidconnect); newer 0.8-rc used by russh 0.63 crypto" },
     { crate = "pkcs8@0.10.2", reason = "pulled by rsa 0.9 / ecdsa (openidconnect); newer 0.11-rc used by russh 0.63 crypto" },
-    { crate = "primeorder@0.13.6", reason = "pulled by p256/p384 0.13 (openidconnect); newer 0.14-rc used by russh 0.63" },
-    { crate = "rfc6979@0.4.0", reason = "pulled by ecdsa 0.16 (openidconnect); newer 0.5-rc used by russh 0.63" },
     { crate = "rsa@0.9.10", reason = "pulled by openidconnect; newer 0.10-rc used by russh 0.63 crypto" },
 { crate = "rustls-webpki@0.102.8", reason = "pulled by rumqttc 0.25.1 TLS stack; newer 0.103.x used by rustls 0.23" },
-    { crate = "sec1@0.7.3", reason = "pulled by elliptic-curve 0.13 / pkcs8 0.10 (openidconnect); newer 0.8 used by russh 0.63" },
     { crate = "sha2@0.10.9", reason = "pulled by the digest 0.10 chain (openidconnect); newer 0.11 is the workspace pin (sha2 = \"0.11\") and is also used by russh" },
     { crate = "spki@0.7.3", reason = "pulled by pkcs8 0.10 / ecdsa (openidconnect ecdsa/rsa chain); newer 0.8 used by russh 0.63 crypto" },
 
-    # sha3: 0.11 via ml-kem (russh 0.63.1 post-quantum KEM), 0.12 via russh 0.63.1 direct
-    { crate = "sha3@0.11.0", reason = "pulled by ml-kem (russh 0.63.1 post-quantum KEM); russh itself uses sha3 0.12 directly — internal russh split, resolves when ml-kem bumps sha3" },
-
-    # syn: 2.x used across the ecosystem, 3.x pulled by async-trait 0.1.91 (build-time proc-macro)
-    { crate = "syn@3.0.4", reason = "pulled by async-trait 0.1.91 proc-macro (build-time only); syn 2.x used across the ecosystem — no runtime binary impact" },
+    # syn: 2.x used across the ecosystem, 3.x pulled by async-trait 0.1.92 (build-time proc-macro) and xtask
+    { crate = "syn@3.0.10", reason = "pulled by async-trait 0.1.92 proc-macro (build-time only) and the xtask dev tool; syn 2.x used across the ecosystem — no runtime binary impact" },
 ]
 # Similarly to `skip` allows you to skip certain crates during duplicate
 # detection. Unlike skip, it also includes the entire tree of transitive
