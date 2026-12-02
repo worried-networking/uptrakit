@@ -343,7 +343,7 @@ skip = [
 
     # rand: 0.8.x via openidconnect/rsa, 0.9.x via bollard/tungstenite, 0.10.x is the workspace pin
     { crate = "rand@0.8.8", reason = "pulled by openidconnect/rsa; newer 0.9.x used by tungstenite, uptrakit" },
-    { crate = "rand@0.9.5", reason = "pulled by bollard 0.20.2, tungstenite 0.29 and metrics-util (dev); the workspace itself pins rand 0.10. bollard 0.21 uses rand 0.10 but testcontainers-modules 0.15 requires testcontainers ^0.27, which pins bollard ^0.20" },
+    { crate = "rand@0.9.5", reason = "pulled by bollard 0.20.2 and tungstenite 0.29; the workspace itself pins rand 0.10. bollard 0.21 uses rand 0.10 but testcontainers-modules 0.15 requires testcontainers ^0.27, which pins bollard ^0.20" },
     { crate = "rand_chacha@0.3.1", reason = "pulled by rand 0.8; newer 0.9.x used by rand 0.9" },
     { crate = "rand_core@0.6.4", reason = "pulled by crypto crates (openidconnect); newer 0.9.x used by rand 0.9" },
 
@@ -362,7 +362,7 @@ skip = [
     { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect) and jsonwebtoken 11; newer 3.x-rc used by russh 0.65 crypto" },
 
     # getrandom: 0.3 via rand_core 0.9 (rand 0.9), 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
-    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via bollard 0.20, tungstenite 0.29 and metrics-util (dev)); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
+    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via bollard 0.20 and tungstenite 0.29); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
 
     # r-efi: 5.3.0 via getrandom 0.3.4 (rand_core 0.9), 6.x via getrandom 0.4
     { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (rand_core 0.9 / rand 0.9); newer 6.x used by getrandom 0.4" },

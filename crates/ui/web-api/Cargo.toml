@@ -100,7 +100,6 @@ tokio = { workspace = true, features = ["macros", "rt", "test-util", "net"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }
 httpmock = { workspace = true }
-metrics-util = { workspace = true }
 strum = { workspace = true }
 tracing-subscriber = { workspace = true }
 uptrakit-shared-db = { workspace = true, features = ["migration", "db-sqlite"] }

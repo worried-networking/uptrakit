@@ -66,8 +66,7 @@ hex = "0.4"
 subtle = "2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 arc-swap = "1.9.5"
-metrics = "0.24"
-metrics-util = "0.20"
+metrics = "0.25"
 moka = "0.12"
 utoipa = { version = "5.5", features = ["uuid"] }
 x509-ocsp = "0.2"
