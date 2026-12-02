@@ -263,6 +263,28 @@ pub(crate) fn extract_public_key_openssh(pem_content: &str) -> crate::error::Res
     })
 }
 
+/// Throwaway Ed25519 OpenSSH private key used only as a stored-key regression
+/// fixture (generated once with `ssh-keygen -t ed25519 -N '' -C fixture`). It
+/// protects nothing. Do not use it outside tests.
+#[cfg(test)]
+pub(crate) const FIXTURE_ED25519_PEM: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\n\
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n\
+QyNTUxOQAAACDTaowZZipwThaaEiXwm5olbwOo7pXsqXWPHtI5dVcrhQAAAJCgzW1/oM1t\n\
+fwAAAAtzc2gtZWQyNTUxOQAAACDTaowZZipwThaaEiXwm5olbwOo7pXsqXWPHtI5dVcrhQ\n\
+AAAEC8ClALqk58elLtcicRMa5n7J12CvYxR8MxVaFf7MryRNNqjBlmKnBOFpoSJfCbmiVv\n\
+A6juleypdY8e0jl1VyuFAAAAB2ZpeHR1cmUBAgMEBQY=\n\
+-----END OPENSSH PRIVATE KEY-----\n";
+
+/// `ssh-keygen -lf` SHA-256 fingerprint of [`FIXTURE_ED25519_PEM`].
+#[cfg(test)]
+pub(crate) const FIXTURE_ED25519_FINGERPRINT: &str =
+    "SHA256:LJjPyCnLmvfuLBnIz4h1zRBGF2+UMUwQI8PasOm2zho";
+
+/// `authorized_keys` line (including the `fixture` comment) of [`FIXTURE_ED25519_PEM`].
+#[cfg(test)]
+pub(crate) const FIXTURE_ED25519_PUBLIC: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINNqjBlmKnBOFpoSJfCbmiVvA6juleypdY8e0jl1VyuF fixture";
+
 #[cfg(test)]
 mod tests {
     #![expect(
@@ -392,6 +414,17 @@ oWQDYgAEkVQ4HWPH7wNHTLMMHK1FGY4GmUmqVE0gEN1vZJ3RLxdEJ/Rx/h3GX7y1
 
         let extracted = extract_public_key_openssh(&private_pem).expect("should extract pubkey");
         assert_eq!(extracted, public_openssh);
+    }
+
+    #[test]
+    fn stored_fixture_key_yields_pinned_public_key() {
+        let extracted =
+            extract_public_key_openssh(FIXTURE_ED25519_PEM).expect("fixture should parse");
+        assert_eq!(extracted, FIXTURE_ED25519_PUBLIC);
+        assert_eq!(
+            detect_key_type(FIXTURE_ED25519_PEM).expect("fixture type"),
+            SshKeyType::Ed25519
+        );
     }
 
     // ── PKCS#8 key detection tests ────────────────────────────────────

@@ -1512,6 +1512,26 @@ mod tests {
     }
 
     #[test]
+    fn stored_fixture_key_parses_with_pinned_fingerprint() {
+        use crate::ssh_key::{
+            FIXTURE_ED25519_FINGERPRINT, FIXTURE_ED25519_PEM, FIXTURE_ED25519_PUBLIC,
+        };
+        let private_key =
+            keys::decode_secret_key(FIXTURE_ED25519_PEM, None).expect("fixture should decode");
+        assert_eq!(
+            compute_fingerprint(private_key.public_key()),
+            FIXTURE_ED25519_FINGERPRINT
+        );
+        assert_eq!(
+            private_key
+                .public_key()
+                .to_openssh()
+                .expect("encode public key"),
+            FIXTURE_ED25519_PUBLIC
+        );
+    }
+
+    #[test]
     fn is_password_prompt_accepts_canonical_forms() {
         assert!(is_password_prompt("Password:"));
         assert!(is_password_prompt("password:"));
