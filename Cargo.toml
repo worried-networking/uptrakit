@@ -212,7 +212,7 @@ tracing-test = { version = "0.2", default-features = false }
 trybuild = "1"
 testcontainers-modules = { version = "0.15", default-features = false, features = ["aws-lc-rs", "postgres"] }
 paste = "1"
-httpmock = "0.8"
+httpmock = "0.9"
 tame-index = "0.28"
 serde_urlencoded = "0.7"
 husky-rs = { version = "0.4", default-features = false }
