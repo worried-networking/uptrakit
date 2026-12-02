@@ -436,7 +436,7 @@ impl BatchContext {
 async fn load_batch_context(
     tenant_db: &TenantDb,
     batch_id: Uuid,
-) -> Result<BatchContext, Response> {
+) -> Result<BatchContext, Box<Response>> {
     // Load the batch record (tenant-scoped).
     let batch = match tenant_db
         .find_by_id::<update_batch::Entity, _>(batch_id)
@@ -445,17 +445,13 @@ async fn load_batch_context(
     {
         Ok(Some(b)) => b,
         Ok(None) => {
-            return Err(error_response(
-                StatusCode::NOT_FOUND,
-                "Update batch not found",
-            ));
+            return Err(error_response(StatusCode::NOT_FOUND, "Update batch not found").into());
         }
         Err(e) => {
             tracing::error!("Failed to load update batch for SSE: {e}");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -469,10 +465,9 @@ async fn load_batch_context(
         Ok(c) => c,
         Err(e) => {
             tracing::error!("Failed to load batch children for SSE: {e}");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -501,10 +496,9 @@ async fn load_batch_context(
             .collect(),
         Err(e) => {
             tracing::error!("Failed to load host names for SSE replay: {e}");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -516,10 +510,9 @@ async fn load_batch_context(
         Ok(records) => records.into_iter().map(|si| (si.id, si.name)).collect(),
         Err(e) => {
             tracing::error!("Failed to load software item names for SSE replay: {e}");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -670,7 +663,7 @@ pub async fn stream_batch_progress(
 ) -> Response {
     let ctx = match load_batch_context(&tenant_db, batch_id).await {
         Ok(ctx) => ctx,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     let is_terminal = ctx.is_terminal();

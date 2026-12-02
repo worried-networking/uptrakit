@@ -953,7 +953,6 @@ mod tests {
 
     #[cfg(feature = "db-sqlite")]
     mod db_sqlite {
-        use super::super::super::test_support::*;
         use super::*;
         use std::collections::BTreeSet;
 

@@ -2,10 +2,6 @@
     clippy::indexing_slicing,
     reason = "audit/protocol message slices use indices computed from preceding length checks or constant-bounded buffers"
 )]
-#![expect(
-    clippy::large_futures,
-    reason = "WS handler holds the full per-connection state machine across awaits; boxing per connection would trade allocation overhead for stack savings on a long-lived task"
-)]
 
 mod connection;
 pub(crate) mod handler;

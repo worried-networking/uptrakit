@@ -58,10 +58,10 @@ pub(super) async fn require_auth_and_rate_limit(
     client_ip: &Option<Extension<ClientIp>>,
     state: &Arc<crate::AppState>,
     endpoint: EndpointKind,
-) -> Result<(AuthenticatedUser, String), Response> {
+) -> Result<(AuthenticatedUser, String), Box<Response>> {
     let auth_user = match auth_user {
         Some(Extension(u)) => u,
-        None => return Err(StatusCode::UNAUTHORIZED.into_response()),
+        None => return Err(StatusCode::UNAUTHORIZED.into_response().into()),
     };
     let ip_str = match client_ip {
         Some(Extension(ClientIp(ip))) => ip.to_string(),
@@ -69,7 +69,7 @@ pub(super) async fn require_auth_and_rate_limit(
     };
     let limiter = OAuthRateLimiter::new(RateLimitStore::new(state.db().clone()));
     if let Some(r) = check_rate_limit(endpoint, &limiter, &ip_str).await {
-        return Err(r);
+        return Err(r.into());
     }
     Ok((auth_user, ip_str))
 }

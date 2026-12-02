@@ -12,7 +12,6 @@ members = [
 ]
 
 [workspace.package]
-description = "Agent-based update tracking toolkit for self-hosted Linux environments"
 license = "MIT OR Apache-2.0"
 authors = ["Andrey Yantsen"]
 repository = "https://github.com/worried-networking/uptrakit"
@@ -126,7 +125,6 @@ uptrakit-plugin-infrastructure-registry = { path = "crates/plugins/infrastructur
 # Internal crates (all must be referenced via workspace = true in member Cargo.toml files)
 uptrakit-agent-core = { path = "crates/shared/agent-core", version = "0.0.3" }
 uptrakit-agent-runtime = { path = "crates/core/agent-runtime", version = "0.0.5", default-features = false }
-uptrakit-agent-ssh = { path = "crates/core/agent-ssh", version = "0.0.7", default-features = false }
 uptrakit-agent-ssh-runtime = { path = "crates/core/agent-ssh-runtime", version = "0.0.6", default-features = false }
 uptrakit-mqtt-runtime = { path = "crates/core/mqtt-runtime", version = "0.0.5", default-features = false }
 uptrakit-controller-core = { path = "crates/ui/controller-core", version = "0.0.3" }
@@ -159,7 +157,6 @@ uptrakit-web-api-auth = { path = "crates/ui/web-api-auth", version = "0.0.3", de
 uptrakit-web-api-queries = { path = "crates/ui/web-api-queries", version = "0.0.3", default-features = false }
 uptrakit-audit-log = { path = "crates/shared/audit-log", version = "0.0.1", default-features = false }
 uptrakit-build-info = { path = "crates/shared/build-info", version = "0.0.1" }
-uptrakit-cli = { path = "crates/ui/cli", version = "0.0.6" }
 uptrakit-mcp = { path = "crates/ui/mcp", version = "0.0.3" }
 uptrakit-plugin-releases-docker = { path = "crates/plugins/releases/docker", version = "0.0.3", default-features = false }
 uptrakit-plugin-releases-github = { path = "crates/plugins/releases/github", version = "0.0.3" }

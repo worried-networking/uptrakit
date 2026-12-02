@@ -30,7 +30,6 @@ uptrakit-wire = { workspace = true }
 uptrakit-shared-types = { workspace = true, features = ["http-ssrf"] }
 uptrakit-plugin-infrastructure-registry = { workspace = true, features = ["daemon"] }
 uptrakit-service-sdk = { workspace = true }
-uptrakit-directories = { workspace = true }
 
 [dev-dependencies]
 uptrakit-plugin-infrastructure-core = { workspace = true }

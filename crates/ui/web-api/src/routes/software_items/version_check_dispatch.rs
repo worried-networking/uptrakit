@@ -89,7 +89,7 @@ impl VersionCheckContext {
 pub(super) async fn load_version_check_context(
     tenant_db: &TenantDb,
     item_id: Uuid,
-) -> std::result::Result<VersionCheckContext, Response> {
+) -> std::result::Result<VersionCheckContext, Box<Response>> {
     let links = HostSoftwareItem::find()
         .filter(host_software_item::Column::SoftwareItemId.eq(item_id))
         .all(tenant_db.db())
@@ -103,7 +103,8 @@ pub(super) async fn load_version_check_context(
         return Err(error_response(
             StatusCode::NOT_FOUND,
             "No hosts assigned to this software item",
-        ));
+        )
+        .into());
     }
 
     let plugin_assignments = HostSoftwareItemPlugin::find()

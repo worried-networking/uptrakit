@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::convert::Infallible;
-use std::future::pending;
+use std::future::{Future, pending};
+use std::pin::Pin;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -96,11 +97,21 @@ where
         pending().await
     }
 
-    async fn on_service_event(
-        &mut self,
+    // This is the hand-desugared `#[async_trait]` signature, not an `async fn`.
+    // The macro rebinds each by-value argument (`let event = event;`) before the
+    // body. rustc 1.100 and later reports the code after a binding of the
+    // uninhabited `Infallible` as `unreachable_code`. A direct match on `event`
+    // keeps the body reachable.
+    fn on_service_event<'life0, 'life1, 'async_trait>(
+        &'life0 mut self,
         event: Self::ServiceEvent,
-        _conn: &mut dyn ServiceTransport,
-    ) -> LoopResult<Option<LoopOutcome>> {
+        _conn: &'life1 mut dyn ServiceTransport,
+    ) -> Pin<Box<dyn Future<Output = LoopResult<Option<LoopOutcome>>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
         match event {}
     }
 

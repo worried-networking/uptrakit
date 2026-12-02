@@ -266,7 +266,6 @@ fn run_dump(root: &Path, all_features: bool) -> Result<Dump, String> {
 /// Exits with code `0` on success, `1` when a monotonicity violation is
 /// found, or `2` when a fatal process/parse error prevents the checks from
 /// running at all.
-#[must_use]
 pub fn cli(root: &Path) -> ExitCode {
     let declared = match declared_features(root) {
         Ok(d) => d,

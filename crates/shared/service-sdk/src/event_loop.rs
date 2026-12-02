@@ -949,12 +949,28 @@ mod tests {
             std::future::pending().await
         }
 
-        async fn on_service_event(
-            &mut self,
-            _event: Self::ServiceEvent,
-            _conn: &mut dyn ServiceTransport,
-        ) -> LoopResult<Option<LoopOutcome>> {
-            Ok(None)
+        // Hand-desugared `#[async_trait]` signature, not an `async fn`. The macro
+        // rebinds by-value arguments (`let event = event;`) before the body.
+        // rustc 1.100 and later reports code after a binding of the uninhabited
+        // `Infallible` as `unreachable_code`. A direct match on `event` stays
+        // reachable.
+        fn on_service_event<'life0, 'life1, 'async_trait>(
+            &'life0 mut self,
+            event: Self::ServiceEvent,
+            _conn: &'life1 mut dyn ServiceTransport,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = LoopResult<Option<LoopOutcome>>>
+                    + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            match event {}
         }
 
         async fn on_surface_action_request(

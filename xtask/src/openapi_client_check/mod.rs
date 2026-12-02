@@ -40,7 +40,6 @@ pub fn run(root: &Path) -> Result<Vec<Violation>, String> {
 }
 
 /// Subcommand entry point: run the check and map the outcome to an exit code.
-#[must_use]
 pub fn cli(root: &Path) -> ExitCode {
     match run(root) {
         Ok(v) if v.is_empty() => ExitCode::SUCCESS,

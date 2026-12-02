@@ -521,7 +521,7 @@ pub async fn totp_confirm(
 
         match build_session_tokens(&state, &session_svc, &user_row).await {
             Ok(auth_resp) => Some(auth_resp),
-            Err(err_resp) => return err_resp,
+            Err(err_resp) => return *err_resp,
         }
     } else {
         None
@@ -719,7 +719,7 @@ async fn build_session_tokens(
     state: &AppState,
     session_svc: &crate::extract::SessionSvc,
     user: &uptrakit_shared_db::entity::user::Model,
-) -> Result<uptrakit_web_api_types::auth::AuthResponse, Response> {
+) -> Result<uptrakit_web_api_types::auth::AuthResponse, Box<Response>> {
     use crate::auth::AuthMethod;
     use crate::routes::mfa::UserResponse;
     use uptrakit_web_api_types::SecretString;
@@ -735,10 +735,9 @@ async fn build_session_tokens(
                 "build_session_tokens: failed to create refresh token: {:?}",
                 e
             );
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -753,10 +752,9 @@ async fn build_session_tokens(
                 "build_session_tokens: failed to create access token: {:?}",
                 e
             );
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -776,7 +774,8 @@ async fn build_session_tokens(
                 return Err(error_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Internal server error",
-                ));
+                )
+                .into());
             }
         };
 

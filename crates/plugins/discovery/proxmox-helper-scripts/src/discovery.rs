@@ -848,10 +848,7 @@ fn slug_matches(key: &str, slug: &str) -> bool {
     }
     // c. Strip hyphens from slug, compare to key.
     let slug_no_hyphens = slug.replace('-', "");
-    if slug_no_hyphens.eq_ignore_ascii_case(key) {
-        return true;
-    }
-    false
+    slug_no_hyphens.eq_ignore_ascii_case(key)
 }
 
 /// Validate a GitHub `owner` or `repo` component: must be non-empty and must

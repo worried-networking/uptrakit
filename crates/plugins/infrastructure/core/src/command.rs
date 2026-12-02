@@ -106,7 +106,6 @@ pub async fn execute_and_capture(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use rootcause::prelude::*;
 
     use super::*;
 

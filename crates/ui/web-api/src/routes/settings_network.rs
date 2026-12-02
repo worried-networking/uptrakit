@@ -50,23 +50,25 @@ fn network_settings_audit_details(
 }
 
 struct NetworkSettingsUpdateError {
-    response: Response,
+    /// Boxed so `Result<_, NetworkSettingsUpdateError>` stays small
+    /// (`clippy::result_large_err`).
+    response: Box<Response>,
     outcome: uptrakit_audit_log::AuditOutcome,
     details: serde_json::Value,
 }
 
 impl NetworkSettingsUpdateError {
-    fn validation(details: serde_json::Value, response: Response) -> Self {
+    fn validation(details: serde_json::Value, response: impl Into<Box<Response>>) -> Self {
         Self {
-            response,
+            response: response.into(),
             outcome: uptrakit_audit_log::AuditOutcome::ValidationFailed,
             details,
         }
     }
 
-    fn failed(details: serde_json::Value, response: Response) -> Self {
+    fn failed(details: serde_json::Value, response: impl Into<Box<Response>>) -> Self {
         Self {
-            response,
+            response: response.into(),
             outcome: uptrakit_audit_log::AuditOutcome::Failed,
             details,
         }
@@ -80,12 +82,15 @@ async fn persist_setting(
     key: &'static str,
     value: serde_json::Value,
     setting_name: &str,
-) -> Result<(), Response> {
+) -> Result<(), Box<Response>> {
     upsert_global_setting_raw(db, key, value)
         .await
         .map_err(|e| {
             tracing::error!(error = ?e, setting_name = setting_name, "Failed to save setting");
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+            Box::new(error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error",
+            ))
         })
 }
 
@@ -232,7 +237,7 @@ pub async fn update_network_settings(
         // No DB-writing fields requested (only regenerate_cert, or nothing).
         return match update_network_settings_inner(state.db(), &state, req).await {
             Ok(resp) => resp,
-            Err(error) => error.response,
+            Err(error) => *error.response,
         };
     }
 
@@ -344,7 +349,7 @@ pub async fn update_network_settings(
             {
                 state.audit_emitter.emit_event(entry);
             }
-            error.response
+            *error.response
         }
     }
 }

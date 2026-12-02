@@ -53,11 +53,14 @@ impl EmbeddedTransport {
     }
 
     /// Send a service message to the controller-side processor.
+    ///
+    /// The `Result` boxes the `SendError` (which carries the undelivered
+    /// message back) to stay small (`clippy::result_large_err`).
     pub(crate) async fn send(
         &self,
         msg: ServiceMessage,
-    ) -> Result<(), mpsc::error::SendError<ServiceMessage>> {
-        self.tx.send(msg).await
+    ) -> Result<(), Box<mpsc::error::SendError<ServiceMessage>>> {
+        self.tx.send(msg).await.map_err(Box::new)
     }
 
     /// Receive the next controller message from the processor.

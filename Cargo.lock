@@ -7258,7 +7258,6 @@ dependencies = [
  "uptrakit-agent-runtime",
  "uptrakit-audit-log",
  "uptrakit-build-info",
- "uptrakit-directories",
  "uptrakit-service-sdk",
  "uptrakit-wire",
 ]
@@ -7279,7 +7278,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uptrakit-command",
- "uptrakit-directories",
  "uptrakit-plugin-infrastructure-core",
  "uptrakit-plugin-infrastructure-registry",
  "uptrakit-service-sdk",
@@ -7896,7 +7894,6 @@ version = "0.0.2"
 dependencies = [
  "rootcause",
  "sea-orm",
- "serde",
  "serde_json",
  "thiserror 2.0.20",
  "tracing",
@@ -8751,7 +8748,6 @@ dependencies = [
  "tracing",
  "uptrakit-audit-log",
  "uptrakit-crypto",
- "uptrakit-notification-delivery",
  "uptrakit-plugin-infrastructure-proxmox",
  "uptrakit-plugin-infrastructure-registry",
  "uptrakit-service-connections",

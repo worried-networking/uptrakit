@@ -25,7 +25,7 @@ use super::crud::reject_config_model_none_plugin_type;
 async fn load_active_agent_service_for_host(
     tenant_db: &TenantDb,
     host_id: Uuid,
-) -> Result<service::Model, Response> {
+) -> Result<service::Model, Box<Response>> {
     let links = match tenant_db
         .find_via_tenant_join::<service_host::Entity, service::Entity>(
             service_host::Relation::Service.def(),
@@ -37,19 +37,17 @@ async fn load_active_agent_service_for_host(
         Ok(l) => l,
         Err(e) => {
             tracing::error!("Failed to query service-host links: {e}");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
     let service_ids: Vec<Uuid> = links.into_iter().map(|link| link.service_id).collect();
     if service_ids.is_empty() {
-        return Err(error_response(
-            StatusCode::BAD_REQUEST,
-            "No agent connected to this host",
-        ));
+        return Err(
+            error_response(StatusCode::BAD_REQUEST, "No agent connected to this host").into(),
+        );
     }
 
     let agents = match Service::find()
@@ -62,10 +60,9 @@ async fn load_active_agent_service_for_host(
         Ok(agents) => agents,
         Err(e) => {
             tracing::error!("Failed to load services for host: {e}");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -82,15 +79,13 @@ async fn load_active_agent_service_for_host(
         });
 
     match agent {
-        Some(a) if a.status != service::ServiceStatus::Approved => Err(error_response(
-            StatusCode::BAD_REQUEST,
-            "Agent is not approved",
-        )),
+        Some(a) if a.status != service::ServiceStatus::Approved => {
+            Err(error_response(StatusCode::BAD_REQUEST, "Agent is not approved").into())
+        }
         Some(a) => Ok(a),
-        None => Err(error_response(
-            StatusCode::BAD_REQUEST,
-            "No agent connected to this host",
-        )),
+        None => {
+            Err(error_response(StatusCode::BAD_REQUEST, "No agent connected to this host").into())
+        }
     }
 }
 
@@ -243,7 +238,7 @@ pub async fn test_plugin_config(
 
     let service_id = match load_active_agent_service_for_host(&tenant_db, host_id).await {
         Ok(service) => service.id,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     // 8. Determine test kind.

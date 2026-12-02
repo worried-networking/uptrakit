@@ -22,7 +22,6 @@ use std::process::ExitCode;
 ///
 /// Exits with code `0` on success, `1` when coverage violations are found, or
 /// `2` when a fatal I/O or parse error prevents the analysis from running.
-#[must_use]
 pub fn cli(root: &Path) -> ExitCode {
     let catalog_path = root.join("crates/shared/audit-log/audit-catalog.toml");
     let action_type_path = root.join("crates/shared/audit-log/src/action_type.rs");

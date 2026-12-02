@@ -36,7 +36,6 @@ tracing     = { workspace = true }
 uuid        = { workspace = true }
 uptrakit-audit-log                      = { workspace = true, features = ["db"] }
 uptrakit-crypto                         = { workspace = true, features = ["sea-orm"] }
-uptrakit-notification-delivery          = { workspace = true }
 uptrakit-plugin-infrastructure-registry = { workspace = true, features = ["notifications", "notifications-webhook"] }
 uptrakit-service-connections            = { workspace = true }
 uptrakit-shared-db                      = { workspace = true }

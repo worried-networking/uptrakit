@@ -1309,8 +1309,8 @@ mod tests {
             fetch_releases: None,
             host_software_item_id: Some(uuid::Uuid::new_v4()),
         };
-        // std::slice::from_ref, not `&[a.clone()]` — clippy::cloned_ref_to_slice_refs
-        // is denied via clippy::all (new in the pinned 1.97.0 toolchain).
+        // Use std::slice::from_ref, not `&[a.clone()]`: clippy::all denies
+        // clippy::cloned_ref_to_slice_refs (new in the 1.97.0 toolchain).
         let results = super::timed_out_version_results(std::slice::from_ref(&a));
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].software_item_id, a.software_item_id);

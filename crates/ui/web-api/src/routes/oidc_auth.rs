@@ -84,7 +84,9 @@ struct ValidatedOidcCallback {
 /// available, the provider id resolved from the pending flow so audit emission
 /// can preserve target context.
 struct OidcStateValidationFailure {
-    response: Response,
+    /// Boxed so `Result<_, OidcStateValidationFailure>` stays small
+    /// (`clippy::result_large_err`).
+    response: Box<Response>,
     provider_id: Option<Uuid>,
 }
 
@@ -96,7 +98,7 @@ const ACTION_AUTH_OIDC_LINK: uptrakit_audit_log::RegisteredAuditAction =
 impl OidcStateValidationFailure {
     fn new(response: Response, provider_id: Option<Uuid>) -> Self {
         Self {
-            response,
+            response: Box::new(response),
             provider_id,
         }
     }
@@ -818,7 +820,7 @@ pub async fn oidc_callback(
                 &validation_failure.response,
                 None,
             );
-            return validation_failure.response;
+            return *validation_failure.response;
         }
     };
 
@@ -845,7 +847,7 @@ pub async fn oidc_callback(
                 &response,
                 None,
             );
-            return response;
+            return *response;
         }
     };
 
@@ -1086,7 +1088,7 @@ async fn execute_oidc_resolution(
             let (user_id, sync_outcome) =
                 match handle_linked_user(state, &txn, user_id, provider, additional_claims).await {
                     Ok(result) => result,
-                    Err(response) => return response,
+                    Err(response) => return *response,
                 };
             if let Err(e) = txn.commit().await {
                 tracing::error!(error = %e, "Failed to commit OIDC callback transaction");
@@ -1099,7 +1101,7 @@ async fn execute_oidc_resolution(
             let (user_id, first_user_registration, sync_outcome) =
                 match handle_new_user(state, &txn, user_id, provider, additional_claims).await {
                     Ok(result) => result,
-                    Err(response) => return response,
+                    Err(response) => return *response,
                 };
             if let Err(e) = txn.commit().await {
                 tracing::error!(error = %e, "Failed to commit OIDC callback transaction");
@@ -1369,18 +1371,24 @@ async fn handle_linked_user(
     user_id: Uuid,
     provider: &oidc_provider::Model,
     additional_claims: &serde_json::Value,
-) -> Result<(Uuid, RoleSyncOutcome), Response> {
+) -> Result<(Uuid, RoleSyncOutcome), Box<Response>> {
     // Defense-in-depth: verify user is still active before creating session
     match User::find_by_id(user_id).one(txn).await {
         Ok(Some(user)) if !user.is_active => {
-            return Err(Redirect::to("/login?error=account_deactivated").into_response());
+            return Err(Redirect::to("/login?error=account_deactivated")
+                .into_response()
+                .into());
         }
         Ok(None) => {
-            return Err(Redirect::to("/login?error=oidc_internal_error").into_response());
+            return Err(Redirect::to("/login?error=oidc_internal_error")
+                .into_response()
+                .into());
         }
         Err(e) => {
             tracing::error!(error = ?e, "failed to load user for OIDC login");
-            return Err(Redirect::to("/login?error=oidc_internal_error").into_response());
+            return Err(Redirect::to("/login?error=oidc_internal_error")
+                .into_response()
+                .into());
         }
         _ => {}
     }
@@ -1423,7 +1431,7 @@ async fn handle_new_user(
     user_id: Uuid,
     provider: &oidc_provider::Model,
     additional_claims: &serde_json::Value,
-) -> Result<(Uuid, Option<RegistrationSettings>, RoleSyncOutcome), Response> {
+) -> Result<(Uuid, Option<RegistrationSettings>, RoleSyncOutcome), Box<Response>> {
     // Atomically check if this is the first user (threshold 1 because the
     // user was just created by resolve_oidc_user) and handle owner role +
     // initial setup inside the same transaction. Clear the default role
@@ -1442,7 +1450,9 @@ async fn handle_new_user(
         Ok(reg) => reg,
         Err(e) => {
             tracing::error!(error = ?e, "Failed to handle first-user setup for OIDC registration");
-            return Err(Redirect::to("/login?error=oidc_internal_error").into_response());
+            return Err(Redirect::to("/login?error=oidc_internal_error")
+                .into_response()
+                .into());
         }
     };
     if first_user_registration.is_some() {
@@ -2353,7 +2363,7 @@ async fn exchange_code_for_claims(
     nonce: Nonce,
     redirect_url: RedirectUrl,
     allow_private_network_issuers: bool,
-) -> Result<ExtractedOidcClaims, Response> {
+) -> Result<ExtractedOidcClaims, Box<Response>> {
     let http_client = crate::oidc_http_client::OidcHttpClient::new(allow_private_network_issuers)
         .map_err(|e| {
         tracing::error!(error = %e, "Failed to build OIDC HTTP client");
@@ -2398,7 +2408,9 @@ async fn exchange_code_for_claims(
         .map(|n| n.to_string());
 
     if email.is_empty() {
-        return Err(Redirect::to("/login?error=oidc_no_email").into_response());
+        return Err(Redirect::to("/login?error=oidc_no_email")
+            .into_response()
+            .into());
     }
 
     let email: MaskedEmail = email.parse().map_err(|e| {

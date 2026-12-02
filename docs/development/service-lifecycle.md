@@ -99,6 +99,11 @@ human-readable `service_label`. See [ServiceProfile derivation](#serviceprofile-
 Each service declares an associated type representing events from its custom `select!` arm. Use `std::convert::Infallible` for services with no custom
 events (the SDK will call `std::future::pending()` and the arm will never fire).
 
+With `Infallible`, implement `on_service_event` as a plain `fn` with the hand-desugared `#[async_trait]` signature (see the
+example below), not as an `async fn`. The macro rebinds each by-value argument (`let event = event;`) before the body.
+rustc 1.100 and later reports the code after a binding of an uninhabited value as `unreachable_code`. The workspace denies
+that lint.
+
 ### Callbacks
 
 #### `on_connected`
@@ -283,6 +288,8 @@ The SDK provides shared initialization and error-handling functions to reduce bo
 
 ```rust
 use std::collections::BTreeSet;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 use async_trait::async_trait;
 use uptrakit_internal_wire::{Capability, ControllerMessage, DisconnectingPayload, ServiceMessage};
@@ -327,11 +334,17 @@ impl ServiceHandler for MyHandler {
         std::future::pending().await
     }
 
-    async fn on_service_event(
-        &mut self,
+    // Not `async fn`: see "`ServiceEvent` associated type" above.
+    fn on_service_event<'life0, 'life1, 'async_trait>(
+        &'life0 mut self,
         event: Self::ServiceEvent,
-        _conn: &mut ControllerConnection,
-    ) -> LoopResult<Option<LoopOutcome>> {
+        _conn: &'life1 mut ControllerConnection,
+    ) -> Pin<Box<dyn Future<Output = LoopResult<Option<LoopOutcome>>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
         match event {} // Infallible
     }
 

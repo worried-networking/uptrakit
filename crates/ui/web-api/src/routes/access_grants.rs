@@ -710,18 +710,23 @@ pub(crate) fn lockout_denial_response(
 /// re-triggers the caller's fine check.
 ///
 /// Fails closed. On `Err` the caller must roll back (drop the txn) and
-/// return the carried 500 — a corrupt grant row for an added role could
-/// hide exactly the system-plane authority this classification exists to
-/// see. `handler` names the calling handler in the log line only.
+/// return the carried 500, boxed to keep the `Result` small. A corrupt
+/// grant row for an added role could hide exactly the system-plane
+/// authority this classification exists to see. `handler` names the
+/// calling handler in the log line only.
 pub(crate) async fn added_roles_reach_system_plane(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
     requested_role_ids: &[Uuid],
     handler: &'static str,
-) -> std::result::Result<bool, Response> {
-    let internal_error =
-        || error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
+) -> std::result::Result<bool, Box<Response>> {
+    let internal_error = || {
+        Box::new(error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal server error",
+        ))
+    };
 
     let current_role_ids: BTreeSet<Uuid> = match UserRole::find()
         .filter(user_role::Column::TenantId.eq(tenant_id))

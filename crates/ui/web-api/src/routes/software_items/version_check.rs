@@ -292,7 +292,7 @@ async fn classify_role_assignments(
         Option<uptrakit_wire::PluginAssignment>,
         Option<uptrakit_wire::PluginAssignment>,
     ),
-    Response,
+    Box<Response>,
 > {
     let mut detect_version: Option<uptrakit_wire::PluginAssignment> = None;
     let mut fetch_releases: Option<uptrakit_wire::PluginAssignment> = None;
@@ -425,7 +425,7 @@ pub async fn check_versions(
                     "reason_code": reason_code,
                 }),
             );
-            return resp;
+            return *resp;
         }
     };
 
@@ -593,7 +593,7 @@ pub async fn check_versions_host(
     let (controller_fetch_jobs, detect_version, fetch_releases) =
         match classify_role_assignments(&tenant_db, &role_plugins, host_id, item_id).await {
             Ok(result) => result,
-            Err(resp) => return resp,
+            Err(resp) => return *resp,
         };
 
     // Phase 8a: run controller-side fetch_releases (e.g. GitHub, Docker).

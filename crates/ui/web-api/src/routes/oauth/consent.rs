@@ -89,7 +89,7 @@ pub async fn consent_details(
             .await
         {
             Ok(v) => v,
-            Err(r) => return r,
+            Err(r) => return *r,
         };
 
     let row = match oauth_authorization_request::Entity::find_by_id(request_id)
@@ -215,7 +215,7 @@ pub async fn approve_consent(
             .await
         {
             Ok(v) => v,
-            Err(r) => return r,
+            Err(r) => return *r,
         };
 
     let preflight = match oauth_authorization_request::Entity::find_by_id(request_id)
@@ -356,7 +356,7 @@ pub async fn deny_consent(
             .await
         {
             Ok(v) => v,
-            Err(r) => return r,
+            Err(r) => return *r,
         };
 
     let ar_svc =

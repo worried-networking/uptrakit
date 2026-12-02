@@ -83,7 +83,7 @@ pub(crate) async fn build_full_session(
     state: &AppState,
     session_svc: &SessionSvc,
     user: &uptrakit_shared_db::entity::user::Model,
-) -> Result<Response, Response> {
+) -> Result<Response, Box<Response>> {
     let refresh_token = match session_svc
         .create_refresh_token(user.id, AuthMethod::Password, None, None)
         .await
@@ -91,10 +91,9 @@ pub(crate) async fn build_full_session(
         Ok(token) => token,
         Err(e) => {
             tracing::error!("Failed to create refresh token after MFA: {:?}", e);
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -106,10 +105,9 @@ pub(crate) async fn build_full_session(
         Ok(token) => token,
         Err(e) => {
             tracing::error!("Failed to create access token after MFA: {:?}", e);
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal server error",
-            ));
+            return Err(
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into(),
+            );
         }
     };
 
@@ -135,7 +133,8 @@ pub(crate) async fn build_full_session(
                 return Err(error_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Internal server error",
-                ));
+                )
+                .into());
             }
         };
 
@@ -497,7 +496,7 @@ pub async fn mfa_verify(
     // Build and return the full session.
     match build_full_session(&state, &session_svc, &user).await {
         Ok(response) => response,
-        Err(error_resp) => error_resp,
+        Err(error_resp) => *error_resp,
     }
 }
 

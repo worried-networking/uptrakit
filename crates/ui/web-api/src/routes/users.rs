@@ -368,7 +368,7 @@ pub async fn update_user_roles(
         Ok(v) => v,
         Err(denied) => {
             drop(txn);
-            return denied;
+            return *denied;
         }
     };
     if reaches_system_plane {
