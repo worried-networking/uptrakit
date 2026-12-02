@@ -183,7 +183,6 @@ uptrakit-plugin-discovery-uptrakit-self-update = { path = "crates/plugins/discov
 # External deps used by a single crate — declared here so all versions are pinned in one place
 russh = { version = "0.65" }
 russh-sftp = { version = "4" }
-ssh-key = { version = "0.6", default-features = false }
 # tower-http stays at 0.6 (latest: 0.7.0) — reqwest 0.13.4 (latest) requires tower-http ^0.6.8;
 # bumping would fork the graph into two tower-http versions for no gain
 tower-http = { version = "0.6", default-features = false }
