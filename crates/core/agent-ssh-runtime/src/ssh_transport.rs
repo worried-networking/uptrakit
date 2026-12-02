@@ -1602,7 +1602,7 @@ mod tests {
         assert_eq!(fp.as_deref(), Some(expected_fp.as_str()));
     }
 
-    /// russh 0.63 distinguishes a server-presented certificate from a raw
+    /// russh 0.63 and later distinguishes a server-presented certificate from a raw
     /// public key. `BootstrapHandler` implements fingerprint-only trust (TOFU
     /// or a pinned expected fingerprint) with no certificate-authority
     /// semantics, so a certificate must be rejected outright — even under
