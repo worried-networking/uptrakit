@@ -9,10 +9,10 @@ version = "0.0.4"
 
 [features]
 default = ["db-sqlite", "oidc", "zeroconf", "interactive", "notifications-all", "embedded-scheduler", "embedded-mqtt", "embedded-frontend", "reset-data", "dashboard-icons", "mcp"]
-embedded-scheduler = ["dep:uptrakit-scheduler-runtime"]
-embedded-agent = ["dep:uptrakit-agent-core", "dep:uptrakit-agent-runtime"]
-embedded-ssh-agent = ["dep:uptrakit-agent-core", "dep:uptrakit-agent-ssh-runtime", "dep:uptrakit-service-sdk", "uptrakit-agent-ssh-runtime/service-migrations"]
-embedded-mqtt = ["dep:uptrakit-mqtt-runtime", "dep:uptrakit-service-sdk"]
+embedded-scheduler = ["dep:uptrakit-scheduler-runtime", "dep:uptrakit-service-platform"]
+embedded-agent = ["dep:uptrakit-agent-core", "dep:uptrakit-agent-runtime", "dep:uptrakit-service-platform"]
+embedded-ssh-agent = ["dep:uptrakit-agent-core", "dep:uptrakit-agent-ssh-runtime", "dep:uptrakit-service-sdk", "dep:uptrakit-service-platform", "uptrakit-agent-ssh-runtime/service-migrations"]
+embedded-mqtt = ["dep:uptrakit-mqtt-runtime", "dep:uptrakit-service-sdk", "dep:uptrakit-service-platform"]
 zeroconf = ["dep:mdns-sd", "dep:uptrakit-zeroconf"]
 oidc = ["uptrakit-web-api/oidc", "uptrakit-scheduler-runtime?/oidc"]
 swagger-ui = ["uptrakit-web-api/swagger-ui"]
@@ -94,7 +94,7 @@ uptrakit-agent-core = { workspace = true, optional = true }
 uptrakit-agent-runtime = { workspace = true, optional = true }
 uptrakit-agent-ssh-runtime = { workspace = true, optional = true }
 uptrakit-mqtt-runtime = { workspace = true, optional = true }
-uptrakit-service-platform = { workspace = true }
+uptrakit-service-platform = { workspace = true, optional = true }
 uptrakit-service-sdk = { workspace = true, optional = true }
 
 tracing-journald = { workspace = true, optional = true }
@@ -110,6 +110,9 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"
 tempfile = { workspace = true }
 sea-orm = { workspace = true, features = ["mock"] }
 toml = { workspace = true }
+# Optional in [dependencies] (only embedded-* features use it); the `cfg(test)` yield-policy
+# matcher and its tests need it in every test build, including the minimal feature set.
+uptrakit-service-platform = { workspace = true }
 
 [[test]]
 name = "rotation_claim"
