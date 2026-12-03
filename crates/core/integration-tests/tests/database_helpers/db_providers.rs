@@ -40,12 +40,24 @@ pub(crate) async fn setup_postgres() -> (
     DatabaseConnection,
     Option<Arc<dyn std::any::Any + Send + Sync>>,
 ) {
-    use testcontainers::ImageExt;
+    use testcontainers::core::{IntoContainerPort, WaitFor};
     use testcontainers::runners::AsyncRunner;
-    use testcontainers_modules::postgres::Postgres;
+    use testcontainers::{GenericImage, ImageExt};
 
-    let container = Postgres::default()
-        .with_tag("17-alpine")
+    // Same settings as the former `testcontainers-modules` Postgres module:
+    // db, user and password are `postgres`, and `fsync=off` for speed.
+    // Wait for the ready message on stderr and on stdout. The temporary
+    // initdb server also prints it, and one wait can match before the final
+    // server starts.
+    const READY: &str = "database system is ready to accept connections";
+    let container = GenericImage::new("postgres", "17-alpine")
+        .with_exposed_port(5432.tcp())
+        .with_wait_for(WaitFor::message_on_stderr(READY))
+        .with_wait_for(WaitFor::message_on_stdout(READY))
+        .with_env_var("POSTGRES_DB", "postgres")
+        .with_env_var("POSTGRES_USER", "postgres")
+        .with_env_var("POSTGRES_PASSWORD", "postgres")
+        .with_cmd(["-c", "fsync=off"])
         .start()
         .await
         .expect("start PostgreSQL container");

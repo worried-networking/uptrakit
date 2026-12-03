@@ -395,9 +395,9 @@ full REST API against both supported database backends: SQLite and PostgreSQL.
 ### Architecture
 
 A `TestHarness` builds a fully wired `AppState` + Axum router per backend, mirroring the
-in-crate `TestApp` but running from an external crate. PostgreSQL containers are managed by
-`testcontainers-modules` — one shared container per process, with a fresh `test_{uuid}`
-database per test for isolation.
+in-crate `TestApp` but running from an external crate. A `testcontainers` `GenericImage`
+(`postgres:17-alpine`) supplies PostgreSQL: one shared container per process, with a fresh
+`test_{uuid}` database per test for isolation.
 
 ```text
 crates/core/integration-tests/tests/

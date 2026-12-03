@@ -319,8 +319,8 @@ skip = [
     # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.22 and sqlx-sqlite 0.9
     { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.22 and sqlx-sqlite 0.9" },
 
-    # base64: 0.22.1 via axum/reqwest/sqlx, 0.23.1 via ureq 3.4 (bollard test stack)
-    { crate = "base64@0.22.1", reason = "pulled by axum, reqwest, sqlx; newer 0.23.x used by ureq 3.4 (bollard-buildkit-proto)" },
+    # base64: 0.22.1 via axum/headers/async-nats/sqlx/openidconnect, 0.23.1 via reqwest 0.13/jsonwebtoken 12/rmcp and the workspace
+    { crate = "base64@0.22.1", reason = "pulled by axum, headers, async-nats, sqlx, tonic, oauth2/openidconnect, bollard; newer 0.23.x used by reqwest 0.13, hyper-util, jsonwebtoken 12, rmcp and the workspace" },
 
     # darling: 0.20.x via sea-query-derive, 0.24.x via rmcp-macros and serde_with_macros.
     # Both are proc-macro build dependencies with no runtime binary impact.
@@ -343,9 +343,9 @@ skip = [
     # num-bigint: 0.4 via der-parser 10 (x509-parser → rcgen, dev) and num 0.4.3 (bollard); 0.5 via russh
     { crate = "num-bigint@0.4.8", reason = "der-parser 10 / num 0.4.3; num-bigint 0.5 (russh) replaces russh's former vendored internal-russh-num-bigint 0.5, so no new compiled copy" },
 
-    # rand: 0.8.x via openidconnect/rsa, 0.9.x via bollard/tungstenite, 0.10.x is the workspace pin
+    # rand: 0.8.x via openidconnect/rsa, 0.9.x via tungstenite, 0.10.x is the workspace pin
     { crate = "rand@0.8.8", reason = "pulled by openidconnect/rsa; newer 0.9.x used by tungstenite, uptrakit" },
-    { crate = "rand@0.9.5", reason = "pulled by bollard 0.20.2 and tungstenite 0.29; the workspace itself pins rand 0.10. bollard 0.21 uses rand 0.10 but testcontainers-modules 0.15 requires testcontainers ^0.27, which pins bollard ^0.20" },
+    { crate = "rand@0.9.5", reason = "pulled by tungstenite 0.29 (tokio-tungstenite, via axum and the workspace); the workspace itself pins rand 0.10" },
     { crate = "rand_chacha@0.3.1", reason = "pulled by rand 0.8; newer 0.9.x used by rand 0.9" },
     { crate = "rand_core@0.6.4", reason = "pulled by crypto crates (openidconnect); newer 0.9.x used by rand 0.9" },
 
@@ -364,13 +364,13 @@ skip = [
     { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect) and jsonwebtoken 11; newer 3.x-rc used by russh 0.65 crypto" },
 
     # getrandom: 0.3 via rand_core 0.9 (rand 0.9), 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
-    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via bollard 0.20 and tungstenite 0.29); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
+    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via tungstenite 0.29); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
 
     # r-efi: 5.3.0 via getrandom 0.3.4 (rand_core 0.9), 6.x via getrandom 0.4
     { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (rand_core 0.9 / rand 0.9); newer 6.x used by getrandom 0.4" },
 
-    # rand_core: 0.9 via rand 0.9 (bollard/tungstenite), 0.10 via the workspace rand 0.10 pin
-    { crate = "rand_core@0.9.5", reason = "pulled by rand 0.9 (bollard, tungstenite); the workspace rand 0.10 pin uses rand_core 0.10" },
+    # rand_core: 0.9 via rand 0.9 (tungstenite), 0.10 via the workspace rand 0.10 pin
+    { crate = "rand_core@0.9.5", reason = "pulled by rand 0.9 (tungstenite); the workspace rand 0.10 pin uses rand_core 0.10" },
 
     # RustCrypto stack duplicates: older stable versions pulled by openidconnect/ecdsa/elliptic-curve;
     # newer stable/RC versions pulled by russh 0.65 crypto stack. Will resolve when upstream crates converge.

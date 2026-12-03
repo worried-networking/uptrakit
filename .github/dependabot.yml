@@ -34,7 +34,6 @@ updates:
           - "axum-server"
           - "reqwest"
           - "testcontainers"
-          - "testcontainers-modules"
           - "openidconnect"
       async-runtime:
         patterns:

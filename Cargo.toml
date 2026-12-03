@@ -56,7 +56,7 @@ sea-orm-migration = { version = "2.0", default-features = false, features = ["ru
 url = "2"
 uuid = { version = "1" }
 # rand 0.10 is already in the graph via async-nats 0.53, russh 0.65 and sqlx-postgres 0.9, so the
-# workspace pin tracks it rather than adding a duplicate. rand 0.9 remains for bollard/tungstenite
+# workspace pin tracks it rather than adding a duplicate. rand 0.9 remains for tungstenite
 # and rand 0.8 for openidconnect. Neither is reachable from first-party code.
 rand = "0.10"
 totp-rs = { version = "6", features = ["gen_secret", "otpauth"] }
@@ -90,12 +90,10 @@ tokio-util = "0.7"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 async-stream = "0.3"
 async-trait = "0.1"
-# bollard held at 0.20 (latest: 0.21.1). The blocker is testcontainers-modules, not testcontainers:
-# testcontainers-modules 0.15.0 (latest) requires testcontainers ^0.27.0, and testcontainers 0.28.0
-# requires bollard ^0.21.0 — so the dev stack cannot reach bollard 0.21 until modules accepts
-# testcontainers 0.28. Bumping the docker plugin alone would fork the graph into prod-0.21/dev-0.20.
-# Revisit when testcontainers-modules ships a release accepting testcontainers 0.28.
-bollard = { version = "0.20", default-features = false, features = ["http", "pipe"] }
+# bollard stays at 0.21 (latest: 0.22) because testcontainers 0.28 (dev stack) requires
+# bollard ^0.21.0. A newer bollard in the docker plugin would put two bollard versions in the
+# graph. Revisit when testcontainers accepts a newer bollard.
+bollard = { version = "0.21", default-features = false, features = ["http", "pipe"] }
 tempfile = "3"
 cargo_metadata = "0.23.1"
 # tokio-tungstenite stays at 0.29 (latest: 0.30.0) — axum 0.8.9 (latest) requires ^0.29.0;
@@ -205,12 +203,9 @@ utoipa-swagger-ui = { version = "10.0.2", default-features = false }
 http-body-util = "0.1"
 sqlx = { version = "0.9", default-features = false, features = ["tls-rustls-aws-lc-rs"] }
 directories = "6"
-# testcontainers stays at 0.27 (latest: 0.28.0) — testcontainers-modules 0.15.0 (latest) requires
-# testcontainers ^0.27.0. This pin is what keeps bollard at 0.20; see the bollard comment above.
-testcontainers = { version = "0.27", default-features = false, features = ["aws-lc-rs"] }
+testcontainers = { version = "0.28", default-features = false, features = ["aws-lc-rs"] }
 tracing-test = { version = "0.2", default-features = false }
 trybuild = "1"
-testcontainers-modules = { version = "0.15", default-features = false, features = ["aws-lc-rs", "postgres"] }
 paste = "1"
 httpmock = "0.9"
 tame-index = "0.28"
