@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Box, Trash2 } from '@lucide/svelte';
+import { Box, Trash } from '@lucide/svelte';
 import { ICONS, resolveIcon } from './icons';
 
 describe('resolveIcon', () => {
@@ -16,7 +16,7 @@ describe('resolveIcon', () => {
 	it('resolves a known kebab-case icon name', () => {
 		const result = resolveIcon('trash-2');
 		expect(result.ok).toBe(true);
-		expect(result.component).toBe(Trash2);
+		expect(result.component).toBe(Trash);
 		expect(consoleErrorSpy).not.toHaveBeenCalled();
 	});
 

@@ -56,8 +56,10 @@
 					variant={action.variant ?? (action.destructive ? 'danger' : 'primary')}
 					size="sm"
 					loading={action.loading}
-					onclick={() => onaction(action.id)}>{action.label}</Button
+					onclick={() => onaction(action.id)}
 				>
+					{action.label}
+				</Button>
 			{/each}
 			<Button variant="secondary" size="sm" onclick={oncancel}>Deselect all</Button>
 		</div>

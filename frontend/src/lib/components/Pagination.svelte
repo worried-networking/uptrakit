@@ -81,8 +81,10 @@
 				class="h-8 min-h-8 px-3 text-table-body"
 				leadingIcon={prevIcon}
 				disabled={currentPage <= 1}
-				onclick={() => onPageChange(currentPage - 1)}>Previous</Button
+				onclick={() => onPageChange(currentPage - 1)}
 			>
+				Previous
+			</Button>
 			{#each pages as p, idx (p ?? `ellipsis-${idx}`)}
 				{#if p === null}
 					<span class="px-1 text-table-body text-[var(--text-secondary)]">&hellip;</span>
@@ -92,8 +94,10 @@
 						size="sm"
 						class="h-8 min-h-8 min-w-8 px-2.5 text-table-body"
 						ariaCurrent={p === currentPage ? 'page' : undefined}
-						onclick={() => onPageChange(p)}>{p}</Button
+						onclick={() => onPageChange(p)}
 					>
+						{p}
+					</Button>
 				{/if}
 			{/each}
 			<Button
@@ -102,8 +106,10 @@
 				class="h-8 min-h-8 px-3 text-table-body"
 				trailingIcon={nextIcon}
 				disabled={currentPage >= totalPages}
-				onclick={() => onPageChange(currentPage + 1)}>Next</Button
+				onclick={() => onPageChange(currentPage + 1)}
 			>
+				Next
+			</Button>
 		</nav>
 	</div>
 {/if}

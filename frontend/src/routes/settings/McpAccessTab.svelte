@@ -229,8 +229,10 @@
 									size="sm"
 									onclick={() => {
 										detailClient = client;
-									}}>View details</Button
+									}}
 								>
+									View details
+								</Button>
 								{#if !client.trusted_at && !client.revoked_at}
 									<Button
 										variant="secondary"

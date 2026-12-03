@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { CheckCircle } from '@lucide/svelte';
+	import { CircleCheckBig } from '@lucide/svelte';
 	import { Callout } from '$lib/components/ui';
 	import PublicEntryShell from '$lib/components/ui/PublicEntryShell.svelte';
 	import ConsentPrompt from '$lib/components/ConsentPrompt.svelte';
@@ -94,7 +94,7 @@
 			<ul class="space-y-1">
 				{#each details.scopes as scope (scope)}
 					<li class="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
-						<CheckCircle size={14} class="mt-0.5 shrink-0 text-[var(--color-success)]" aria-hidden="true" />
+						<CircleCheckBig size={14} class="mt-0.5 shrink-0 text-[var(--color-success)]" aria-hidden="true" />
 						{scopeDescription(scope)}
 					</li>
 				{/each}

@@ -31,7 +31,7 @@
 	import ToastNotifications from '$lib/components/ToastNotifications.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import {
-		History,
+		RotateCcwClock,
 		HardDrive,
 		House,
 		LogOut,
@@ -209,7 +209,7 @@
 			href: '/history',
 			label: 'History',
 			priority: 800,
-			icon: History,
+			icon: RotateCcwClock,
 			permission: Actions.SOFTWARE_READ
 		},
 		{
@@ -540,8 +540,10 @@
 							<Button
 								variant="danger"
 								size="sm"
-								href="/login?redirect={encodeURIComponent(page.url.pathname + page.url.search)}">Log in</Button
+								href="/login?redirect={encodeURIComponent(page.url.pathname + page.url.search)}"
 							>
+								Log in
+							</Button>
 							<Button variant="ghost" size="sm" onclick={() => setSessionExpired(false)}>Dismiss</Button>
 						</div>
 					</Callout>

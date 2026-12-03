@@ -63,9 +63,9 @@
 			</div>
 			<div class="flex items-center gap-2" data-testid="checkbox-cell-disabled-checked">
 				<Checkbox id="preview-checkbox-disabled-checked" checked={true} disabled />
-				<label class="text-sm text-[var(--text-primary)]" for="preview-checkbox-disabled-checked"
-					>Disabled checked</label
-				>
+				<label class="text-sm text-[var(--text-primary)]" for="preview-checkbox-disabled-checked">
+					Disabled checked
+				</label>
 			</div>
 		</div>
 	</section>

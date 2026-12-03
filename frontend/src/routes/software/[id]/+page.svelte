@@ -933,8 +933,9 @@
 							{:else}
 								<span
 									class="text-[1.25rem] {item.featured ? 'text-[var(--color-warning)]' : 'text-[var(--text-muted)]'}"
-									>{item.featured ? '★' : '☆'}</span
 								>
+									{item.featured ? '★' : '☆'}
+								</span>
 							{/if}
 							{#if item.plugins.length > 0}
 								<span class="text-sm text-[var(--text-muted)]">{item.plugins.join(', ')}</span>
@@ -943,9 +944,9 @@
 						<div class="mt-2 space-y-1 text-sm text-[var(--text-muted)]">
 							{#if item.latest_version}
 								<p>
-									Latest version: <span class="font-medium text-[var(--text-primary)]" title={item.latest_version}
-										>{formatVersion(item.latest_version)}</span
-									>
+									Latest version: <span class="font-medium text-[var(--text-primary)]" title={item.latest_version}>
+										{formatVersion(item.latest_version)}
+									</span>
 								</p>
 							{/if}
 							<p>Last checked: {formatDate(item.last_checked_at)}</p>
@@ -995,8 +996,10 @@
 							<tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-raised)] text-[var(--text-secondary)]">
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									scope="col">Hostname</th
+									scope="col"
 								>
+									Hostname
+								</th>
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
 									scope="col"
@@ -1011,8 +1014,10 @@
 								</th>
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									scope="col">Status</th
+									scope="col"
 								>
+									Status
+								</th>
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
 									scope="col"
@@ -1034,8 +1039,9 @@
 								class:bg-[var(--bg-subtle)]={_index % 2 === 0}
 							>
 								<td class="table-cell-pad text-[var(--text-primary)]">
-									<a href="/hosts/{host.host_id}" class="hover:underline font-medium">{host.hostname}</a
-									>{#if host.qualifier}<StatusBadge tone="info" label={host.qualifier} />{/if}
+									<a href="/hosts/{host.host_id}" class="hover:underline font-medium">
+										{host.hostname}
+									</a>{#if host.qualifier}<StatusBadge tone="info" label={host.qualifier} />{/if}
 									{#if host.friendly_name && host.friendly_name !== host.hostname}
 										<span class="block text-xs text-[var(--text-muted)]">{host.friendly_name}</span>
 									{/if}
@@ -1044,8 +1050,8 @@
 											{#each groupHostPlugins(host.plugins) as group (group.name)}
 												<div class="text-xs text-[var(--text-muted)]">
 													<span class="font-medium">{group.name}</span><span class="opacity-60">
-														· {group.roles.join(' · ')}</span
-													>
+														· {group.roles.join(' · ')}
+													</span>
 												</div>
 											{/each}
 										</div>
@@ -1056,22 +1062,25 @@
 								<td
 									class="table-cell-pad whitespace-nowrap text-[var(--text-primary)]"
 									title={host.installed_version ?? undefined}
-									>{formatVersion(resolveDisplayVersion(host.installed_version, host.installed_display_version))}</td
 								>
+									{formatVersion(resolveDisplayVersion(host.installed_version, host.installed_display_version))}
+								</td>
 								<td class="table-cell-pad whitespace-nowrap text-[var(--text-primary)]">
-									<span title={host.latest_version ?? item?.latest_version ?? undefined}
-										>{formatVersion(
+									<span title={host.latest_version ?? item?.latest_version ?? undefined}>
+										{formatVersion(
 											resolveDisplayVersion(
 												host.latest_version ?? item?.latest_version,
 												getReleaseMeta(host)?.display_version
 											)
-										)}</span
-									>
+										)}
+									</span>
 									{#if getReleaseMeta(host)}
 										<button
 											class="mt-0.5 block text-xs text-[var(--accent)] hover:underline"
-											onclick={() => openReleaseNotesModal(host)}>Release notes ↗</button
+											onclick={() => openReleaseNotesModal(host)}
 										>
+											Release notes ↗
+										</button>
 									{/if}
 									{#if getReleaseMeta(host)?.attestation_status === 'Verified'}
 										<span class="mt-0.5 block" title="GitHub Actions attestation verified">
@@ -1125,9 +1134,9 @@
 										<StatusBadge tone={versionStatusTone(host)} label={versionStatusLabel(host)} />
 									{/if}
 								</td>
-								<td class="table-cell-pad whitespace-nowrap text-sm text-[var(--text-muted)]"
-									>{formatDate(host.installed_version_detected_at)}</td
-								>
+								<td class="table-cell-pad whitespace-nowrap text-sm text-[var(--text-muted)]">
+									{formatDate(host.installed_version_detected_at)}
+								</td>
 								{#if canManage}
 									<td class="table-cell-pad">
 										<div class="actions-menu">
@@ -1138,8 +1147,10 @@
 												onclick={(e) => {
 													e.stopPropagation();
 													toggleMenu(host.id, e.currentTarget);
-												}}>&#8943;</Button
+												}}
 											>
+												&#8943;
+											</Button>
 										</div>
 									</td>
 								{/if}
@@ -1248,15 +1259,17 @@
 						href={meta.release_url}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="text-[var(--accent)] hover:underline">View release page ↗</a
+						class="text-[var(--accent)] hover:underline"
 					>
+						View release page ↗
+					</a>
 				</p>
 			{/if}
 			{#if meta?.release_notes}
 				<details class="text-sm">
-					<summary class="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-						>Release notes</summary
-					>
+					<summary class="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+						Release notes
+					</summary>
 					<div class="mt-2 max-h-48 overflow-y-auto">
 						<ReleaseNotes content={meta.release_notes} compact />
 					</div>
@@ -1301,8 +1314,10 @@
 					href={releaseNotesModal.meta.release_url}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="shrink-0">View on GitHub ↗</Button
+					class="shrink-0"
 				>
+					View on GitHub ↗
+				</Button>
 			{/if}
 		</div>
 
@@ -1425,8 +1440,10 @@
 				variant="primary"
 				loading={updateAllTriggering}
 				disabled={updateAllSelectedHostIds.size === 0}
-				onclick={executeUpdateAll}>Update {updateAllSelectedHostIds.size} host(s)</Button
+				onclick={executeUpdateAll}
 			>
+				Update {updateAllSelectedHostIds.size} host(s)
+			</Button>
 		{/snippet}
 	</ModalShell>
 {/if}

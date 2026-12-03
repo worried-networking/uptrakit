@@ -8,7 +8,7 @@ import {
 	FileText,
 	Globe,
 	HardDrive,
-	History,
+	RotateCcwClock,
 	Layers,
 	Link,
 	Package,
@@ -23,8 +23,8 @@ import {
 	Shield,
 	Tag,
 	Tags,
-	Trash2,
-	Unlink,
+	Trash,
+	LinkBroken,
 	Wrench
 } from '@lucide/svelte';
 
@@ -39,7 +39,7 @@ export const ICONS: Record<string, IconComponent> = {
 	'file-text': FileText,
 	globe: Globe,
 	'hard-drive': HardDrive,
-	history: History,
+	history: RotateCcwClock,
 	layers: Layers,
 	link: Link,
 	package: Package,
@@ -54,8 +54,8 @@ export const ICONS: Record<string, IconComponent> = {
 	shield: Shield,
 	tag: Tag,
 	tags: Tags,
-	'trash-2': Trash2,
-	unlink: Unlink,
+	'trash-2': Trash,
+	unlink: LinkBroken,
 	wrench: Wrench
 };
 

@@ -800,9 +800,9 @@
 										{#each roleFields as field (field.key)}
 											{#if isStdOverrideFieldVisible(field, role)}
 												<div>
-													<label for="ovr-{role}-{field.key}" class="mb-1 block text-xs font-medium"
-														>{field.label}</label
-													>
+													<label for="ovr-{role}-{field.key}" class="mb-1 block text-xs font-medium">
+														{field.label}
+													</label>
 													{#if field.field_type === 'textarea'}
 														<Textarea
 															id="ovr-{role}-{field.key}"
@@ -857,8 +857,10 @@
 												standardStates[role].config_override_text =
 													Object.keys(obj).length > 0 ? JSON.stringify(obj, null, 2) : '';
 												standardStates[role].overrideShowJson = true;
-											}}>Edit as JSON</Button
+											}}
 										>
+											Edit as JSON
+										</Button>
 									</div>
 								{:else if hasFormFields && standardStates[role].overrideShowJson}
 									<div class="mt-2 space-y-1">
@@ -893,8 +895,10 @@
 												} catch {
 													showError('Config must be valid JSON to switch back to form view.');
 												}
-											}}>Back to Form</Button
+											}}
 										>
+											Back to Form
+										</Button>
 									</div>
 								{:else}
 									<!-- No form fields: plain JSON textarea -->
@@ -935,9 +939,9 @@
 											{#each roleFields as field (field.key)}
 												{#if isStdOverrideFieldVisible(field, role)}
 													<div>
-														<label for="ovr-{role}-{field.key}" class="mb-1 block text-xs font-medium"
-															>{field.label}</label
-														>
+														<label for="ovr-{role}-{field.key}" class="mb-1 block text-xs font-medium">
+															{field.label}
+														</label>
 														{#if field.field_type === 'textarea'}
 															<Textarea
 																id="ovr-{role}-{field.key}"
@@ -995,8 +999,10 @@
 													standardStates[role].config_override_text =
 														Object.keys(obj).length > 0 ? JSON.stringify(obj, null, 2) : '';
 													standardStates[role].overrideShowJson = true;
-												}}>Advanced: Edit as JSON</Button
+												}}
 											>
+												Advanced: Edit as JSON
+											</Button>
 										</div>
 									{:else if hasFormFields && standardStates[role].overrideShowJson}
 										<div class="mt-2 space-y-1">
@@ -1033,8 +1039,10 @@
 													} catch {
 														showError('Config must be valid JSON to switch back to form view.');
 													}
-												}}>Back to Form</Button
+												}}
 											>
+												Back to Form
+											</Button>
 										</div>
 									{:else}
 										<div class="mt-2 space-y-1">
@@ -1070,9 +1078,9 @@
 								<StatusBadge tone="info" label="{ROLE_LABELS[hookRole]}s" />
 								<span class="text-xs text-[var(--text-muted)] leading-5">{ROLE_DESCRIPTIONS[hookRole]}</span>
 							</div>
-							<Button variant="primary" size="sm" class="shrink-0" type="button" onclick={() => addHook(hookRole)}
-								>+ Add</Button
-							>
+							<Button variant="primary" size="sm" class="shrink-0" type="button" onclick={() => addHook(hookRole)}>
+								+ Add
+							</Button>
 						</div>
 
 						{#if hookLists[hookRole].length === 0}
@@ -1093,8 +1101,10 @@
 												variant="danger"
 												size="sm"
 												type="button"
-												onclick={() => requestHookRemoval(hookRole, entry.localKey)}>Remove</Button
+												onclick={() => requestHookRemoval(hookRole, entry.localKey)}
 											>
+												Remove
+											</Button>
 										</div>
 
 										<!-- Plugin Config (saved + inline in one select) -->
@@ -1120,8 +1130,10 @@
 																<div>
 																	<label
 																		for="hook-ovr-{entry.localKey}-{field.key}"
-																		class="mb-1 block text-xs font-medium">{field.label}</label
+																		class="mb-1 block text-xs font-medium"
 																	>
+																		{field.label}
+																	</label>
 																	{#if field.field_type === 'textarea'}
 																		<Textarea
 																			id="hook-ovr-{entry.localKey}-{field.key}"
@@ -1176,8 +1188,10 @@
 																entry.config_override_text =
 																	Object.keys(obj).length > 0 ? JSON.stringify(obj, null, 2) : '';
 																entry.overrideShowJson = true;
-															}}>Edit as JSON</Button
+															}}
 														>
+															Edit as JSON
+														</Button>
 													</div>
 												{:else if hasHookFormFields && entry.overrideShowJson}
 													<div class="mt-2 space-y-1">
@@ -1212,8 +1226,10 @@
 																} catch {
 																	showError('Config must be valid JSON to switch back to form view.');
 																}
-															}}>Back to Form</Button
+															}}
 														>
+															Back to Form
+														</Button>
 													</div>
 												{:else}
 													<!-- No form fields: plain JSON textarea -->
@@ -1256,8 +1272,10 @@
 																	<div>
 																		<label
 																			for="hook-ovr-{entry.localKey}-{field.key}"
-																			class="mb-1 block text-xs font-medium">{field.label}</label
+																			class="mb-1 block text-xs font-medium"
 																		>
+																			{field.label}
+																		</label>
 																		{#if field.field_type === 'textarea'}
 																			<Textarea
 																				id="hook-ovr-{entry.localKey}-{field.key}"
@@ -1315,8 +1333,10 @@
 																	entry.config_override_text =
 																		Object.keys(obj).length > 0 ? JSON.stringify(obj, null, 2) : '';
 																	entry.overrideShowJson = true;
-																}}>Advanced: Edit as JSON</Button
+																}}
 															>
+																Advanced: Edit as JSON
+															</Button>
 														</div>
 													{:else if hasHookFormFields && entry.overrideShowJson}
 														<div class="mt-2 space-y-1">
@@ -1353,8 +1373,10 @@
 																	} catch {
 																		showError('Config must be valid JSON to switch back to form view.');
 																	}
-																}}>Back to Form</Button
+																}}
 															>
+																Back to Form
+															</Button>
 														</div>
 													{:else}
 														<div class="mt-2 space-y-1">
@@ -1393,8 +1415,9 @@
 
 	{#snippet footer()}
 		<Button variant="secondary" onclick={onclose}>Cancel</Button>
-		<Button variant="primary" loading={submitting} disabled={loading || !!loadError} onclick={save}>Save Changes</Button
-		>
+		<Button variant="primary" loading={submitting} disabled={loading || !!loadError} onclick={save}>
+			Save Changes
+		</Button>
 	{/snippet}
 </Modal>
 

@@ -111,9 +111,9 @@
 				</FormFieldRow>
 			{/if}
 			<div class="flex gap-2 justify-end">
-				<Button variant="primary" loading={saving} disabled={!form.isDirty || saving} onclick={saveCertificates}
-					>Save</Button
-				>
+				<Button variant="primary" loading={saving} disabled={!form.isDirty || saving} onclick={saveCertificates}>
+					Save
+				</Button>
 				{#if form.isDirty}
 					<Button variant="ghost" disabled={saving} onclick={() => form.discard()}>Discard</Button>
 				{/if}

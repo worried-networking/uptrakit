@@ -188,9 +188,9 @@
 				{@const rule = rowValue as unknown as NotificationRuleResponse}
 				<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 					<td class="table-cell-pad">{channelMap.get(rule.channel_id) ?? rule.channel_id.slice(0, 8)}</td>
-					<td class="table-cell-pad"
-						>{EVENT_TYPE_LABELS[rule.event_type as NotificationEventType] ?? rule.event_type}</td
-					>
+					<td class="table-cell-pad">
+						{EVENT_TYPE_LABELS[rule.event_type as NotificationEventType] ?? rule.event_type}
+					</td>
 					<td class="table-cell-pad text-sm text-[var(--text-muted)]">{scopeLabel(rule)}</td>
 					<td class="table-cell-pad">
 						{#if rule.enabled}
@@ -205,8 +205,10 @@
 						<Button
 							variant="danger"
 							size="sm"
-							onclick={() => (deleteConfirm = { id: rule.id, eventType: rule.event_type })}>Delete</Button
+							onclick={() => (deleteConfirm = { id: rule.id, eventType: rule.event_type })}
 						>
+							Delete
+						</Button>
 					</td>
 				</tr>
 			{/snippet}

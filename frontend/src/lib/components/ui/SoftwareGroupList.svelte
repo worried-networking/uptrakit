@@ -230,8 +230,10 @@
 								<span
 									class={item.featured
 										? 'text-section-title leading-none text-[var(--color-warning)]'
-										: 'star-unfeatured text-section-title leading-none'}>{item.featured ? '★' : '☆'}</span
+										: 'star-unfeatured text-section-title leading-none'}
 								>
+									{item.featured ? '★' : '☆'}
+								</span>
 							{/if}
 							{#if isValidLogoUrl(item.icon_url)}
 								<img
@@ -269,8 +271,10 @@
 										class={groupIsOpen(item.id)
 											? 'shrink-0 text-subsection-title leading-none'
 											: 'shrink-0 text-table-header leading-none'}
-										aria-hidden="true">{groupIsOpen(item.id) ? '▼' : '▶'}</span
+										aria-hidden="true"
 									>
+										{groupIsOpen(item.id) ? '▼' : '▶'}
+									</span>
 									<span>{displayedHostCount(item)} host{displayedHostCount(item) === 1 ? '' : 's'}</span>
 								</button>
 								<span class="text-nav-item text-[var(--text-secondary)]">· {softwareUpdateLabel(item)}</span>
@@ -372,8 +376,10 @@
 							onclick={(e) => {
 								e.stopPropagation();
 								onOpenMenu(item.id, e.currentTarget);
-							}}>&#8943;</Button
+							}}
 						>
+							&#8943;
+						</Button>
 					</div>
 				{/if}
 			</div>
@@ -581,8 +587,10 @@
 						onclick={(e) => {
 							e.stopPropagation();
 							onOpenMenu(item.id, e.currentTarget);
-						}}>&#8943;</Button
+						}}
 					>
+						&#8943;
+					</Button>
 				{/if}
 			</div>
 
@@ -662,8 +670,10 @@
 							class={groupIsOpen(item.id)
 								? 'shrink-0 text-subsection-title leading-none'
 								: 'shrink-0 text-table-header leading-none'}
-							aria-hidden="true">{groupIsOpen(item.id) ? '▼' : '▶'}</span
+							aria-hidden="true"
 						>
+							{groupIsOpen(item.id) ? '▼' : '▶'}
+						</span>
 						<span>{displayedHostCount(item)} host{displayedHostCount(item) === 1 ? '' : 's'}</span>
 					</button>
 					<span class="text-nav-item text-[var(--text-secondary)]">· {softwareUpdateLabel(item)}</span>

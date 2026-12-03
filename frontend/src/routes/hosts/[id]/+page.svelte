@@ -635,20 +635,22 @@
 									<td
 										class="table-cell-pad text-table-body text-[var(--text-muted)]"
 										title={item.installed_version ?? undefined}
-										>{formatVersion(resolveDisplayVersion(item.installed_version, item.installed_display_version)) ??
-											'—'}</td
 									>
+										{formatVersion(resolveDisplayVersion(item.installed_version, item.installed_display_version)) ??
+											'—'}
+									</td>
 									<td
 										class="table-cell-pad text-table-body text-[var(--text-muted)]"
 										title={item.latest_version ?? undefined}
-										>{formatVersion(
+									>
+										{formatVersion(
 											resolveDisplayVersion(
 												item.latest_version,
 												(item.latest_release_metadata as Record<string, unknown> | null | undefined)
 													?.display_version as string | undefined
 											)
-										) ?? '—'}</td
-									>
+										) ?? '—'}
+									</td>
 									<td class="table-cell-pad text-table-body">
 										{#if item.update_available}
 											<StatusBadge tone="warning" label="Update Available" />
@@ -717,8 +719,9 @@
 								{#snippet row(r, _index)}
 									{@const entry = r as unknown as HostDiscoveryAllowlistEntry}
 									<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-										<td class="table-cell-pad text-table-body"><StatusBadge tone="info" label={entry.plugin_type} /></td
-										>
+										<td class="table-cell-pad text-table-body">
+											<StatusBadge tone="info" label={entry.plugin_type} />
+										</td>
 										<td class="table-cell-pad text-table-body">{formatDate(entry.created_at)}</td>
 										{#if canManageSoftware}
 											<td class="table-cell-pad text-table-body">
@@ -766,12 +769,12 @@
 										{entry.software_item_name}
 									</a>
 								</td>
-								<td class="table-cell-pad text-table-body" title={entry.from_version ?? undefined}
-									>{formatVersion(entry.from_version)}</td
-								>
-								<td class="table-cell-pad text-table-body" title={entry.to_version}
-									>{formatVersion(entry.to_version)}</td
-								>
+								<td class="table-cell-pad text-table-body" title={entry.from_version ?? undefined}>
+									{formatVersion(entry.from_version)}
+								</td>
+								<td class="table-cell-pad text-table-body" title={entry.to_version}>
+									{formatVersion(entry.to_version)}
+								</td>
 								<td class="table-cell-pad text-table-body">
 									<StatusBadge tone={historyStatusTone(entry.status)} label={historyStatusLabel(entry.status)} />
 								</td>

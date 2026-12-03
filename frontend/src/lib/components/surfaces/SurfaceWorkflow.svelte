@@ -434,12 +434,12 @@
 									message="Review privileged or system-level actions before you execute this workflow."
 								/>
 								<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
-									<span
-										><StatusBadge tone="danger" label="High" /> — grants direct privileged access (e.g. sudoers NOPASSWD)</span
-									>
-									<span
-										><StatusBadge tone="warning" label="Medium" /> — modifies system or infrastructure configuration</span
-									>
+									<span>
+										<StatusBadge tone="danger" label="High" /> — grants direct privileged access (e.g. sudoers NOPASSWD)
+									</span>
+									<span>
+										<StatusBadge tone="warning" label="Medium" /> — modifies system or infrastructure configuration
+									</span>
 									<span><StatusBadge tone="info" label="Low" /> — minor privilege change (e.g. group membership)</span>
 								</div>
 							</div>

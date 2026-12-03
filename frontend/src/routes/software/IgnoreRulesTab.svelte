@@ -178,17 +178,19 @@
 					/>
 				</th>
 			{/if}
-			<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header" scope="col"
-				>Name</th
-			>
-			<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header" scope="col"
-				>Created</th
-			>
+			<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header" scope="col">
+				Name
+			</th>
+			<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header" scope="col">
+				Created
+			</th>
 			{#if canManage}
 				<th
 					class="w-24 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-					scope="col">Actions</th
+					scope="col"
 				>
+					Actions
+				</th>
 			{/if}
 		</tr>
 	{/snippet}
@@ -212,8 +214,10 @@
 					<Button
 						variant="danger"
 						size="sm"
-						onclick={() => (ignoreDeleteConfirm = { id: ignore.id, name: ignore.name })}>Delete</Button
+						onclick={() => (ignoreDeleteConfirm = { id: ignore.id, name: ignore.name })}
 					>
+						Delete
+					</Button>
 				</td>
 			{/if}
 		</tr>

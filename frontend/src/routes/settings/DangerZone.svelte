@@ -126,9 +126,9 @@
 				<Button variant="secondary" onclick={closeDialog}>Close</Button>
 			{:else}
 				<Button variant="secondary" disabled={submitting} onclick={closeDialog}>Cancel</Button>
-				<Button variant="danger" loading={submitting} disabled={!isConfirmed} onclick={handleReset}
-					>Reset All Data</Button
-				>
+				<Button variant="danger" loading={submitting} disabled={!isConfirmed} onclick={handleReset}>
+					Reset All Data
+				</Button>
 			{/if}
 		{/snippet}
 	</Modal>

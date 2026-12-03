@@ -400,20 +400,28 @@
 						{/if}
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Name</th
+							scope="col"
 						>
+							Name
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Tags</th
+							scope="col"
 						>
+							Tags
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Hostname</th
+							scope="col"
 						>
+							Hostname
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">OS</th
+							scope="col"
 						>
+							OS
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
 							scope="col"
@@ -422,16 +430,22 @@
 						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">IP</th
+							scope="col"
 						>
+							IP
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Software</th
+							scope="col"
 						>
+							Software
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Last Seen</th
+							scope="col"
 						>
+							Last Seen
+						</th>
 						{#if canManage}
 							<th
 								class="w-20 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header sticky right-0 bg-[var(--bg-raised)]"
@@ -469,9 +483,9 @@
 							{/if}
 						</td>
 						<td class="table-cell-pad text-table-body text-[var(--text-primary)]">{host.hostname}</td>
-						<td class="table-cell-pad text-table-body text-[var(--text-primary)]"
-							>{host.os_version ?? host.os_type ?? '\u2014'}</td
-						>
+						<td class="table-cell-pad text-table-body text-[var(--text-primary)]">
+							{host.os_version ?? host.os_type ?? '\u2014'}
+						</td>
 						<td class="table-cell-pad text-table-body text-[var(--text-primary)]">{host.architecture ?? '\u2014'}</td>
 						<td class="table-cell-pad text-table-body text-[var(--text-primary)]">{host.ip_address ?? '\u2014'}</td>
 						<td class="table-cell-pad text-table-body text-[var(--text-primary)]">

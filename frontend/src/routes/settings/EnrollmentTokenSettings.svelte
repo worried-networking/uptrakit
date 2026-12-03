@@ -199,8 +199,10 @@
 			variant="primary"
 			onclick={() => {
 				showCreateDialog = true;
-			}}>Create Token</Button
+			}}
 		>
+			Create Token
+		</Button>
 	{/snippet}
 
 	{#if summary !== undefined}
@@ -274,8 +276,10 @@
 					onclick={() => {
 						showCreateDialog = false;
 						resetForm();
-					}}>Cancel</Button
+					}}
 				>
+					Cancel
+				</Button>
 				<Button variant="primary" loading={creating} onclick={handleCreate}>Save</Button>
 			{/snippet}
 		</ModalShell>
@@ -305,48 +309,48 @@
 					<tbody>
 						{#each loadingSkeletonRows as rowIndex (rowIndex)}
 							<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-								<td class="table-cell-pad"
-									><div
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-24 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-40 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-20 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-24 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-16 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-16 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
+									></div>
+								</td>
 							</tr>
 						{/each}
 					</tbody>

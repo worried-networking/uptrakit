@@ -257,16 +257,22 @@
 								</th>
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									scope="col">Host</th
+									scope="col"
 								>
+									Host
+								</th>
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									scope="col">Status</th
+									scope="col"
 								>
+									Status
+								</th>
 								<th
 									class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									scope="col">Date</th
+									scope="col"
 								>
+									Date
+								</th>
 							</tr>
 						{/snippet}
 						{#snippet row(rowValue, _index)}
@@ -277,9 +283,9 @@
 								<td class="table-cell-pad text-[var(--text-primary)]">
 									<StatusBadge tone={statusBadgeTone(entry.status)} label={entry.status} />
 								</td>
-								<td class="table-cell-pad text-table-body text-[var(--text-secondary)]"
-									>{formatDate(entry.created_at)}</td
-								>
+								<td class="table-cell-pad text-table-body text-[var(--text-secondary)]">
+									{formatDate(entry.created_at)}
+								</td>
 							</tr>
 						{/snippet}
 					</DataTable>

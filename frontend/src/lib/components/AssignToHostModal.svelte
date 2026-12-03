@@ -390,8 +390,10 @@
 												size="sm"
 												class="shrink-0"
 												type="button"
-												onclick={() => removeHook(hookRole, entry.localKey)}>Remove</Button
+												onclick={() => removeHook(hookRole, entry.localKey)}
 											>
+												Remove
+											</Button>
 										</div>
 										{#if hookEntryErrors[entry.localKey]}
 											<p class="text-xs text-[var(--color-danger)]">{hookEntryErrors[entry.localKey]}</p>
@@ -510,8 +512,10 @@
 												size="sm"
 												class="shrink-0"
 												type="button"
-												onclick={() => removeHook(hookRole, entry.localKey)}>Remove</Button
+												onclick={() => removeHook(hookRole, entry.localKey)}
 											>
+												Remove
+											</Button>
 										</div>
 										{#if hookEntryErrors[entry.localKey]}
 											<p class="text-xs text-[var(--color-danger)]">{hookEntryErrors[entry.localKey]}</p>

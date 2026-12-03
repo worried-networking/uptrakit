@@ -810,15 +810,15 @@
 			>
 				{#snippet header()}
 					<tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-raised)] text-[var(--text-secondary)]">
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Plugin</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>State</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Actions</th
-						>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Plugin
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							State
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Actions
+						</th>
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
@@ -858,9 +858,13 @@
 									{plugin.enabled ? 'Disable' : 'Enable'}
 								</Button>
 								{#if plugin.has_instance_config}
-									<Button variant="secondary" size="sm" onclick={() => openEditInstancePluginConfig(plugin.plugin_type)}
-										>Edit Settings</Button
+									<Button
+										variant="secondary"
+										size="sm"
+										onclick={() => openEditInstancePluginConfig(plugin.plugin_type)}
 									>
+										Edit Settings
+									</Button>
 								{/if}
 							</div>
 						</td>
@@ -980,25 +984,26 @@
 								{#if canManageConfigs}
 									<th
 										class="w-10 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-										>Select</th
 									>
+										Select
+									</th>
 								{/if}
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Name</th
-								>
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Type</th
-								>
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Status</th
-								>
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Created</th
-								>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Name
+								</th>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Type
+								</th>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Status
+								</th>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Created
+								</th>
 								{#if canManageConfigs || canTriggerDiscovery}
-									<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-										>Actions</th
-									>
+									<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+										Actions
+									</th>
 								{/if}
 							</tr>
 						</thead>
@@ -1013,30 +1018,30 @@
 											></div>
 										</td>
 									{/if}
-									<td class="table-cell-pad"
-										><div
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
-									<td class="table-cell-pad"
-										><div
+										></div>
+									</td>
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-24 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
-									<td class="table-cell-pad"
-										><div
+										></div>
+									</td>
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-20 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
-									<td class="table-cell-pad"
-										><div
+										></div>
+									</td>
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
+										></div>
+									</td>
 									{#if canManageConfigs || canTriggerDiscovery}
 										<td class="table-cell-pad">
 											<div
@@ -1074,22 +1079,22 @@
 								/>
 							</th>
 						{/if}
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Name</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Type</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Status</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Created</th
-						>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Name
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Type
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Status
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Created
+						</th>
 						{#if canManageConfigs || canTriggerDiscovery}
-							<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								>Actions</th
-							>
+							<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+								Actions
+							</th>
 						{/if}
 					</tr>
 				{/snippet}
@@ -1127,15 +1132,19 @@
 											variant="secondary"
 											size="sm"
 											loading={discoveringId === config.id}
-											onclick={() => triggerDiscover(config)}>Discover</Button
+											onclick={() => triggerDiscover(config)}
 										>
+											Discover
+										</Button>
 									{/if}
 									{#if canManageConfigs}
 										<Button
 											variant="danger"
 											size="sm"
-											onclick={() => (configDeleteConfirm = { id: config.id, name: config.name })}>Delete</Button
+											onclick={() => (configDeleteConfirm = { id: config.id, name: config.name })}
 										>
+											Delete
+										</Button>
 									{/if}
 								</div>
 							</td>
@@ -1208,35 +1217,36 @@
 						<caption class="sr-only">Loading discovery allowlist</caption>
 						<thead>
 							<tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-raised)] text-[var(--text-secondary)]">
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Plugin Type</th
-								>
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Created</th
-								>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Plugin Type
+								</th>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Created
+								</th>
 								{#if canManageAllowlist}
 									<th
 										class="w-24 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-										>Actions</th
 									>
+										Actions
+									</th>
 								{/if}
 							</tr>
 						</thead>
 						<tbody>
 							{#each loadingSkeletonRows as rowIndex (rowIndex)}
 								<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-									<td class="table-cell-pad"
-										><div
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
-									<td class="table-cell-pad"
-										><div
+										></div>
+									</td>
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
+										></div>
+									</td>
 									{#if canManageAllowlist}
 										<td class="table-cell-pad">
 											<div
@@ -1263,16 +1273,16 @@
 			>
 				{#snippet header()}
 					<tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-raised)] text-[var(--text-secondary)]">
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Plugin Type</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Created</th
-						>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Plugin Type
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Created
+						</th>
 						{#if canManageAllowlist}
-							<th class="w-24 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								>Actions</th
-							>
+							<th class="w-24 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+								Actions
+							</th>
 						{/if}
 					</tr>
 				{/snippet}
@@ -1287,8 +1297,9 @@
 									variant="danger"
 									size="sm"
 									onclick={() => (allowlistDeleteConfirm = { id: entry.id, plugin_type: entry.plugin_type })}
-									>Remove</Button
 								>
+									Remove
+								</Button>
 							</td>
 						{/if}
 					</tr>
@@ -1315,35 +1326,36 @@
 						<caption class="sr-only">Loading plugin type defaults</caption>
 						<thead>
 							<tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-raised)] text-[var(--text-secondary)]">
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Plugin Type</th
-								>
-								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-									>Current Settings</th
-								>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Plugin Type
+								</th>
+								<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+									Current Settings
+								</th>
 								{#if canManageGlobalSettings}
 									<th
 										class="w-36 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-										>Actions</th
 									>
+										Actions
+									</th>
 								{/if}
 							</tr>
 						</thead>
 						<tbody>
 							{#each loadingSkeletonRows as rowIndex (rowIndex)}
 								<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-									<td class="table-cell-pad"
-										><div
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-24 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
-									<td class="table-cell-pad"
-										><div
+										></div>
+									</td>
+									<td class="table-cell-pad">
+										<div
 											data-ui="loading-skeleton-cell"
 											class="h-3 w-40 animate-pulse rounded-card bg-[var(--bg-raised)]"
-										></div></td
-									>
+										></div>
+									</td>
 									{#if canManageGlobalSettings}
 										<td class="table-cell-pad">
 											<div
@@ -1370,16 +1382,16 @@
 			>
 				{#snippet header()}
 					<tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-raised)] text-[var(--text-secondary)]">
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Plugin Type</th
-						>
-						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							>Current Settings</th
-						>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Plugin Type
+						</th>
+						<th class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+							Current Settings
+						</th>
 						{#if canManageGlobalSettings}
-							<th class="w-36 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								>Actions</th
-							>
+							<th class="w-36 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header">
+								Actions
+							</th>
 						{/if}
 					</tr>
 				{/snippet}
@@ -1398,12 +1410,13 @@
 						{#if canManageGlobalSettings}
 							<td class="table-cell-pad">
 								<div class="flex flex-wrap gap-1">
-									<Button variant="secondary" size="sm" onclick={() => openEditTypeSettings(t.plugin_type)}>Edit</Button
-									>
+									<Button variant="secondary" size="sm" onclick={() => openEditTypeSettings(t.plugin_type)}>
+										Edit
+									</Button>
 									{#if existing}
-										<Button variant="danger" size="sm" onclick={() => (typeSettingsResetConfirm = t.plugin_type)}
-											>Reset</Button
-										>
+										<Button variant="danger" size="sm" onclick={() => (typeSettingsResetConfirm = t.plugin_type)}>
+											Reset
+										</Button>
 									{/if}
 								</div>
 							</td>
@@ -1523,8 +1536,10 @@
 								configForm.config = JSON.stringify(unflattenConfig(formValues, currentFormFields), null, 2);
 								configJsonError = '';
 								showJsonEditor = true;
-							}}>Advanced: Edit as JSON</Button
+							}}
 						>
+							Advanced: Edit as JSON
+						</Button>
 					</FormFieldRow>
 				</div>
 			{:else if hasFormFields && showJsonEditor}
@@ -1558,8 +1573,10 @@
 							} catch {
 								configJsonError = 'Config must be valid JSON to switch back to form view';
 							}
-						}}>Back to Form</Button
+						}}
 					>
+						Back to Form
+					</Button>
 				</FormFieldRow>
 			{:else}
 				<FormFieldRow
@@ -1593,9 +1610,9 @@
 					title={configTestResult.success ? 'Test Passed' : 'Test Failed'}
 				>
 					<div class="flex items-center gap-2 mb-1">
-						<span class="text-xs text-[var(--text-muted)]"
-							>{configTestResult.test_kind} &mdash; {configTestResult.duration_ms}ms</span
-						>
+						<span class="text-xs text-[var(--text-muted)]">
+							{configTestResult.test_kind} &mdash; {configTestResult.duration_ms}ms
+						</span>
 					</div>
 					{#if configTestResult.detected_version}
 						<p class="text-sm">Detected version: <code>{configTestResult.detected_version}</code></p>
@@ -1618,8 +1635,10 @@
 					variant="secondary"
 					loading={configTesting}
 					disabled={!configForm.plugin_type}
-					onclick={testCurrentConfig}>Test</Button
+					onclick={testCurrentConfig}
 				>
+					Test
+				</Button>
 			{/if}
 			<Button variant="primary" onclick={saveConfig}>Save</Button>
 		{/snippet}

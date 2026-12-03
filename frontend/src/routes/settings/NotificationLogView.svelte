@@ -117,42 +117,42 @@
 					<tbody>
 						{#each loadingSkeletonRows as rowIndex (rowIndex)}
 							<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-								<td class="table-cell-pad"
-									><div
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-24 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-20 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-16 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-28 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
-								<td class="table-cell-pad"
-									><div
+									></div>
+								</td>
+								<td class="table-cell-pad">
+									<div
 										data-ui="loading-skeleton-cell"
 										class="h-3 w-20 animate-pulse rounded-card bg-[var(--bg-raised)]"
-									></div></td
-								>
+									></div>
+								</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -172,9 +172,9 @@
 			{#snippet row(rowValue, _index)}
 				{@const entry = rowValue as unknown as NotificationLogResponse}
 				<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-					<td class="table-cell-pad"
-						>{EVENT_TYPE_LABELS[entry.event_type as NotificationEventType] ?? entry.event_type}</td
-					>
+					<td class="table-cell-pad">
+						{EVENT_TYPE_LABELS[entry.event_type as NotificationEventType] ?? entry.event_type}
+					</td>
 					<td class="table-cell-pad">{channelMap.get(entry.channel_id) ?? entry.channel_id.slice(0, 8)}</td>
 					<td class="table-cell-pad">
 						<StatusBadge tone={statusTone(entry.status)} label={entry.status} />
@@ -195,8 +195,10 @@
 						} finally {
 							isRetrying = false;
 						}
-					}}>Retry</Button
+					}}
 				>
+					Retry
+				</Button>
 			{/snippet}
 			{#snippet footer()}
 				{#if !error && totalPages > 1}

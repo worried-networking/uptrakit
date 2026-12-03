@@ -241,16 +241,16 @@
 
 				<div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
 					<div>
-						<label for="filter-action-type" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Action</label
-						>
+						<label for="filter-action-type" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Action
+						</label>
 						<Input id="filter-action-type" type="text" placeholder="e.g. login" bind:value={filterActionType} />
 					</div>
 
 					<div>
-						<label for="filter-outcome" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Outcome</label
-						>
+						<label for="filter-outcome" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Outcome
+						</label>
 						<Select
 							id="filter-outcome"
 							bind:value={filterOutcome}
@@ -262,9 +262,9 @@
 					</div>
 
 					<div>
-						<label for="filter-actor-type" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Actor Type</label
-						>
+						<label for="filter-actor-type" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Actor Type
+						</label>
 						<Select
 							id="filter-actor-type"
 							bind:value={filterActorType}
@@ -273,16 +273,16 @@
 					</div>
 
 					<div>
-						<label for="filter-target-type" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Target Type</label
-						>
+						<label for="filter-target-type" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Target Type
+						</label>
 						<Input id="filter-target-type" type="text" placeholder="e.g. software_item" bind:value={filterTargetType} />
 					</div>
 
 					<div>
-						<label for="filter-target-id" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Target ID</label
-						>
+						<label for="filter-target-id" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Target ID
+						</label>
 						<Input id="filter-target-id" type="text" placeholder="Specific target id" bind:value={filterTargetId} />
 					</div>
 
@@ -297,9 +297,9 @@
 					</div>
 
 					<div>
-						<label for="filter-correlation-id" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Correlation ID</label
-						>
+						<label for="filter-correlation-id" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Correlation ID
+						</label>
 						<Input
 							id="filter-correlation-id"
 							type="text"
@@ -309,9 +309,9 @@
 					</div>
 
 					<div>
-						<label for="filter-action-kind" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-							>Action Kind</label
-						>
+						<label for="filter-action-kind" class="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+							Action Kind
+						</label>
 						<Select
 							id="filter-action-kind"
 							bind:value={filterActionKind}
@@ -345,20 +345,28 @@
 							</th>
 							<th
 								class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								scope="col">Action</th
+								scope="col"
 							>
+								Action
+							</th>
 							<th
 								class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								scope="col">Target</th
+								scope="col"
 							>
+								Target
+							</th>
 							<th
 								class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								scope="col">Outcome</th
+								scope="col"
 							>
+								Outcome
+							</th>
 							<th
 								class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-								scope="col">Actor</th
+								scope="col"
 							>
+								Actor
+							</th>
 						</tr>
 					{/snippet}
 					{#snippet row(rowValue, _index)}
@@ -370,9 +378,9 @@
 								detailTab = 'details';
 							}}
 						>
-							<td class="table-cell-pad whitespace-nowrap text-table-body text-[var(--text-primary)]"
-								>{formatDate(entry.occurred_at)}</td
-							>
+							<td class="table-cell-pad whitespace-nowrap text-table-body text-[var(--text-primary)]">
+								{formatDate(entry.occurred_at)}
+							</td>
 							<td class="table-cell-pad font-mono text-table-body text-[var(--text-primary)]">{entry.action_type}</td>
 							<td
 								class="table-cell-pad max-w-xs truncate text-table-body text-[var(--text-primary)]"
@@ -387,9 +395,9 @@
 								<div class="flex items-center gap-2">
 									<PillBadge label={entry.actor_type} />
 									{#if entry.actor_display ?? entry.actor_id}
-										<span class="text-table-body text-[var(--text-primary)]"
-											>{entry.actor_display ?? entry.actor_id}</span
-										>
+										<span class="text-table-body text-[var(--text-primary)]">
+											{entry.actor_display ?? entry.actor_id}
+										</span>
 									{/if}
 								</div>
 							</td>
@@ -458,8 +466,10 @@
 												onclick={() => {
 													navigator.clipboard.writeText(selected!.correlation_id!);
 													showSuccess('Copied to clipboard');
-												}}>Copy</Button
+												}}
 											>
+												Copy
+											</Button>
 										{/if}
 									</div>
 								{/each}
@@ -468,9 +478,9 @@
 										<div class="mt-2 flex flex-col gap-1 text-sm">
 											<div class="flex gap-2">
 												<span class="w-32 shrink-0 text-[var(--text-secondary)]">Source</span>
-												<span class="font-mono text-[var(--text-primary)]"
-													>{String(selected.details_json['source'] ?? '—')}</span
-												>
+												<span class="font-mono text-[var(--text-primary)]">
+													{String(selected.details_json['source'] ?? '—')}
+												</span>
 											</div>
 										</div>
 									{:else if selected.action_type === 'system_config_reload_applied'}
@@ -485,9 +495,9 @@
 											{/if}
 											{#if perSubMs && Object.keys(perSubMs).length > 0}
 												<details class="mt-1">
-													<summary class="cursor-pointer text-xs text-[var(--text-secondary)]"
-														>Per-subsystem timing</summary
-													>
+													<summary class="cursor-pointer text-xs text-[var(--text-secondary)]">
+														Per-subsystem timing
+													</summary>
 													<dl class="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
 														{#each Object.entries(perSubMs) as [name, ms] (name)}
 															<dt class="text-[var(--text-secondary)]">{name}</dt>
@@ -505,16 +515,16 @@
 											</div>
 											<div class="flex gap-2">
 												<span class="w-32 shrink-0 text-[var(--text-secondary)]">Phase</span>
-												<span class="font-mono text-[var(--text-primary)]"
-													>{String(selected.details_json['phase'] ?? '—')}</span
-												>
+												<span class="font-mono text-[var(--text-primary)]">
+													{String(selected.details_json['phase'] ?? '—')}
+												</span>
 											</div>
 											{#if selected.details_json['subsystem']}
 												<div class="flex gap-2">
 													<span class="w-32 shrink-0 text-[var(--text-secondary)]">Subsystem</span>
-													<span class="font-mono text-[var(--text-primary)]"
-														>{String(selected.details_json['subsystem'])}</span
-													>
+													<span class="font-mono text-[var(--text-primary)]">
+														{String(selected.details_json['subsystem'])}
+													</span>
 												</div>
 											{/if}
 											<div class="flex gap-2">
@@ -530,9 +540,9 @@
 											</div>
 											<div class="flex gap-2">
 												<span class="w-32 shrink-0 text-[var(--text-secondary)]">Subsystem</span>
-												<span class="font-mono text-[var(--text-primary)]"
-													>{String(selected.details_json['subsystem'] ?? '—')}</span
-												>
+												<span class="font-mono text-[var(--text-primary)]">
+													{String(selected.details_json['subsystem'] ?? '—')}
+												</span>
 											</div>
 											<div class="flex gap-2">
 												<span class="w-32 shrink-0 text-[var(--text-secondary)]">Reason</span>

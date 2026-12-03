@@ -160,8 +160,10 @@
 								size="sm"
 								loading={triggeringId === task.id}
 								disabled={task.is_running}
-								onclick={() => triggerNow(task)}>Run</Button
+								onclick={() => triggerNow(task)}
 							>
+								Run
+							</Button>
 						</div>
 					</td>
 				</tr>

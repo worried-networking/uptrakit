@@ -351,8 +351,10 @@
 						{/if}
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Name</th
+							scope="col"
 						>
+							Name
+						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
 							scope="col"
@@ -367,8 +369,10 @@
 						</th>
 						<th
 							class="table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header"
-							scope="col">Created</th
+							scope="col"
 						>
+							Created
+						</th>
 						{#if canManage}
 							<th
 								class="w-20 table-cell-pad text-left text-table-header font-semibold uppercase tracking-table-header sticky right-0 bg-[var(--bg-raised)]"

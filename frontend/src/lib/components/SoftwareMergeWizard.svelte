@@ -296,8 +296,10 @@
 											type="button"
 											disabled={loading}
 											ariaLabel={`Add ${candidate.name}`}
-											onclick={() => addCandidate(candidate)}>Add</Button
+											onclick={() => addCandidate(candidate)}
 										>
+											Add
+										</Button>
 									</li>
 								{/each}
 							</ul>
@@ -337,8 +339,10 @@
 								type="button"
 								disabled={loading}
 								ariaLabel={`Remove ${candidate.name}`}
-								onclick={() => removeCandidate(candidate.id)}>Remove</Button
+								onclick={() => removeCandidate(candidate.id)}
 							>
+								Remove
+							</Button>
 						{/if}
 					</div>
 				{/each}
@@ -434,8 +438,10 @@
 					showMergeConfirm = false;
 					step = 1;
 				}}
-				disabled={loading}>Back</Button
+				disabled={loading}
 			>
+				Back
+			</Button>
 		{/if}
 		{#if step === 1}
 			<Button variant="primary" {loading} onclick={goToPreview}>Next</Button>

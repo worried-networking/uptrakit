@@ -1442,9 +1442,14 @@
 		{/if}
 		{#snippet footer()}
 			<Button variant="secondary" onclick={() => (updateModalItem = null)}>Cancel</Button>
-			<Button variant="primary" loading={triggeringUpdate} disabled={selectedHostIds.size === 0} onclick={executeUpdate}
-				>Update {selectedHostIds.size} host(s)</Button
+			<Button
+				variant="primary"
+				loading={triggeringUpdate}
+				disabled={selectedHostIds.size === 0}
+				onclick={executeUpdate}
 			>
+				Update {selectedHostIds.size} host(s)
+			</Button>
 		{/snippet}
 	</ModalShell>
 {/if}
@@ -1487,14 +1492,17 @@
 					href={meta.release_url}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="text-[var(--accent)] hover:underline">View release page ↗</a
+					class="text-[var(--accent)] hover:underline"
 				>
+					View release page ↗
+				</a>
 			</p>
 		{/if}
 		{#if meta?.release_notes}
 			<details class="text-sm">
-				<summary class="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]">Release notes</summary
-				>
+				<summary class="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+					Release notes
+				</summary>
 				<div class="mt-2 max-h-48 overflow-y-auto">
 					<ReleaseNotes content={meta.release_notes} compact />
 				</div>
@@ -1513,9 +1521,9 @@
 		{/if}
 		{#snippet footer()}
 			<Button variant="secondary" onclick={() => (singleHostUpdateModal = null)}>Cancel</Button>
-			<Button variant="primary" loading={singleHostUpdateTriggering} onclick={executeSingleHostUpdate}
-				>Trigger Update</Button
-			>
+			<Button variant="primary" loading={singleHostUpdateTriggering} onclick={executeSingleHostUpdate}>
+				Trigger Update
+			</Button>
 		{/snippet}
 	</ModalShell>
 {/if}

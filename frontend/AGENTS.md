@@ -6,13 +6,13 @@ architecture invariants, Rust crate layout, and quality gates, **read the root
 
 ## Technology stack
 
-- **Framework:** SvelteKit `^2.70.2` (static adapter, see `svelte.config.js`)
-- **UI library:** Skeleton UI `^5.0.0` + Tailwind CSS `^4.3.3`
+- **Framework:** SvelteKit `^2.70.4` (static adapter, see `svelte.config.js`)
+- **UI library:** Skeleton UI `^5.0.7` + Tailwind CSS `^4.3.5`
 - **Language:** TypeScript `^6.0.3` — TypeScript 7 is blocked by peer ranges
   (`typescript-eslint` requires `<6.1.0`, `svelte-check` and `@sveltejs/kit` accept `^5 || ^6`)
-- **Unit tests:** Vitest `^4.1.10` (`vitest.config.ts`)
-- **E2E tests:** Playwright `^1.62.1` (`playwright.config.ts`)
-- **Linting:** ESLint `^10.8.1` (`eslint.config.js`) + Prettier `^3.9.6`
+- **Unit tests:** Vitest `^4.1.12` (`vitest.config.ts`)
+- **E2E tests:** Playwright `^1.65.2` (`playwright.config.ts`)
+- **Linting:** ESLint `^10.16.0` (`eslint.config.js`) + Prettier `^3.10.2`
 
 ## Commands
 
