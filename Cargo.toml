@@ -189,10 +189,7 @@ russh-sftp = { version = "4" }
 tower-http = { version = "0.6", default-features = false }
 # nix stays at 0.31 (latest: 0.32) — russh-cryptovec 0.62 (russh 0.65) requires nix ^0.31.
 nix = { version = "0.31", default-features = false }
-# notify-debouncer-full stays at 0.7 (latest: 0.8). 0.8 requires notify 9, which depends on
-# xxhash-rust (BSL-1.0). The deny.toml license allowlist does not include BSL-1.0. Bump after
-# approval of BSL-1.0.
-notify-debouncer-full = "0.7"
+notify-debouncer-full = "0.8"
 # Plan 3 (reexec) consumers; declared here for license review
 listenfd = "1"
 sd-notify = "0.5"

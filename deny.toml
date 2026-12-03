@@ -134,9 +134,13 @@ allow = [
     "MPL-2.0",
     # CC0-1.0: Creative Commons Zero — public domain dedication.
     # No restrictions whatsoever on use, modification, or redistribution.
-    # FSF Free/Libre. Used by: notify v8.2.0 (transitive via notify-debouncer-full
-    # pulled by uptrakit-config-reload for filesystem watch support).
+    # FSF Free/Libre. Used by: notify 9 (transitive via notify-debouncer-full,
+    # which uptrakit-config-reload uses for filesystem watch support).
     "CC0-1.0",
+    # BSL-1.0: Boost Software License 1.0. Permissive, OSI approved, FSF Free/Libre.
+    # Requires only that copies of the source keep the license text.
+    # Used by: xxhash-rust (transitive via notify 9 and notify-debouncer-full 0.8).
+    "BSL-1.0",
 ]
 # The confidence threshold for detecting a license from license text.
 # The higher the value, the more closely the license text must be to the
@@ -290,9 +294,9 @@ skip = [
     # windows-sys 0.52.0 via ring 0.17; newer 0.61.x used by tokio and most of the ecosystem
     { crate = "windows-sys@0.52.0", reason = "pulled by ring 0.17; newer 0.61.x used by tokio, mio, socket2, rustix" },
 
-    # windows-sys 0.60.2 via file-id 0.2.3 (notify-debouncer-full → uptrakit-config-reload);
-    # newer 0.61.x used by tokio, notify 8.2
-    { crate = "windows-sys@0.60.2", reason = "pulled by file-id 0.2.3 (notify-debouncer-full 0.7 → uptrakit-config-reload); newer 0.61.x used by tokio, notify 8.2" },
+    # windows-sys 0.60.2 via file-id 0.2.3 (notify-debouncer-full → uptrakit-config-reload).
+    # Newer 0.61.x used by tokio and notify 9.
+    { crate = "windows-sys@0.60.2", reason = "pulled by file-id 0.2.3 (notify-debouncer-full 0.8 → uptrakit-config-reload); newer 0.61.x used by tokio and notify 9" },
     { crate = "windows-targets@0.53.5", reason = "pulled by windows-sys@0.60.2 (file-id)" },
 
     # windows-targets 0.52.6 via windows-sys 0.52 (ring)
