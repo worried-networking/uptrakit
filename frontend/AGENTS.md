@@ -9,8 +9,8 @@ architecture invariants, Rust crate layout, and quality gates, **read the root
 - **Framework:** SvelteKit `^3.4.1` (static adapter, configured via `sveltekit()` in `vite.config.ts`)
 - **UI library:** Skeleton UI `^5.0.7` + Tailwind CSS `^4.3.5`
 - **Language:** TypeScript `^6.0.3` — TypeScript 7 is blocked by peer ranges
-  (`typescript-eslint` requires `<6.1.0`, `svelte-check` and `@sveltejs/kit` accept `^5 || ^6`)
-- **Unit tests:** Vitest `^4.1.12` (`vitest.config.ts`)
+  (`typescript-eslint` requires `<6.1.0`, `svelte-check` accepts `^5 || ^6`, `@sveltejs/kit` requires `^6`)
+- **Unit tests:** Vitest `^5.1.2` + jsdom `^31.0.1` + jest-dom `^8.0.0` (`vitest.config.ts`)
 - **E2E tests:** Playwright `^1.65.2` (`playwright.config.ts`)
 - **Linting:** ESLint `^10.16.0` (`eslint.config.js`) + Prettier `^3.10.2`
 

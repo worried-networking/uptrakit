@@ -146,7 +146,7 @@ uptrakit/
 │       ├── web-api/                    # uptrakit-web-api         (lib) — HTTP API: routes, middleware, AppState + sub-states, service WS
 │       ├── web-api-auth/              # uptrakit-web-api-auth    (lib) — JWT, sessions, OIDC, tokens, permissions, settings store
 │       └── web-api-queries/           # uptrakit-web-api-queries (lib) — DB query modules, ServiceNotifier; re-exports TenantDb
-├── frontend/                           # SvelteKit SPA (Skeleton UI v4 + Tailwind v4)
+├── frontend/                           # SvelteKit SPA (Skeleton UI v5 + Tailwind v4)
 │                                       # See frontend/AGENTS.md for toolchain + Svelte/TypeScript conventions
 ├── docker/                             # Dockerfile, Dockerfile.test (multi-binary test image)
 ├── docker-compose.yml                  # Compose profiles: postgres, mqtt, ssh, scheduler, full
