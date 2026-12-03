@@ -10,7 +10,7 @@ configured client wrapper, so call sites stay declarative.
 
 | file | role |
 | --- | --- |
-| `index.ts` | the `$lib/api` barrel — re-exports the generated SDK + the helpers below |
+| `index.ts` | the `#lib/api/index.ts` barrel — re-exports the generated SDK + the helpers below |
 | `generated/` | `@hey-api/openapi-ts` output (committed; never hand-edit) |
 | `client.ts` | configured hey-api client + interceptors; the singleton's verbs route through the deduped 401 refresh-retry |
 | `errors.ts` | `ApiError` + `Response`→message / `Response`→`ApiError` mappers |
@@ -23,11 +23,11 @@ configured client wrapper, so call sites stay declarative.
 
 ## Calling an endpoint
 
-Import the generated operation from `$lib/api` and pass an option object (snake_case keys),
+Import the generated operation from `#lib/api/index.ts` and pass an option object (snake_case keys),
 destructuring `{ data }`:
 
 ```ts
-import { listServices, updateService } from '$lib/api';
+import { listServices, updateService } from '#lib/api/index.ts';
 
 const { data: services } = await listServices({ query: { status: 'pending', page, per_page: 25 } });
 const { data: updated } = await updateService({ path: { id }, body: { display_name } });
@@ -55,7 +55,7 @@ directly for API endpoints.
    ```
 
    CI gates on staleness of both paths.
-4. Use the new generated operation from `$lib/api`.
+4. Use the new generated operation from `#lib/api/index.ts`.
 
 ## Non-spec endpoints
 

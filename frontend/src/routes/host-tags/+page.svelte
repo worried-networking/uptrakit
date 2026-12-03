@@ -3,7 +3,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import {
 		listHostTags,
 		createHostTag,
@@ -11,20 +11,20 @@
 		deleteHostTag,
 		batchHostTags,
 		executeBatchChunked
-	} from '$lib/api';
-	import type { HostTagResponse, BatchActionResponse } from '$lib/api';
-	import { Actions, hasAnyAction } from '$lib/api';
-	import { formatDate, parseUrlPage, nextValidPage } from '$lib/utils';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import { createUrlParam } from '$lib/url-params.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { Checkbox, Input, Textarea } from '$lib/components/forms';
-	import EllipsisIcon from '$lib/components/icons/EllipsisIcon.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import BatchActionBar from '$lib/components/BatchActionBar.svelte';
-	import BatchResultDialog from '$lib/components/BatchResultDialog.svelte';
+	} from '#lib/api/index.ts';
+	import type { HostTagResponse, BatchActionResponse } from '#lib/api/index.ts';
+	import { Actions, hasAnyAction } from '#lib/api/index.ts';
+	import { formatDate, parseUrlPage, nextValidPage } from '#lib/utils.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import { createUrlParam } from '#lib/url-params.svelte.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { Checkbox, Input, Textarea } from '#lib/components/forms/index.ts';
+	import EllipsisIcon from '#lib/components/icons/EllipsisIcon.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import BatchActionBar from '#lib/components/BatchActionBar.svelte';
+	import BatchResultDialog from '#lib/components/BatchResultDialog.svelte';
 	import {
 		ContextMenuItem,
 		ContextMenuShell,
@@ -36,8 +36,8 @@
 		SectionCard,
 		StatusBadge,
 		TableFooterBar
-	} from '$lib/components/ui';
-	import { FormFieldRow } from '$lib/components/forms';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow } from '#lib/components/forms/index.ts';
 
 	let tags: HostTagResponse[] = $state([]);
 	let error: string | null = $state(null);
@@ -125,7 +125,7 @@
 		} else {
 			next.searchParams.set('page', String(p));
 		}
-		void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+		void goto(next, { replace: true, reset: false });
 	}
 
 	function toggleMenu(id: string, button: HTMLElement) {

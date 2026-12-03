@@ -12,7 +12,7 @@ import {
 	setLoading,
 	setUser
 } from './auth.svelte';
-import type { AuthResponse, RefreshResponse, UserResponse } from '$lib/api';
+import type { AuthResponse, RefreshResponse, UserResponse } from '#lib/api/index.ts';
 
 vi.mock('./api', () => ({
 	me: vi.fn(),

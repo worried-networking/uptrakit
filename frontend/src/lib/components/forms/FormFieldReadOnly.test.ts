@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import FormFieldReadOnly from './FormFieldReadOnly.svelte';
-import ModalLayoutFixture from '$lib/test-mocks/form-field-read-only-with-modal-layout-fixture.svelte';
+import ModalLayoutFixture from '#lib/test-mocks/form-field-read-only-with-modal-layout-fixture.svelte';
 
 function makeSnippet(html: string) {
 	return createRawSnippet(() => ({

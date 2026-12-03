@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import AssignToHostModal from './AssignToHostModal.svelte';
-import { PluginCapability } from '$lib/api';
-import type { HostResponse, PluginConfigResponse, PluginTypeInfo, SoftwareItemDetailResponse } from '$lib/api';
+import { PluginCapability } from '#lib/api/index.ts';
+import type { HostResponse, PluginConfigResponse, PluginTypeInfo, SoftwareItemDetailResponse } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getSoftwareItem: vi.fn(),
 	listHosts: vi.fn(),
 	assignHosts: vi.fn(),
@@ -15,12 +15,12 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	listPluginTypes: vi.fn()
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn(),
 	showSuccess: vi.fn()
 }));
 
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 
 function makeHostsPage(items: HostResponse[]) {
 	return {

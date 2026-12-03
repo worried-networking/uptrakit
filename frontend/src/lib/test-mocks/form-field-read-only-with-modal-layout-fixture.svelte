@@ -1,6 +1,6 @@
 <script lang="ts">
-	import FormFieldReadOnly from '$lib/components/forms/FormFieldReadOnly.svelte';
-	import { FormLayout, setFormLayout } from '$lib/components/forms/form-layout-context';
+	import FormFieldReadOnly from '#lib/components/forms/FormFieldReadOnly.svelte';
+	import { FormLayout, setFormLayout } from '#lib/components/forms/form-layout-context.ts';
 
 	setFormLayout(FormLayout.Modal);
 

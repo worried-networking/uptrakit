@@ -10,8 +10,8 @@ import {
 	resolveInteraction
 } from './interactions';
 
-vi.mock('$lib/api', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api')>();
+vi.mock('#lib/api/index.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/api/index.ts')>();
 	return {
 		...actual,
 		readSurfaceInteraction: vi.fn(async () => ({ data: { ok: 'read' } })),
@@ -190,7 +190,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a get-method interaction to readSurfaceInteraction with flattened string query params', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'list', http_method: 'get' });
 
 		const result = await dispatchSurfaceInteraction(
@@ -214,7 +214,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('omits null/undefined param values from the query instead of stringifying them', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'list', http_method: 'get' });
 
 		await dispatchSurfaceInteraction('surface.page', interaction, {
@@ -232,7 +232,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a get-method interaction with an itemId to readSurfaceInteractionItem', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'item', http_method: 'get' });
 
 		await dispatchSurfaceInteraction('surface.page', interaction, { params: {} }, { itemId: 'host-1' });
@@ -244,7 +244,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a put-method interaction with an itemId to updateSurfaceInteractionItem with the id in path', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'item', http_method: 'put' });
 		const request = { params: { name: 'renamed' } };
 
@@ -258,7 +258,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a put-method interaction without an itemId to updateSurfaceInteraction', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'bulk', http_method: 'put' });
 		const request = { params: { name: 'renamed' } };
 
@@ -271,7 +271,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a delete-method interaction with an itemId to deleteSurfaceInteractionItem', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'item', http_method: 'delete' });
 		const request = { params: {} };
 
@@ -284,7 +284,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a delete-method interaction without an itemId to deleteSurfaceInteraction', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'bulk', http_method: 'delete' });
 		const request = { params: {} };
 
@@ -297,7 +297,7 @@ describe('dispatchSurfaceInteraction', () => {
 	});
 
 	it('routes a post-method (or default) interaction to invokeSurfaceInteraction unchanged', async () => {
-		const api = await import('$lib/api');
+		const api = await import('#lib/api/index.ts');
 		const interaction = makeInteraction({ interaction_id: 'surface.submit', http_method: 'post' });
 		const request = { params: { name: 'value' } };
 

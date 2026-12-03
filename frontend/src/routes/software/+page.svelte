@@ -3,7 +3,7 @@
 	import { SvelteSet, SvelteMap } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import {
 		ApiError,
 		listSoftwareItems,
@@ -18,7 +18,7 @@
 		executeBatchChunked,
 		previewSoftwareItemMerge,
 		executeSoftwareItemMerge
-	} from '$lib/api';
+	} from '#lib/api/index.ts';
 	import {
 		parseUrlPage,
 		isValidLogoUrl,
@@ -27,19 +27,19 @@
 		resolveDisplayVersion,
 		isValidExternalUrl,
 		formatDate
-	} from '$lib/utils';
-	import { connectInteractiveSession } from '$lib/interactive';
-	import type { InteractiveConnectionState } from '$lib/interactive';
-	import TerminalOutput from '$lib/components/TerminalOutput.svelte';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import AddSoftwareModal from '$lib/components/AddSoftwareModal.svelte';
-	import AssignToHostModal from '$lib/components/AssignToHostModal.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import BatchActionBar from '$lib/components/BatchActionBar.svelte';
-	import BatchResultDialog from '$lib/components/BatchResultDialog.svelte';
-	import SoftwareMergeWizard from '$lib/components/SoftwareMergeWizard.svelte';
+	} from '#lib/utils.ts';
+	import { connectInteractiveSession } from '#lib/interactive.ts';
+	import type { InteractiveConnectionState } from '#lib/interactive.ts';
+	import TerminalOutput from '#lib/components/TerminalOutput.svelte';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import AddSoftwareModal from '#lib/components/AddSoftwareModal.svelte';
+	import AssignToHostModal from '#lib/components/AssignToHostModal.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import BatchActionBar from '#lib/components/BatchActionBar.svelte';
+	import BatchResultDialog from '#lib/components/BatchResultDialog.svelte';
+	import SoftwareMergeWizard from '#lib/components/SoftwareMergeWizard.svelte';
 	import type {
 		SoftwareItemResponse,
 		SoftwareItemDetailResponse,
@@ -47,9 +47,9 @@
 		AttestationStatus,
 		BatchActionResponse,
 		MergeSoftwareItemSummary
-	} from '$lib/api';
-	import SurfaceReadPanel from '$lib/components/surfaces/SurfaceReadPanel.svelte';
-	import { Actions, hasAction, hasAnyAction, hasActionValue } from '$lib/api';
+	} from '#lib/api/index.ts';
+	import SurfaceReadPanel from '#lib/components/surfaces/SurfaceReadPanel.svelte';
+	import { Actions, hasAction, hasAnyAction, hasActionValue } from '#lib/api/index.ts';
 	import {
 		getSurfaceReadLoading,
 		getSurfaceReadModel,
@@ -57,8 +57,8 @@
 		getSurfacesBySlot,
 		loadSurfaceReadModels,
 		refreshSurfaceReadModel
-	} from '$lib/surfaces/registry.svelte';
-	import { filterSurfacesByAction, isSurfaceTabPending } from '$lib/surfaces/read-model';
+	} from '#lib/surfaces/registry.svelte.ts';
+	import { filterSurfacesByAction, isSurfaceTabPending } from '#lib/surfaces/read-model.ts';
 	import {
 		Callout,
 		ContextMenuItem,
@@ -73,11 +73,11 @@
 		SoftwareGroupList,
 		StatusBadge,
 		TabStrip
-	} from '$lib/components/ui';
-	import { FormFieldRow, Input, Checkbox, Select } from '$lib/components/forms';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Checkbox, Select } from '#lib/components/forms/index.ts';
 	import IgnoreRulesTab from './IgnoreRulesTab.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { createUrlParam } from '$lib/url-params.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { createUrlParam } from '#lib/url-params.svelte.ts';
 
 	let items: SoftwareItemResponse[] = $state([]);
 	let error: string | null = $state(null);
@@ -251,7 +251,7 @@
 		const next = new URL(page.url.href);
 		if (next.searchParams.has('merge_success')) {
 			next.searchParams.delete('merge_success');
-			void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+			void goto(next, { replace: true, reset: false });
 		}
 	});
 
@@ -370,7 +370,7 @@
 	function resetToPage1() {
 		const next = new URL(page.url.href);
 		next.searchParams.delete('page');
-		void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+		void goto(next, { replace: true, reset: false });
 	}
 
 	function setPage(p: number) {
@@ -380,7 +380,7 @@
 		} else {
 			next.searchParams.set('page', String(p));
 		}
-		void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+		void goto(next, { replace: true, reset: false });
 	}
 
 	function softwareItemDetailIsStale(previous: SoftwareItemResponse | undefined, next: SoftwareItemResponse): boolean {

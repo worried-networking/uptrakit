@@ -1,4 +1,4 @@
-import type { User, RegisterRequest, LoginRequest, OidcLinkRequest } from '$lib/api';
+import type { User, RegisterRequest, LoginRequest, OidcLinkRequest } from '#lib/api/index.ts';
 import * as api from './api';
 import { getAccessToken, setAccessToken, getSessionExpired, setSessionExpired } from './token-store.svelte';
 

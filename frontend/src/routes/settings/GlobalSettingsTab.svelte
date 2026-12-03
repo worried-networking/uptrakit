@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import {
 		getGithubProviderSettings,
 		getSystemAlerts,
@@ -12,21 +12,21 @@
 		getZeroconfSettings,
 		updateZeroconfSettings,
 		rotateCa
-	} from '$lib/api';
-	import { Actions, hasAnyAction, hasActionValue, ApiError } from '$lib/api';
-	import type { SystemAlert } from '$lib/api';
-	import { getOAuthSettings, updateOAuthSettings } from '$lib/api/oauth';
-	import type { OAuthSettingsResponse } from '$lib/api/oauth';
-	import { showSuccess, showError, clearError } from '$lib/notifications.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	} from '#lib/api/index.ts';
+	import { Actions, hasAnyAction, hasActionValue, ApiError } from '#lib/api/index.ts';
+	import type { SystemAlert } from '#lib/api/index.ts';
+	import { getOAuthSettings, updateOAuthSettings } from '#lib/api/oauth.ts';
+	import type { OAuthSettingsResponse } from '#lib/api/oauth.ts';
+	import { showSuccess, showError, clearError } from '#lib/notifications.svelte.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import SystemServicesSettings from './SystemServicesSettings.svelte';
-	import SurfaceReadPanel from '$lib/components/surfaces/SurfaceReadPanel.svelte';
-	import { Callout, SectionCard, StatusBadge } from '$lib/components/ui';
-	import { FormFieldRow, FormFieldReadOnly, Input, Textarea, Checkbox, Select } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import { createFormDraft } from '$lib/forms/draft.svelte';
-	import { getSurfaceReadModel, getSurfacesBySlot, loadSurfaceReadModels } from '$lib/surfaces/registry.svelte';
-	import { filterSurfacesByAction, shouldUseSurfaceRoute } from '$lib/surfaces/read-model';
+	import SurfaceReadPanel from '#lib/components/surfaces/SurfaceReadPanel.svelte';
+	import { Callout, SectionCard, StatusBadge } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, FormFieldReadOnly, Input, Textarea, Checkbox, Select } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { createFormDraft } from '#lib/forms/draft.svelte.ts';
+	import { getSurfaceReadModel, getSurfacesBySlot, loadSurfaceReadModels } from '#lib/surfaces/registry.svelte.ts';
+	import { filterSurfacesByAction, shouldUseSurfaceRoute } from '#lib/surfaces/read-model.ts';
 
 	// --- Network Settings ---
 	let trustedProxiesText: string = $state('');

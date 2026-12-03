@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { showError } from '$lib/notifications.svelte';
+import { showError } from '#lib/notifications.svelte.ts';
 import type {
 	MergeSoftwareItemSummary,
 	MergeSoftwareItemsExecuteRequest,
 	MergeSoftwareItemsExecuteResponse,
 	MergeSoftwareItemsPreviewRequest,
 	MergeSoftwareItemsPreviewResponse
-} from '$lib/api';
+} from '#lib/api/index.ts';
 import SoftwareMergeWizard from './SoftwareMergeWizard.svelte';
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn()
 }));
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import ModalBackdrop from './ModalBackdrop.svelte';
 	import type { Snippet } from 'svelte';
-	import { FormLayout, setFormLayout } from '$lib/components/forms/form-layout-context';
+	import { FormLayout, setFormLayout } from '#lib/components/forms/form-layout-context.ts';
 
 	setFormLayout(FormLayout.Modal);
 

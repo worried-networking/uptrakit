@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
-import type { SurfaceProviderInfo, SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
+import type { SurfaceProviderInfo, SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
 import {
 	clearSurfaceRegistry,
 	getSurfaceReadFailed,
@@ -15,10 +15,10 @@ import {
 	refreshSurfaceReadModel,
 	resolveSurfacePageNavItems
 } from './registry.svelte';
-import { getSurfaceRead, listSurfaceProviders, listSurfaces } from '$lib/api';
+import { getSurfaceRead, listSurfaceProviders, listSurfaces } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listSurfaces: vi.fn(),
 	listSurfaceProviders: vi.fn(),
 	getSurfaceRead: vi.fn()

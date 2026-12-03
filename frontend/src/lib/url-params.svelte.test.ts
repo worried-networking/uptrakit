@@ -37,7 +37,7 @@ describe('createUrlParam', () => {
 		await fireEvent.click(screen.getByTestId('do-set'));
 		expect(vi.mocked(goto)).toHaveBeenCalledWith(
 			expect.objectContaining({ searchParams: expect.any(URLSearchParams) }),
-			{ replaceState: true, keepFocus: true, noScroll: true }
+			{ replace: true, reset: false }
 		);
 		const calledUrl: URL = vi.mocked(goto).mock.calls[0][0] as URL;
 		expect(calledUrl.searchParams.get('query')).toBe('nginx');

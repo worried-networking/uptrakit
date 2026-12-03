@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listLog: vi.fn(),
 	listChannels: vi.fn()
 }));
-vi.mock('$lib/auth.svelte', () => ({ getUser: vi.fn(() => null) }));
+vi.mock('#lib/auth.svelte.ts', () => ({ getUser: vi.fn(() => null) }));
 
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 import NotificationLogView from './NotificationLogView.svelte';
 
 // The generated SDK fns resolve to `{ data }`. Wrap + type via the generated return shape.

@@ -5,7 +5,7 @@ import type {
 	SurfaceProviderInfo,
 	SurfaceReadResponse,
 	SurfaceResponse
-} from '$lib/surfaces/contract';
+} from '#lib/surfaces/contract.ts';
 
 export interface ParityBuiltInTab {
 	id: string;

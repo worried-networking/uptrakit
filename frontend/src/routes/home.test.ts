@@ -1,27 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
-import { Actions, type PaginatedResponse, type ServiceResponse, type UpdateHistoryResponse } from '$lib/api';
+import { Actions, type PaginatedResponse, type ServiceResponse, type UpdateHistoryResponse } from '#lib/api/index.ts';
 import homeSource from './+page.svelte?raw';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listHosts: vi.fn(),
 	listServices: vi.fn(),
 	listSoftwareItems: vi.fn(),
 	listUpdateHistory: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => () => {})
 }));
 
 import HomePage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 
 const user = {
 	id: '00000000-0000-0000-0000-000000000101',

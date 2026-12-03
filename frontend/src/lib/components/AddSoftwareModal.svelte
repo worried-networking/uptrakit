@@ -1,12 +1,12 @@
 <script lang="ts">
-	import Modal from '$lib/components/Modal.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { Input, Checkbox, FormFieldRow } from '$lib/components/forms';
-	import { Callout } from '$lib/components/ui';
-	import { createSoftwareItem } from '$lib/api';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import { isValidLogoUrl } from '$lib/utils';
-	import type { SoftwareItemResponse } from '$lib/api';
+	import Modal from '#lib/components/Modal.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { Input, Checkbox, FormFieldRow } from '#lib/components/forms/index.ts';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import { createSoftwareItem } from '#lib/api/index.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import { isValidLogoUrl } from '#lib/utils.ts';
+	import type { SoftwareItemResponse } from '#lib/api/index.ts';
 
 	let {
 		onclose,

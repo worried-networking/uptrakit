@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { SectionCard } from '$lib/components/ui';
+	import { SectionCard } from '#lib/components/ui/index.ts';
 	import { computeDiff, type DiffEntry } from './diff';
 
 	type Props = {

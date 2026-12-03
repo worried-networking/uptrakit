@@ -1,24 +1,24 @@
 <script lang="ts">
 	import SurfaceRenderer from './SurfaceRenderer.svelte';
-	import { apiGet } from '$lib/api';
-	import Button from '$lib/components/Button.svelte';
-	import Callout from '$lib/components/ui/Callout.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import ProviderSelector from '$lib/components/ui/ProviderSelector.svelte';
-	import { getSurfaceProviders } from '$lib/surfaces/registry.svelte';
-	import { buildStaticSurfaceData, isSurfaceReadRenderable } from '$lib/surfaces/read-model';
+	import { apiGet } from '#lib/api/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import Callout from '#lib/components/ui/Callout.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import ProviderSelector from '#lib/components/ui/ProviderSelector.svelte';
+	import { getSurfaceProviders } from '#lib/surfaces/registry.svelte.ts';
+	import { buildStaticSurfaceData, isSurfaceReadRenderable } from '#lib/surfaces/read-model.ts';
 	import {
 		buildSurfaceInteractionRequest,
 		dispatchSurfaceInteraction,
 		resolveInteraction,
 		type SurfaceEncryptionContext
-	} from '$lib/surfaces/interactions';
+	} from '#lib/surfaces/interactions.ts';
 	import type {
 		DataSourceDescriptor,
 		InteractionDescriptor,
 		SurfaceReadResponse,
 		SurfaceResponse
-	} from '$lib/surfaces/contract';
+	} from '#lib/surfaces/contract.ts';
 
 	let {
 		surface,

@@ -185,7 +185,7 @@ Color note: `@tailwindcss/forms` sets `appearance: none` on checkboxes making `a
 Horizontal card-tile selector for mutually exclusive string options. No radio indicators — selection is conveyed by accent border and background tint
 only.
 
-**Location:** `frontend/src/lib/components/forms/RadioCardGroup.svelte` **Import:** `import { RadioCardGroup } from '$lib/components/forms';`
+**Location:** `frontend/src/lib/components/forms/RadioCardGroup.svelte` **Import:** `import { RadioCardGroup } from '#lib/components/forms/index.ts';`
 
 ```typescript
 // frontend/src/lib/components/forms/RadioCardGroup.svelte
@@ -297,7 +297,7 @@ Titles in `SectionCard` must follow **Title Case** (e.g. "OAuth Settings", not "
 Svelte 5 reactive factory for the settings draft pattern: tracks server-committed state versus in-progress edits, computes dirty state, and provides
 load/commit/discard lifecycle methods.
 
-**Location:** `frontend/src/lib/forms/draft.svelte.ts` **Import:** `import { createFormDraft } from '$lib/forms/draft.svelte';`
+**Location:** `frontend/src/lib/forms/draft.svelte.ts` **Import:** `import { createFormDraft } from '#lib/forms/draft.svelte.ts';`
 
 ```typescript
 interface FormDraft<T> {
@@ -321,7 +321,7 @@ etc.
 
 ```svelte
 <script lang="ts">
-  import { createFormDraft } from '$lib/forms/draft.svelte';
+  import { createFormDraft } from '#lib/forms/draft.svelte.ts';
 
   let form = createFormDraft({ mode: 'open', maxUsers: 100 });
 </script>

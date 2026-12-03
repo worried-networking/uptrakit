@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SectionCard } from '$lib/components/ui';
-	import { FormFieldRow, Checkbox, Input, RadioCardGroup } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import { createFormDraft } from '$lib/forms/draft.svelte';
-	import { getAccessSettings, updateAccessSettings } from '$lib/api';
-	import type { UpdateAccessSettingsRequest } from '$lib/api';
+	import { SectionCard } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Checkbox, Input, RadioCardGroup } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { createFormDraft } from '#lib/forms/draft.svelte.ts';
+	import { getAccessSettings, updateAccessSettings } from '#lib/api/index.ts';
+	import type { UpdateAccessSettingsRequest } from '#lib/api/index.ts';
 
 	let {
 		onSuccess,

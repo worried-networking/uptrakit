@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
-import { hasActionValue } from '$lib/api/local-types';
-import type { User } from '$lib/api/local-types';
+import type { SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
+import { hasActionValue } from '#lib/api/local-types.ts';
+import type { User } from '#lib/api/local-types.ts';
 import {
 	buildStaticSurfaceData,
 	filterSurfacesByAction,

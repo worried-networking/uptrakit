@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { listLog, listChannels } from '$lib/api';
-	import type { NotificationLogResponse, NotificationChannelResponse, NotificationEventType } from '$lib/api';
+	import { listLog, listChannels } from '#lib/api/index.ts';
+	import type { NotificationLogResponse, NotificationChannelResponse, NotificationEventType } from '#lib/api/index.ts';
 	import {
 		DataTable,
 		SectionCard,
@@ -8,8 +8,8 @@
 		TableFooterBar,
 		type DataTableColumn,
 		type StatusBadgeTone
-	} from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
+	} from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	const EVENT_TYPE_LABELS: Record<NotificationEventType, string> = {
 		update_available: 'Update Available',

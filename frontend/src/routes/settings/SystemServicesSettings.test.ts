@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listSystemEnrollmentTokens: vi
 		.fn()
 		.mockResolvedValue({ data: { items: [], total: 0, page: 1, per_page: 20, total_pages: 0 } }),
@@ -10,7 +10,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	revokeSystemEnrollmentToken: vi.fn()
 }));
 
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 import SystemServicesSettings from './SystemServicesSettings.svelte';
 
 const props = { onSuccess: vi.fn(), onError: vi.fn() };

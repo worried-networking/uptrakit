@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type PlaywrightTestConfig } from '@playwright/test';
 
 /**
  * Playwright end-to-end test configuration.
@@ -23,7 +23,7 @@ export const baseConfig = {
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 2 : 0,
 	workers: process.env.CI ? 1 : undefined,
-	reporter: [['html', { open: 'never' }]] as const,
+	reporter: [['html', { open: 'never' }]],
 	// Cross-host pixel jitter: dev macOS vs `macos-latest` CI runner have minor
 	// font-rendering drift (~1–2 px). 2% absorbs the noise without hiding real
 	// regressions. Per-test stricter ratios still win via local override.
@@ -69,6 +69,6 @@ export const baseConfig = {
 		url: 'http://localhost:5173',
 		reuseExistingServer: !process.env.CI
 	}
-};
+} satisfies PlaywrightTestConfig;
 
 export default defineConfig(baseConfig);

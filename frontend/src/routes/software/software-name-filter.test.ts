@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
-import { Actions } from '$lib/api';
+import { Actions } from '#lib/api/index.ts';
 
 vi.mock('$app/state', () => ({
 	page: {
@@ -9,9 +9,9 @@ vi.mock('$app/state', () => ({
 }));
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/auth.svelte', () => ({ getUser: vi.fn(() => null) }));
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/auth.svelte.ts', () => ({ getUser: vi.fn(() => null) }));
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listSoftwareItems: vi.fn(async () => ({ data: { items: [], page: 1, per_page: 50, total: 0, total_pages: 1 } })),
 	deleteSoftwareItem: vi.fn(async () => undefined),
 	checkVersions: vi.fn(async () => undefined),
@@ -24,8 +24,8 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	previewSoftwareItemMerge: vi.fn(async () => undefined),
 	executeSoftwareItemMerge: vi.fn(async () => undefined)
 }));
-vi.mock('$lib/stores/events.svelte', () => ({ subscribeToEvent: vi.fn(() => () => {}) }));
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({ subscribeToEvent: vi.fn(() => () => {}) }));
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadLoading: vi.fn(() => false),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceReadRequested: vi.fn(() => false),
@@ -33,15 +33,15 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 	loadSurfaceReadModels: vi.fn(async () => {}),
 	refreshSurfaceReadModel: vi.fn(async () => {})
 }));
-vi.mock('$lib/surfaces/read-model', () => ({
+vi.mock('#lib/surfaces/read-model.ts', () => ({
 	filterSurfacesByAction: vi.fn(() => []),
 	isSurfaceTabPending: vi.fn(() => false)
 }));
-vi.mock('$lib/notifications.svelte', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
+vi.mock('#lib/notifications.svelte.ts', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
 
 import SoftwarePage from './+page.svelte';
-import * as auth from '$lib/auth.svelte';
-import * as api from '$lib/api';
+import * as auth from '#lib/auth.svelte.ts';
+import * as api from '#lib/api/index.ts';
 import { page } from '$app/state';
 
 const viewUser = {

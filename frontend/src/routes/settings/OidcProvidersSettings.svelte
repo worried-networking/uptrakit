@@ -6,15 +6,15 @@
 		deleteProvider,
 		activateProvider,
 		deactivateProvider
-	} from '$lib/api';
-	import type { OidcProviderResponse, CreateOidcProviderRequest, UpdateOidcProviderRequest } from '$lib/api';
-	import { isValidLogoUrl } from '$lib/utils';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import { getIsOnline } from '$lib/stores/network.svelte';
-	import { Callout, DataTable, SectionCard, StatusBadge, type DataTableColumn } from '$lib/components/ui';
-	import { FormFieldRow, Checkbox, Input, Textarea } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	} from '#lib/api/index.ts';
+	import type { OidcProviderResponse, CreateOidcProviderRequest, UpdateOidcProviderRequest } from '#lib/api/index.ts';
+	import { isValidLogoUrl } from '#lib/utils.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import { getIsOnline } from '#lib/stores/network.svelte.ts';
+	import { Callout, DataTable, SectionCard, StatusBadge, type DataTableColumn } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Checkbox, Input, Textarea } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let {
 		providers,

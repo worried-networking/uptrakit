@@ -3,17 +3,20 @@ import { fileURLToPath, URL } from 'url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-	plugins: [svelte()],
+	plugins: [
+		// SvelteKit 3 has no svelte.config.js; the component compiler needs no extra
+		// options here (Svelte 5 strips `lang="ts"` natively), so opt out of the lookup.
+		svelte({ configFile: false })
+	],
 	resolve: {
 		// Force browser entry points so Svelte's client runtime is used in jsdom
 		// (prevents "mount() is not available on the server" errors).
 		conditions: ['browser'],
 		alias: {
-			// Mirror SvelteKit's $lib alias so component tests can import from $lib/...
-			$lib: fileURLToPath(new URL('./src/lib', import.meta.url)),
 			// Stub SvelteKit virtual modules that don't exist in jsdom
 			'$app/state': fileURLToPath(new URL('./src/lib/test-mocks/app-state.svelte.ts', import.meta.url)),
-			'$app/navigation': fileURLToPath(new URL('./src/lib/test-mocks/app-navigation.ts', import.meta.url))
+			'$app/navigation': fileURLToPath(new URL('./src/lib/test-mocks/app-navigation.ts', import.meta.url)),
+			'$app/paths': fileURLToPath(new URL('./src/lib/test-mocks/app-paths.ts', import.meta.url))
 		}
 	},
 	test: {

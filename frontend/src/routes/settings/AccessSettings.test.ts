@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getAccessSettings: vi.fn(async () => ({
 		data: {
 			mode: 'open',
@@ -20,9 +20,9 @@ vi.mock('$lib/api', async (importOriginal) => ({
 		}
 	}))
 }));
-vi.mock('$lib/stores/network.svelte', () => ({ getIsOnline: vi.fn(() => true) }));
+vi.mock('#lib/stores/network.svelte.ts', () => ({ getIsOnline: vi.fn(() => true) }));
 
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 import AccessSettings from './AccessSettings.svelte';
 
 const defaultProps = { onSuccess: vi.fn(), onError: vi.fn() };

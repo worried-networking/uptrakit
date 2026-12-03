@@ -7,10 +7,10 @@ All primitives are exported from `frontend/src/lib/components/ui/index.ts`.
 Import pattern:
 
 ```typescript
-import { Button, Callout, StatusBadge } from "$lib/components/ui";
+import { Button, Callout, StatusBadge } from "#lib/components/ui/index.ts";
 ```
 
-Non-UI-barrel components (`Button`, `Input`, `Textarea`, `Checkbox`, `Modal`, `ContextMenu`) are in `$lib/components` and re-exported through the
+Non-UI-barrel components (`Button`, `Input`, `Textarea`, `Checkbox`, `Modal`, `ContextMenu`) are in `src/lib/components/` and re-exported through the
 barrel where noted.
 
 **Status:** `Implemented` (all components below)
@@ -219,7 +219,7 @@ Inline info icon that reveals a styled tooltip bubble on hover or focus. Use for
 visible.
 
 **Location:** `frontend/src/lib/components/ui/Tooltip.svelte`\
-**Import:** `import { Tooltip } from '$lib/components/ui';`
+**Import:** `import { Tooltip } from '#lib/components/ui/index.ts';`
 
 ```typescript
 // frontend/src/lib/components/ui/Tooltip.svelte
@@ -601,7 +601,7 @@ The three artifacts below were introduced by the 2026-05-26 unified-filter-bars 
 ### FilterBar
 
 **File:** `frontend/src/lib/components/ui/FilterBar.svelte`
-**Export:** `$lib/components/ui`
+**Export:** `#lib/components/ui/index.ts`
 
 Layout shell for table card header rows. Purely presentational — no filter logic. Provides a standard two-zone flex layout: filters on the left,
 primary actions on the right.
@@ -647,7 +647,7 @@ stacks vertically.
 ### ExpandableSearch
 
 **File:** `frontend/src/lib/components/ui/ExpandableSearch.svelte`
-**Export:** `$lib/components/ui`
+**Export:** `#lib/components/ui/index.ts`
 
 Expandable inline search widget for use inside `FilterBar`. Collapsed state is a ghost icon button; expanded state is a controlled
 `<Input type="search">` with a clear (X) button. Controlled component — parent owns the committed (URL-synced) value.
@@ -667,7 +667,7 @@ prop changes sync local state via `$effect` (handles browser back/external nav).
 
 ```svelte
 <script lang="ts">
-  import { createUrlParam } from '$lib/url-params.svelte';
+  import { createUrlParam } from '#lib/url-params.svelte.ts';
   const queryParam = createUrlParam('query');
 </script>
 
@@ -682,7 +682,7 @@ prop changes sync local state via `$effect` (handles browser back/external nav).
 ### createUrlParam
 
 **File:** `frontend/src/lib/url-params.svelte.ts`
-**Import:** `import { createUrlParam } from '$lib/url-params.svelte';`
+**Import:** `import { createUrlParam } from '#lib/url-params.svelte.ts';`
 
 Svelte 5 reactive factory binding a single URL search-param to a `{ value, set() }` API. Sibling of `createFormDraft` (see
 [`forms.md`](forms.md#createformdraft)) — both wrap a reactive source with a stable read/write API. `createUrlParam` is the canonical way to make
@@ -691,7 +691,7 @@ table filters URL-reactive.
 **Signature:** `createUrlParam<T>(key: string, options?: UrlParamOptions<T>): UrlParam<T>`
 
 **Returns:** `{ readonly value: T; set(v: T): void }` — `value` is reactive (updates on every URL change); `set()` navigates via
-`goto(replaceState: true)` and **always removes `page=` from the URL** (pagination reset on every filter change).
+`goto(next, { replace: true, reset: false })` and **always removes `page=` from the URL** (pagination reset on every filter change).
 
 **Options:**
 
@@ -899,7 +899,7 @@ Usage:
 Not in the UI barrel — import directly:
 
 ```typescript
-import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
+import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
 ```
 
 ---

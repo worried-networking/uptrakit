@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Select } from '$lib/components/forms';
+	import { Select } from '#lib/components/forms/index.ts';
 
 	export type ProviderOption = {
 		id: string;

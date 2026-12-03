@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { resetData } from '$lib/api';
-	import type { ResetDeletedCounts } from '$lib/api';
-	import { getIsOnline } from '$lib/stores/network.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import { SectionCard } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
-	import { Input } from '$lib/components/forms';
+	import { resetData } from '#lib/api/index.ts';
+	import type { ResetDeletedCounts } from '#lib/api/index.ts';
+	import { getIsOnline } from '#lib/stores/network.svelte.ts';
+	import Modal from '#lib/components/Modal.svelte';
+	import { SectionCard } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { Input } from '#lib/components/forms/index.ts';
 
 	let {
 		onSuccess,

@@ -1,26 +1,32 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { navigateAfterAuth } from '#lib/navigation.ts';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
-	import { authMethods as fetchAuthMethods, extractErrorMessage, loginRaw, authenticatedFetch } from '$lib/api';
+	import {
+		authMethods as fetchAuthMethods,
+		extractErrorMessage,
+		loginRaw,
+		authenticatedFetch
+	} from '#lib/api/index.ts';
 	import {
 		getUser,
 		handleOidcCallback,
 		handleOidcCompleteRegistration,
 		handleOidcLink,
 		handleOidcLogin
-	} from '$lib/auth.svelte';
-	import { setAccessToken, setSessionExpired } from '$lib/token-store.svelte';
-	import { setUser } from '$lib/auth.svelte';
-	import { getIsOnline } from '$lib/stores/network.svelte';
-	import type { AuthMethodsResponse, MfaChallengeResponse, AuthResponse } from '$lib/api';
-	import { isValidLogoUrl, safeRedirect as safeRedirectFn } from '$lib/utils';
-	import MfaStep from '$lib/components/mfa/MfaStep.svelte';
-	import { Callout } from '$lib/components/ui';
-	import { FormFieldRow, Input } from '$lib/components/forms';
-	import PublicEntryShell, { PUBLIC_ENTRY_FORM_CLASS } from '$lib/components/ui/PublicEntryShell.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import Link from '$lib/components/Link.svelte';
+	} from '#lib/auth.svelte.ts';
+	import { setAccessToken, setSessionExpired } from '#lib/token-store.svelte.ts';
+	import { setUser } from '#lib/auth.svelte.ts';
+	import { getIsOnline } from '#lib/stores/network.svelte.ts';
+	import type { AuthMethodsResponse, MfaChallengeResponse, AuthResponse } from '#lib/api/index.ts';
+	import { isValidLogoUrl, safeRedirect as safeRedirectFn } from '#lib/utils.ts';
+	import MfaStep from '#lib/components/mfa/MfaStep.svelte';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input } from '#lib/components/forms/index.ts';
+	import PublicEntryShell, { PUBLIC_ENTRY_FORM_CLASS } from '#lib/components/ui/PublicEntryShell.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import Link from '#lib/components/Link.svelte';
 
 	type LoginFieldErrors = {
 		email: string;
@@ -52,11 +58,12 @@
 		if (getUser() && !hasRedirected) {
 			hasRedirected = true;
 			if (page.url.searchParams.get('_auth_context') === 'oauth') {
-				// goto() for /oauth/authorize falls back to a hard browser reload (SvelteKit
-				// throws "Not found"), which carries no Authorization header → server redirects
-				// back to /login → infinite loop → Chrome 20-redirect limit → file download.
+				// /oauth/authorize is served by the backend, not by a SvelteKit route, so it
+				// cannot be reached client-side: goto() rejects it (navigation_route_missing),
+				// and a full page load carries no Authorization header → server redirects back
+				// to /login → infinite loop → Chrome 20-redirect limit → file download.
 				// Use authenticatedFetch so the Bearer token is sent. The server may redirect
-				// to an internal consent page (/oauth/consent/…) or directly to the external
+				// to an internal consent page (/oauth/consent/…) or directly to the
 				// redirect_uri (returning users with existing consent). Handle both cases.
 				const controller = new AbortController();
 				authenticatedFetch(safeRedirect(), { signal: controller.signal })
@@ -72,7 +79,9 @@
 						}
 						const dest = new URL(href);
 						if (dest.origin === window.location.origin) {
-							goto(dest.pathname + dest.search + dest.hash);
+							// Usually the consent page (an app route); a same-origin
+							// redirect_uri outside the app gets a full page load.
+							void navigateAfterAuth(dest.href);
 						} else {
 							// External redirect_uri (e.g. consent was previously granted).
 							window.location.href = href;
@@ -84,7 +93,7 @@
 					});
 				return () => controller.abort();
 			} else {
-				goto(safeRedirect());
+				void navigateAfterAuth(safeRedirect());
 			}
 		}
 	});
@@ -98,7 +107,7 @@
 		if (oidcCode && processedOidcCode !== oidcCode) {
 			processedOidcCode = oidcCode;
 			handleOidcCallback(oidcCode)
-				.then(() => goto(safeRedirect()))
+				.then(() => navigateAfterAuth(safeRedirect()))
 				.catch((err) => {
 					bannerError = err instanceof Error ? err.message : 'OIDC login failed';
 				});
@@ -224,7 +233,7 @@
 		setUser(res.user);
 		setSessionExpired(false);
 		mfaChallenge = null;
-		goto(safeRedirect());
+		void navigateAfterAuth(safeRedirect());
 	}
 
 	async function onSubmit(e: SubmitEvent) {
@@ -256,7 +265,7 @@
 			setAccessToken(authRes.access_token);
 			setUser(authRes.user);
 			setSessionExpired(false);
-			goto(safeRedirect());
+			void navigateAfterAuth(safeRedirect());
 		} catch (err) {
 			bannerError = err instanceof Error ? err.message : 'Login failed';
 		}
@@ -279,7 +288,7 @@
 		if (!validateLinkPassword()) return;
 		try {
 			await handleOidcLink(linkToken, linkPassword);
-			goto(safeRedirect());
+			void navigateAfterAuth(safeRedirect());
 		} catch (err) {
 			bannerError = err instanceof Error ? err.message : 'Account linking failed';
 		}
@@ -291,7 +300,7 @@
 		if (!validateRegistrationToken()) return;
 		try {
 			await handleOidcCompleteRegistration(registrationCode, registrationTokenInput);
-			goto(safeRedirect());
+			void navigateAfterAuth(safeRedirect());
 		} catch (err) {
 			bannerError = err instanceof Error ? err.message : 'Registration failed';
 		}

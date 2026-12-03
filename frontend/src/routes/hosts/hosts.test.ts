@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { HostResponse, PaginatedResponse } from '$lib/api';
-import { Actions } from '$lib/api';
+import type { HostResponse, PaginatedResponse } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listHosts: vi.fn(),
 	updateHost: vi.fn(),
 	deactivateHost: vi.fn(),
@@ -13,23 +13,23 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	executeBatchChunked: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null),
 	getAccessToken: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => () => {})
 }));
 
 import HostsPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -272,7 +272,7 @@ describe('Hosts Page', () => {
 		vi.mocked(api.discoverHost).mockResolvedValue({ data: { plugins_queued: 2, message: 'ok' } } as unknown as Awaited<
 			ReturnType<typeof api.discoverHost>
 		>);
-		const { showSuccess } = await import('$lib/notifications.svelte');
+		const { showSuccess } = await import('#lib/notifications.svelte.ts');
 
 		render(HostsPage);
 		await waitFor(() => expect(screen.getByText('Production Server')).toBeInTheDocument());
@@ -295,7 +295,7 @@ describe('Hosts Page', () => {
 		vi.mocked(api.discoverHost).mockResolvedValue({
 			data: { plugins_queued: 0, message: 'no plugins' }
 		} as unknown as Awaited<ReturnType<typeof api.discoverHost>>);
-		const { showSuccess } = await import('$lib/notifications.svelte');
+		const { showSuccess } = await import('#lib/notifications.svelte.ts');
 
 		render(HostsPage);
 		await waitFor(() => expect(screen.getByText('Production Server')).toBeInTheDocument());

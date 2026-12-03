@@ -3,7 +3,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import {
 		getHost,
 		listUpdateHistory,
@@ -17,21 +17,28 @@
 		listHostTags,
 		setHostTags,
 		listSoftwareItems
-	} from '$lib/api';
-	import { formatDate, formatVersion, resolveDisplayVersion } from '$lib/utils';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import Pagination from '$lib/components/Pagination.svelte';
-	import { Actions, PluginCapability, hasAction, hasAnyAction, hasActionValue, isAuthorityUnavailable } from '$lib/api';
-	import SurfaceReadPanel from '$lib/components/surfaces/SurfaceReadPanel.svelte';
+	} from '#lib/api/index.ts';
+	import { formatDate, formatVersion, resolveDisplayVersion } from '#lib/utils.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Pagination from '#lib/components/Pagination.svelte';
+	import {
+		Actions,
+		PluginCapability,
+		hasAction,
+		hasAnyAction,
+		hasActionValue,
+		isAuthorityUnavailable
+	} from '#lib/api/index.ts';
+	import SurfaceReadPanel from '#lib/components/surfaces/SurfaceReadPanel.svelte';
 	import {
 		getSurfaceReadModel,
 		getSurfacesBySlot,
 		loadSurfaceReadModels,
 		refreshSurfaceReadModel
-	} from '$lib/surfaces/registry.svelte';
+	} from '#lib/surfaces/registry.svelte.ts';
 	import type {
 		HostAgentSummary,
 		HostResponse,
@@ -41,12 +48,12 @@
 		HostDiscoveryAllowlistEntry,
 		HostTagResponse,
 		SoftwareItemResponse
-	} from '$lib/api';
-	import type { PluginTypeInfo } from '$lib/api';
-	import Button from '$lib/components/Button.svelte';
-	import TagBadge from '$lib/components/TagBadge.svelte';
-	import { CheckboxList } from '$lib/components/forms';
-	import type { CheckboxListItem } from '$lib/components/forms';
+	} from '#lib/api/index.ts';
+	import type { PluginTypeInfo } from '#lib/api/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import TagBadge from '#lib/components/TagBadge.svelte';
+	import { CheckboxList } from '#lib/components/forms/index.ts';
+	import type { CheckboxListItem } from '#lib/components/forms/index.ts';
 	import {
 		Callout,
 		DataTable,
@@ -56,8 +63,8 @@
 		StatusBadge,
 		type DataTableColumn,
 		type StatusBadgeTone
-	} from '$lib/components/ui';
-	import { FormFieldRow, Input, Select } from '$lib/components/forms';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Select } from '#lib/components/forms/index.ts';
 
 	const id = $derived(page.params.id as string);
 

@@ -19,7 +19,7 @@ vi.mock('$app/navigation', () => ({
 	goto: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'user-1',
 		email: 'user@example.com',
@@ -36,26 +36,26 @@ vi.mock('$lib/auth.svelte', () => ({
 	setSessionExpired: vi.fn()
 }));
 
-vi.mock('$lib/theme.svelte', () => ({
+vi.mock('#lib/theme.svelte.ts', () => ({
 	getThemeMode: vi.fn(() => 'system'),
 	setThemeMode: vi.fn(),
 	initTheme: vi.fn()
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getSystemAlerts: vi.fn(async () => ({ data: { alerts: [] } }))
 }));
 
-vi.mock('$lib/stores/network.svelte', () => ({
+vi.mock('#lib/stores/network.svelte.ts', () => ({
 	getIsOnline: vi.fn(() => true)
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => vi.fn())
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	loadSurfaceRegistry: vi.fn(),
 	clearSurfaceRegistry: vi.fn(),
 	getSurfacesBySlot: vi.fn(() => []),
@@ -87,7 +87,7 @@ const migratedRouteSources = [
 describe('shared-surface route migration', () => {
 	it('uses shared-surface runtime modules in migrated routes', () => {
 		for (const content of migratedRouteSources) {
-			expect(content).toContain('$lib/surfaces');
+			expect(content).toContain('#lib/surfaces');
 		}
 	});
 

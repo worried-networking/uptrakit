@@ -3,7 +3,7 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import {
 		getSoftwareItem,
 		listSoftwareItems,
@@ -17,28 +17,28 @@
 		previewSoftwareItemMerge,
 		executeSoftwareItemMerge,
 		ApiError
-	} from '$lib/api';
-	import { formatDate, formatVersion, isValidExternalUrl, isValidLogoUrl, resolveDisplayVersion } from '$lib/utils';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import TerminalOutput from '$lib/components/TerminalOutput.svelte';
-	import EditHostAssignmentModal from '$lib/components/EditHostAssignmentModal.svelte';
-	import AssignToHostModal from '$lib/components/AssignToHostModal.svelte';
-	import { CheckboxList } from '$lib/components/forms';
-	import type { CheckboxListItem } from '$lib/components/forms';
-	import SurfaceReadPanel from '$lib/components/surfaces/SurfaceReadPanel.svelte';
-	import { connectInteractiveSession } from '$lib/interactive';
-	import type { InteractiveConnectionState } from '$lib/interactive';
-	import { Actions, hasAction, hasAnyAction, hasActionValue } from '$lib/api';
+	} from '#lib/api/index.ts';
+	import { formatDate, formatVersion, isValidExternalUrl, isValidLogoUrl, resolveDisplayVersion } from '#lib/utils.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import TerminalOutput from '#lib/components/TerminalOutput.svelte';
+	import EditHostAssignmentModal from '#lib/components/EditHostAssignmentModal.svelte';
+	import AssignToHostModal from '#lib/components/AssignToHostModal.svelte';
+	import { CheckboxList } from '#lib/components/forms/index.ts';
+	import type { CheckboxListItem } from '#lib/components/forms/index.ts';
+	import SurfaceReadPanel from '#lib/components/surfaces/SurfaceReadPanel.svelte';
+	import { connectInteractiveSession } from '#lib/interactive.ts';
+	import type { InteractiveConnectionState } from '#lib/interactive.ts';
+	import { Actions, hasAction, hasAnyAction, hasActionValue } from '#lib/api/index.ts';
 	import type {
 		AttestationStatus,
 		MergeSoftwareItemSummary,
 		SoftwareItemDetailResponse,
 		SoftwareItemHostSummary
-	} from '$lib/api';
-	import type { SurfaceResponse } from '$lib/surfaces/contract';
+	} from '#lib/api/index.ts';
+	import type { SurfaceResponse } from '#lib/surfaces/contract.ts';
 	import {
 		getSurfaceReadModel,
 		getSurfacesBySlot,
@@ -47,8 +47,8 @@
 		getSurfaceReadLoading,
 		loadSurfaceReadModels,
 		refreshSurfaceReadModel
-	} from '$lib/surfaces/registry.svelte';
-	import { filterSurfacesByAction, isSurfaceTabPending, shouldUseSurfaceRoute } from '$lib/surfaces/read-model';
+	} from '#lib/surfaces/registry.svelte.ts';
+	import { filterSurfacesByAction, isSurfaceTabPending, shouldUseSurfaceRoute } from '#lib/surfaces/read-model.ts';
 	import {
 		ActionBadge,
 		Callout,
@@ -62,10 +62,10 @@
 		StatusBadge,
 		TabStrip,
 		type TabStripItem
-	} from '$lib/components/ui';
-	import { FormFieldRow, Input, Checkbox } from '$lib/components/forms';
-	import SoftwareMergeWizard from '$lib/components/SoftwareMergeWizard.svelte';
-	import Button from '$lib/components/Button.svelte';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Checkbox } from '#lib/components/forms/index.ts';
+	import SoftwareMergeWizard from '#lib/components/SoftwareMergeWizard.svelte';
+	import Button from '#lib/components/Button.svelte';
 
 	const id = $derived(page.params.id as string);
 
@@ -357,9 +357,8 @@
 	$effect(() => {
 		const search = activeTab !== 'overview' ? `?tab=${activeTab}` : '';
 		goto(search ? `${location.pathname}${search}` : location.pathname, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	});
 

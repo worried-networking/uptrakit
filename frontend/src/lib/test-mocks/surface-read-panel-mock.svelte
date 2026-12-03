@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-	import type { SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
+	import type { SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
 
 	let {
 		onPageChange

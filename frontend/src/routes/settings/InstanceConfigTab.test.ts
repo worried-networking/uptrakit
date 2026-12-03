@@ -1,25 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 
-vi.mock('$lib/auth.svelte', () => ({ getUser: vi.fn(() => null) }));
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({ getUser: vi.fn(() => null) }));
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
-vi.mock('$lib/utils', () => ({
+vi.mock('#lib/utils.ts', () => ({
 	formatDate: (d: string) => d
 }));
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getConfigState: vi.fn(),
 	clearCoordinatorDegraded: vi.fn()
 }));
 
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 import InstanceConfigTab from './InstanceConfigTab.svelte';
-import type { ConfigStateResponse } from '$lib/api';
-import { Actions } from '$lib/api';
+import type { ConfigStateResponse } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
 
 const idleState: ConfigStateResponse = {
 	coordinator_state: 'idle',

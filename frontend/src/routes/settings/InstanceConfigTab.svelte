@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { getUser } from '$lib/auth.svelte';
-	import { getConfigState, clearCoordinatorDegraded } from '$lib/api';
-	import { Actions, hasAnyAction } from '$lib/api';
-	import type { ConfigStateResponse } from '$lib/api';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import { Callout, SectionCard } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
-	import { formatDate } from '$lib/utils';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { getConfigState, clearCoordinatorDegraded } from '#lib/api/index.ts';
+	import { Actions, hasAnyAction } from '#lib/api/index.ts';
+	import type { ConfigStateResponse } from '#lib/api/index.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import { Callout, SectionCard } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { formatDate } from '#lib/utils.ts';
 
 	let configState: ConfigStateResponse | null = $state(null);
 	let loading: boolean = $state(false);

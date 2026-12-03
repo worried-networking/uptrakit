@@ -665,18 +665,19 @@ as coverage grows.
 | `src/lib/components/ConfirmDialog.test.ts` | Confirm/cancel callbacks, disabled state, labels                                                                      |
 
 Component tests use [`@testing-library/svelte`](https://testing-library.com/docs/svelte-testing-library/intro/)
-with jsdom. The `src/test-setup.ts` file imports `@testing-library/jest-dom` matchers. The `$lib`
-path alias is configured in `vitest.config.ts` so component tests can import with `$lib/...`
-exactly as production code does.
+with jsdom. The `src/test-setup.ts` file imports `@testing-library/jest-dom` matchers. Production
+code and tests reach `src/lib` through the `#lib/*` subpath import declared in `package.json`
+(`"imports"`), which Vite and Vitest resolve natively — no alias is configured. Specifiers carry
+the file extension (`#lib/api/index.ts`, `#lib/auth.svelte.ts`).
 
 #### Mocking Svelte 5 rune modules
 
-`$lib/auth.svelte` and `$lib/api` are mocked in route component tests using `vi.mock()`. Because
+`#lib/auth.svelte.ts` and `#lib/api/index.ts` are mocked in route component tests using `vi.mock()`. Because
 vitest hoists `vi.mock()` calls, the mock is applied before the component is imported:
 
 ```typescript
-vi.mock("$lib/auth.svelte", () => ({ getUser: vi.fn(() => null) }));
-vi.mock("$lib/api", () => ({ getServices: vi.fn() }));
+vi.mock("#lib/auth.svelte.ts", () => ({ getUser: vi.fn(() => null) }));
+vi.mock("#lib/api/index.ts", () => ({ getServices: vi.fn() }));
 
 import ServicesPage from "./+page.svelte"; // receives the mocked modules
 ```

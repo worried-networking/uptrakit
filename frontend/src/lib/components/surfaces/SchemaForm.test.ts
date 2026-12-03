@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import SchemaForm from './SchemaForm.svelte';
-import type { FormField } from '$lib/api';
+import type { FormField } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	apiGet: vi.fn()
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn()
 }));
 
-import { apiGet } from '$lib/api';
+import { apiGet } from '#lib/api/index.ts';
 
 describe('SchemaForm', () => {
 	afterEach(() => {

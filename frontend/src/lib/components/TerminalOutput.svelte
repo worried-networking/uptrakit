@@ -3,10 +3,10 @@
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { WebLinksAddon } from '@xterm/addon-web-links';
-	import { StatusBadge } from '$lib/components/ui';
-	import type { StatusBadgeTone } from '$lib/components/ui/StatusBadge.svelte';
+	import { StatusBadge } from '#lib/components/ui/index.ts';
+	import type { StatusBadgeTone } from '#lib/components/ui/StatusBadge.svelte';
 	import { TERMINAL_THEME } from '../../theme/terminal-palette';
-	import { portal } from '$lib/actions/portal';
+	import { portal } from '#lib/actions/portal.ts';
 	import '@xterm/xterm/css/xterm.css';
 
 	type TerminalBanner = {

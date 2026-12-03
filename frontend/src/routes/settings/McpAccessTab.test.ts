@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listClients: vi.fn().mockResolvedValue({ data: { items: [] } }),
 	revokeClient: vi.fn(),
 	trustClient: vi.fn()
 }));
-vi.mock('$lib/api/oauth', () => ({
+vi.mock('#lib/api/oauth.ts', () => ({
 	getOAuthSettings: vi.fn(),
 	updateOAuthSettings: vi.fn()
 }));
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'u1',
 		email: 'a@b.com',
@@ -23,8 +23,8 @@ vi.mock('$lib/auth.svelte', () => ({
 	}))
 }));
 
-import * as oauthApi from '$lib/api/oauth';
-import type { OAuthSettingsResponse } from '$lib/api/oauth';
+import * as oauthApi from '#lib/api/oauth.ts';
+import type { OAuthSettingsResponse } from '#lib/api/oauth.ts';
 import McpAccessTab from './McpAccessTab.svelte';
 
 function defaultOAuthSettings(overrides: Partial<OAuthSettingsResponse> = {}): OAuthSettingsResponse {

@@ -1,4 +1,4 @@
-import { listSoftwareItems } from '$lib/api';
+import { listSoftwareItems } from '#lib/api/index.ts';
 
 let count: number | null = $state(null);
 

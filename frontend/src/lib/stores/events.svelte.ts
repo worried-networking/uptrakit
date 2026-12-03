@@ -11,7 +11,7 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
-import { connectEventStream, type AdminEventType, type SseConnectionState } from '$lib/sse';
+import { connectEventStream, type AdminEventType, type SseConnectionState } from '#lib/sse.ts';
 
 type EventCallback = (data: Record<string, unknown>) => void;
 

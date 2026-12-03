@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import type { UpdateHistoryStatus } from '$lib/api';
+	import type { UpdateHistoryStatus } from '#lib/api/index.ts';
 
 	export function statusBadgeTone(status: UpdateHistoryStatus): 'neutral' | 'info' | 'success' | 'warning' | 'danger' {
 		switch (status) {
@@ -67,18 +67,24 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
-	import { listUpdateHistory, triggerUpdate, listSoftwareItems, getUpdateHistory, getSoftwareItem } from '$lib/api';
-	import { formatDate, formatVersion, parseUrlPage } from '$lib/utils';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import TerminalOutput from '$lib/components/TerminalOutput.svelte';
-	import { Input, Select } from '$lib/components/forms';
-	import { connectInteractiveSession } from '$lib/interactive';
-	import type { InteractiveConnectionState } from '$lib/interactive';
-	import { connectEventStream, AdminEventType } from '$lib/sse';
-	import { Actions, hasAction } from '$lib/api';
-	import type { UpdateHistoryResponse, SoftwareItemResponse } from '$lib/api';
-	import Button from '$lib/components/Button.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import {
+		listUpdateHistory,
+		triggerUpdate,
+		listSoftwareItems,
+		getUpdateHistory,
+		getSoftwareItem
+	} from '#lib/api/index.ts';
+	import { formatDate, formatVersion, parseUrlPage } from '#lib/utils.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import TerminalOutput from '#lib/components/TerminalOutput.svelte';
+	import { Input, Select } from '#lib/components/forms/index.ts';
+	import { connectInteractiveSession } from '#lib/interactive.ts';
+	import type { InteractiveConnectionState } from '#lib/interactive.ts';
+	import { connectEventStream, AdminEventType } from '#lib/sse.ts';
+	import { Actions, hasAction } from '#lib/api/index.ts';
+	import type { UpdateHistoryResponse, SoftwareItemResponse } from '#lib/api/index.ts';
+	import Button from '#lib/components/Button.svelte';
 	import {
 		Callout,
 		EmptyState,
@@ -88,9 +94,9 @@
 		StatusBadge,
 		TableFooterBar,
 		ModalShell
-	} from '$lib/components/ui';
-	import { FormFieldRow } from '$lib/components/forms';
-	import { createUrlParam } from '$lib/url-params.svelte';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow } from '#lib/components/forms/index.ts';
+	import { createUrlParam } from '#lib/url-params.svelte.ts';
 
 	type StatusFilter = 'all' | UpdateHistoryStatus;
 	type HistoryDateGroup = {
@@ -265,7 +271,7 @@
 		} else {
 			next.searchParams.set('page', String(p));
 		}
-		void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+		void goto(next, { replace: true, reset: false });
 	}
 
 	onDestroy(() => {

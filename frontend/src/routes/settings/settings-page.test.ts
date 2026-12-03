@@ -4,17 +4,17 @@ import { render, waitFor } from '@testing-library/svelte';
 // Heavy mocks — +page.svelte pulls in many modules
 vi.mock('$app/state', () => ({ page: { url: { searchParams: { get: () => null } } } }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/auth.svelte', () => ({ getUser: vi.fn(() => null) }));
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/auth.svelte.ts', () => ({ getUser: vi.fn(() => null) }));
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getCombinedSettings: vi.fn().mockRejectedValue(new Error('network error')),
 	listProviders: vi.fn().mockRejectedValue(new Error('network error'))
 }));
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadLoading: vi.fn(() => false),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceReadRequested: vi.fn(() => false),
@@ -22,14 +22,14 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 	getSurfacesBySlot: vi.fn(() => []),
 	loadSurfaceReadModels: vi.fn()
 }));
-vi.mock('$lib/surfaces/read-model', () => ({
+vi.mock('#lib/surfaces/read-model.ts', () => ({
 	filterSurfacesByAction: vi.fn(() => []),
 	isSurfaceTabPending: vi.fn(() => false)
 }));
 
-import * as auth from '$lib/auth.svelte';
+import * as auth from '#lib/auth.svelte.ts';
 import { goto } from '$app/navigation';
-import { Actions } from '$lib/api';
+import { Actions } from '#lib/api/index.ts';
 import SettingsPage from './+page.svelte';
 
 function makeUser() {
@@ -78,7 +78,7 @@ describe('+page.svelte authority-unavailable redirect guard', () => {
 		// deliberate fail-open placeholder, not a genuine denial (M1.7). Without the guard in
 		// the redirect `$effect`, `hasAnyTabAction` is false here and the page would call the
 		// bare `goto('/')` redirect — distinct from the always-running URL-sync effect, which
-		// calls `goto(pathname, { replaceState: true, ... })` with a second argument.
+		// calls `goto(pathname, { replace: true, ... })` with a second argument.
 		vi.mocked(auth.getUser).mockReturnValue({
 			id: 'u-degraded',
 			email: 'degraded@b.com',

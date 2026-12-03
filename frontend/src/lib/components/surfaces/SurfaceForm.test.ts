@@ -2,21 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 import SurfaceForm from './SurfaceForm.svelte';
-import type { InteractionDescriptor } from '$lib/surfaces/contract';
+import type { InteractionDescriptor } from '#lib/surfaces/contract.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	invokeSurfaceInteraction: vi.fn(),
 	readSurfaceInteraction: vi.fn()
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn(),
 	showSuccess: vi.fn()
 }));
 
-vi.mock('$lib/surfaces/interactions', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/surfaces/interactions')>()),
+vi.mock('#lib/surfaces/interactions.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/surfaces/interactions.ts')>()),
 	buildSurfaceInteractionRequest: vi.fn(async (_interaction, params, options) => ({
 		params,
 		target_provider_id: options.targetProviderId,
@@ -24,7 +24,7 @@ vi.mock('$lib/surfaces/interactions', async (importOriginal) => ({
 	}))
 }));
 
-import { invokeSurfaceInteraction, readSurfaceInteraction } from '$lib/api';
+import { invokeSurfaceInteraction, readSurfaceInteraction } from '#lib/api/index.ts';
 
 describe('SurfaceForm', () => {
 	beforeEach(() => {

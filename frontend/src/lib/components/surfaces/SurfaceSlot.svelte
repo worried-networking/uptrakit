@@ -1,8 +1,8 @@
 <script lang="ts">
 	import SurfaceRenderer from './SurfaceRenderer.svelte';
-	import { getSurfaceDescriptorRenderKey, type SurfaceEncryptionContext } from '$lib/surfaces/interactions';
-	import { getSurfacesBySlot } from '$lib/surfaces/registry.svelte';
-	import type { InteractionDescriptor, SurfaceResponse } from '$lib/surfaces/contract';
+	import { getSurfaceDescriptorRenderKey, type SurfaceEncryptionContext } from '#lib/surfaces/interactions.ts';
+	import { getSurfacesBySlot } from '#lib/surfaces/registry.svelte.ts';
+	import type { InteractionDescriptor, SurfaceResponse } from '#lib/surfaces/contract.ts';
 
 	const STRUCTURAL_SLOTS = new Set(['settings.tabs', 'software.tabs']);
 

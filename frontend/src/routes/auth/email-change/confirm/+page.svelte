@@ -2,11 +2,11 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { confirmEmailChange } from '$lib/api';
-	import { Callout } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
-	import { PUBLIC_ENTRY_FORM_CLASS } from '$lib/components/ui/PublicEntryShell.svelte';
-	import PublicEntryShell from '$lib/components/ui/PublicEntryShell.svelte';
+	import { confirmEmailChange } from '#lib/api/index.ts';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { PUBLIC_ENTRY_FORM_CLASS } from '#lib/components/ui/PublicEntryShell.svelte';
+	import PublicEntryShell from '#lib/components/ui/PublicEntryShell.svelte';
 
 	type ConfirmState = 'loading' | 'success' | 'error';
 	let status: ConfirmState = $state('loading');

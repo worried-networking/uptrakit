@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { themeTokensPlugin, VIRTUAL_ID } from './theme-tokens';
-import { tokens } from '../src/theme/tokens';
+import { themeTokensPlugin, VIRTUAL_ID } from './theme-tokens.ts';
+import { tokens } from '../src/theme/tokens.ts';
 
 type VitePluginHook<K extends keyof ReturnType<typeof themeTokensPlugin>> = ReturnType<typeof themeTokensPlugin>[K];
 
@@ -16,7 +16,7 @@ function callLoad(id: string): string | undefined {
 	const plugin = themeTokensPlugin();
 	const load = plugin.load as VitePluginHook<'load'>;
 	if (typeof load !== 'function') return undefined;
-	const result = load.call({} as never, id, undefined);
+	const result = load.call({} as never, id, { rawId: id, attributes: {} });
 	return typeof result === 'string' ? result : undefined;
 }
 

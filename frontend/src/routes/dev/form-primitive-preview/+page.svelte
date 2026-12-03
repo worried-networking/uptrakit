@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { Input, Checkbox, Textarea, Select } from '$lib/components/forms';
-	import type { InputType } from '$lib/components/forms';
-	import Link from '$lib/components/Link.svelte';
-	import type { LinkVariant } from '$lib/components/Link.svelte';
+	import { Input, Checkbox, Textarea, Select } from '#lib/components/forms/index.ts';
+	import type { InputType } from '#lib/components/forms/index.ts';
+	import Link from '#lib/components/Link.svelte';
+	import type { LinkVariant } from '#lib/components/Link.svelte';
 
 	const INPUT_TYPES: InputType[] = ['text', 'email', 'password', 'url', 'number', 'search'];
 	const LINK_VARIANTS: LinkVariant[] = ['default', 'muted', 'danger'];

@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { MergeSoftwareItemSummary } from '$lib/api';
+import type { MergeSoftwareItemSummary } from '#lib/api/index.ts';
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn(),
 	showSuccess: vi.fn()
 }));
 
 import SoftwareMergeWizard from './SoftwareMergeWizard.svelte';
-import * as notifications from '$lib/notifications.svelte';
+import * as notifications from '#lib/notifications.svelte.ts';
 
 const candidateA: MergeSoftwareItemSummary = { id: 'a', name: 'Firefox', host_count: 3, plugins: ['apt'] };
 const candidateB: MergeSoftwareItemSummary = { id: 'b', name: 'Firefox ESR', host_count: 1, plugins: ['apt'] };

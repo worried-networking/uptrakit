@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { getSurfaceRead, listSurfaceProviders, listSurfaces } from '$lib/api';
+import { getSurfaceRead, listSurfaceProviders, listSurfaces } from '#lib/api/index.ts';
 import type { SurfaceProviderInfo, SurfaceReadResponse, SurfaceResponse } from './contract';
 
 let surfaces: SurfaceResponse[] = $state([]);

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Callout, ModalShell, SectionCard, StatusBadge } from '$lib/components/ui';
+	import { Callout, ModalShell, SectionCard, StatusBadge } from '#lib/components/ui/index.ts';
 	import Button from './Button.svelte';
 
 	let {

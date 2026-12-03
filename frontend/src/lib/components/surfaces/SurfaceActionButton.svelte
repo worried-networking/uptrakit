@@ -1,6 +1,6 @@
 <script lang="ts" module>
-	import type { ButtonVariant, ButtonSize } from '$lib/components/Button.svelte';
-	import type { LabelDisplay } from '$lib/surfaces/label-display';
+	import type { ButtonVariant, ButtonSize } from '#lib/components/Button.svelte';
+	import type { LabelDisplay } from '#lib/surfaces/label-display.ts';
 
 	export interface SurfaceActionButtonProps {
 		label: string;
@@ -16,8 +16,8 @@
 </script>
 
 <script lang="ts">
-	import Button from '$lib/components/Button.svelte';
-	import { resolveIcon } from '$lib/icons';
+	import Button from '#lib/components/Button.svelte';
+	import { resolveIcon } from '#lib/icons.ts';
 
 	let {
 		label,

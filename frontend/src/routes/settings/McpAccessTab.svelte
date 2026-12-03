@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { KeyRound } from '@lucide/svelte';
-	import { getOAuthSettings, updateOAuthSettings } from '$lib/api/oauth';
-	import type { OAuthSettingsResponse } from '$lib/api/oauth';
-	import { listClients, revokeClient, trustClient } from '$lib/api';
-	import type { OAuthClientResponse } from '$lib/api';
-	import { getUser } from '$lib/auth.svelte';
-	import { hasAction, Actions } from '$lib/api';
+	import { getOAuthSettings, updateOAuthSettings } from '#lib/api/oauth.ts';
+	import type { OAuthSettingsResponse } from '#lib/api/oauth.ts';
+	import { listClients, revokeClient, trustClient } from '#lib/api/index.ts';
+	import type { OAuthClientResponse } from '#lib/api/index.ts';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { hasAction, Actions } from '#lib/api/index.ts';
 	import {
 		Callout,
 		DataTable,
@@ -15,11 +15,11 @@
 		SectionCard,
 		StatusBadge,
 		type DataTableColumn
-	} from '$lib/components/ui';
-	import { Checkbox } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import { createFormDraft } from '$lib/forms/draft.svelte';
+	} from '#lib/components/ui/index.ts';
+	import { Checkbox } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { createFormDraft } from '#lib/forms/draft.svelte.ts';
 	import RegisterClientDialog from './RegisterClientDialog.svelte';
 
 	const canManage = $derived(hasAction(getUser(), Actions.SETTINGS_AUTH_MANAGE));

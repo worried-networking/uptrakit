@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	updateAgentCertificateSettings: vi.fn()
 }));
 
-import * as api from '$lib/api';
-import type { AgentCertificateSettingsResponse } from '$lib/api';
+import * as api from '#lib/api/index.ts';
+import type { AgentCertificateSettingsResponse } from '#lib/api/index.ts';
 import AgentCertificateSettingsComponent from './AgentCertificateSettings.svelte';
 
 const mockSettings: AgentCertificateSettingsResponse = {

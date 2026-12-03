@@ -7,18 +7,22 @@
 	import SurfaceRenderer from './SurfaceRenderer.svelte';
 	import SurfaceTable from './SurfaceTable.svelte';
 	import SurfaceWorkflow from './SurfaceWorkflow.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import Callout from '$lib/components/ui/Callout.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import SectionCard from '$lib/components/ui/SectionCard.svelte';
-	import TabStrip from '$lib/components/ui/TabStrip.svelte';
-	import { clampSurfaceTabIndex, resolveInteraction, type SurfaceEncryptionContext } from '$lib/surfaces/interactions';
+	import Button from '#lib/components/Button.svelte';
+	import Callout from '#lib/components/ui/Callout.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import SectionCard from '#lib/components/ui/SectionCard.svelte';
+	import TabStrip from '#lib/components/ui/TabStrip.svelte';
+	import {
+		clampSurfaceTabIndex,
+		resolveInteraction,
+		type SurfaceEncryptionContext
+	} from '#lib/surfaces/interactions.ts';
 	import type {
 		DataSourceDescriptor,
 		InteractionDescriptor,
 		InteractionHttpMethod,
 		SurfaceNode
-	} from '$lib/surfaces/contract';
+	} from '#lib/surfaces/contract.ts';
 
 	let {
 		surfaceId,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { buildSoftwareTabsParityFixture } from '$lib/test-fixtures/ui-parity';
+import { buildSoftwareTabsParityFixture } from '#lib/test-fixtures/ui-parity.ts';
 
 vi.mock('$app/state', () => ({
 	page: {
@@ -12,7 +12,7 @@ vi.mock('$app/navigation', () => ({
 	goto: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'user-1',
 		email: 'user@example.com',
@@ -24,8 +24,8 @@ vi.mock('$lib/auth.svelte', () => ({
 	}))
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listSoftwareItems: vi.fn(async () => ({
 		data: {
 			items: [],
@@ -47,11 +47,11 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	executeSoftwareItemMerge: vi.fn(async () => undefined)
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => () => {})
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadLoading: vi.fn(() => false),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceReadRequested: vi.fn(() => false),
@@ -63,8 +63,8 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 }));
 
 import SoftwarePage from './+page.svelte';
-import { listSoftwareItems } from '$lib/api';
-import * as api from '$lib/api';
+import { listSoftwareItems } from '#lib/api/index.ts';
+import * as api from '#lib/api/index.ts';
 import { page } from '$app/state';
 
 describe('/software shared-surface tabs', () => {

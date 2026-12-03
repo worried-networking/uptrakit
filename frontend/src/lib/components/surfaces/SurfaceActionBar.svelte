@@ -1,14 +1,14 @@
 <script lang="ts">
-	import Callout from '$lib/components/ui/Callout.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Callout from '#lib/components/ui/Callout.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import SurfaceInteractionButton from './SurfaceInteractionButton.svelte';
 	import {
 		actionRefId,
 		actionRefMethod,
 		resolveInteraction,
 		type SurfaceEncryptionContext
-	} from '$lib/surfaces/interactions';
-	import type { ActionRef, InteractionDescriptor } from '$lib/surfaces/contract';
+	} from '#lib/surfaces/interactions.ts';
+	import type { ActionRef, InteractionDescriptor } from '#lib/surfaces/contract.ts';
 
 	let {
 		surfaceId,

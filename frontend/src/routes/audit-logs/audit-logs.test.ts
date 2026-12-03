@@ -1,23 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { Actions, type AuditLogEntry, type PaginatedResponse } from '$lib/api';
+import { Actions, type AuditLogEntry, type PaginatedResponse } from '#lib/api/index.ts';
 import { within } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listAuditLogs: vi.fn(),
 	listSystemAuditLogs: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null),
 	getAccessToken: vi.fn(() => null)
 }));
 
 import AuditLogsPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 
 const auditViewer = {
 	id: '00000000-0000-0000-0000-000000000010',

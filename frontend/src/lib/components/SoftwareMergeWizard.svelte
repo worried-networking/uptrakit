@@ -1,17 +1,17 @@
 <script lang="ts">
-	import Modal from '$lib/components/Modal.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { Input } from '$lib/components/forms';
-	import { StatusBadge } from '$lib/components/ui';
-	import { showError } from '$lib/notifications.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { Input } from '#lib/components/forms/index.ts';
+	import { StatusBadge } from '#lib/components/ui/index.ts';
+	import { showError } from '#lib/notifications.svelte.ts';
 	import type {
 		MergeSoftwareItemSummary,
 		MergeSoftwareItemsExecuteRequest,
 		MergeSoftwareItemsExecuteResponse,
 		MergeSoftwareItemsPreviewRequest,
 		MergeSoftwareItemsPreviewResponse
-	} from '$lib/api';
+	} from '#lib/api/index.ts';
 
 	type PreviewMergeFn = (request: MergeSoftwareItemsPreviewRequest) => Promise<MergeSoftwareItemsPreviewResponse>;
 	type ExecuteMergeFn = (request: MergeSoftwareItemsExecuteRequest) => Promise<MergeSoftwareItemsExecuteResponse>;

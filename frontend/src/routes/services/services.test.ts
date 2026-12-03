@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { PaginatedResponse, ServiceResponse } from '$lib/api';
-import { Actions } from '$lib/api';
+import type { PaginatedResponse, ServiceResponse } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
 
 // vi.mock calls are hoisted before imports by vitest — set them up first.
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listServices: vi.fn(),
 	approveService: vi.fn(),
 	rejectService: vi.fn(),
@@ -16,18 +16,18 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	executeBatchChunked: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null),
 	getAccessToken: vi.fn(() => null)
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => () => {})
 }));
 
 import ServicesPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers

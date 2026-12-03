@@ -1,6 +1,6 @@
 <script lang="ts">
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import Callout from '$lib/components/ui/Callout.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Callout from '#lib/components/ui/Callout.svelte';
 	import SurfaceActionButton from './SurfaceActionButton.svelte';
 	import SurfaceForm from './SurfaceForm.svelte';
 	import SurfaceWorkflow from './SurfaceWorkflow.svelte';
@@ -10,10 +10,10 @@
 		dispatchSurfaceInteraction,
 		resolveInteraction,
 		type SurfaceEncryptionContext
-	} from '$lib/surfaces/interactions';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import type { InteractionDescriptor } from '$lib/surfaces/contract';
-	import type { LabelDisplay } from '$lib/surfaces/label-display';
+	} from '#lib/surfaces/interactions.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import type { InteractionDescriptor } from '#lib/surfaces/contract.ts';
+	import type { LabelDisplay } from '#lib/surfaces/label-display.ts';
 
 	let {
 		surfaceId,

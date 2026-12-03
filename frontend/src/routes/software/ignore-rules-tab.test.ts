@@ -1,28 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { PaginatedResponse, SoftwareIgnoreResponse } from '$lib/api';
-import { Actions } from '$lib/api';
+import type { PaginatedResponse, SoftwareIgnoreResponse } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listAutodiscoveryIgnores: vi.fn(),
 	createAutodiscoveryIgnore: vi.fn(),
 	deleteAutodiscoveryIgnore: vi.fn(),
 	batchAutodiscoveryIgnores: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
 
 import IgnoreRulesTab from './IgnoreRulesTab.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 
 const managerUser = {
 	id: '00000000-0000-0000-0000-000000000042',

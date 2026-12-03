@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
-import { buildSettingsTabsParityFixture } from '$lib/test-fixtures/ui-parity';
-import { Actions } from '$lib/api';
+import { buildSettingsTabsParityFixture } from '#lib/test-fixtures/ui-parity.ts';
+import { Actions } from '#lib/api/index.ts';
 
 vi.mock('$app/state', () => ({
 	page: {
@@ -13,7 +13,7 @@ vi.mock('$app/navigation', () => ({
 	goto: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'user-1',
 		email: 'user@example.com',
@@ -25,8 +25,8 @@ vi.mock('$lib/auth.svelte', () => ({
 	}))
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getCombinedSettings: vi.fn(async () => ({
 		data: {
 			agent_certificates: {
@@ -50,7 +50,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	updateAccessSettings: vi.fn()
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadLoading: vi.fn(() => false),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceReadRequested: vi.fn(() => false),
@@ -63,8 +63,8 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import { getUser } from '$lib/auth.svelte';
-import { getSurfaceRegistryLoaded, getSurfacesBySlot } from '$lib/surfaces/registry.svelte';
+import { getUser } from '#lib/auth.svelte.ts';
+import { getSurfaceRegistryLoaded, getSurfacesBySlot } from '#lib/surfaces/registry.svelte.ts';
 import SettingsPage from './+page.svelte';
 
 describe('/settings shared-surface tabs', () => {

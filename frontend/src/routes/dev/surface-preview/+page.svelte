@@ -1,6 +1,6 @@
 <script lang="ts">
-	import SurfaceInteractionButton from '$lib/components/surfaces/SurfaceInteractionButton.svelte';
-	import type { InteractionDescriptor } from '$lib/surfaces/contract';
+	import SurfaceInteractionButton from '#lib/components/surfaces/SurfaceInteractionButton.svelte';
+	import type { InteractionDescriptor } from '#lib/surfaces/contract.ts';
 
 	const primaryInteraction: InteractionDescriptor = {
 		interaction_id: 'demo.primary',

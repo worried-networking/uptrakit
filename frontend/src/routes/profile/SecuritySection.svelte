@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { mfaStatus, totpEnroll, totpConfirm, totpDisable, regenerateRecoveryCodes } from '$lib/api';
-	import type { MfaStatusResponse, TotpEnrollResponse } from '$lib/api';
-	import { SectionCard, Callout } from '$lib/components/ui';
-	import { FormFieldRow, Input } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	import { mfaStatus, totpEnroll, totpConfirm, totpDisable, regenerateRecoveryCodes } from '#lib/api/index.ts';
+	import type { MfaStatusResponse, TotpEnrollResponse } from '#lib/api/index.ts';
+	import { SectionCard, Callout } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let status = $state<MfaStatusResponse | null>(null);
 	let enrollData = $state<TotpEnrollResponse | null>(null);

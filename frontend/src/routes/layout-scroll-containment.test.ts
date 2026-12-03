@@ -28,7 +28,7 @@ import Layout from './+layout.svelte';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/hosts') } }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'user-1',
 		email: 'user@example.com',
@@ -44,27 +44,27 @@ vi.mock('$lib/auth.svelte', () => ({
 	getSessionExpired: vi.fn(() => false),
 	setSessionExpired: vi.fn()
 }));
-vi.mock('$lib/theme.svelte', () => ({
+vi.mock('#lib/theme.svelte.ts', () => ({
 	getThemeMode: vi.fn(() => 'system'),
 	setThemeMode: vi.fn(),
 	initTheme: vi.fn()
 }));
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getSystemAlerts: vi.fn(async () => ({ data: { alerts: [] } }))
 }));
-vi.mock('$lib/stores/network.svelte', () => ({ getIsOnline: vi.fn(() => true) }));
-vi.mock('$lib/stores/software-updates.svelte', () => ({
+vi.mock('#lib/stores/network.svelte.ts', () => ({ getIsOnline: vi.fn(() => true) }));
+vi.mock('#lib/stores/software-updates.svelte.ts', () => ({
 	getUpdatableSoftwareCount: vi.fn(() => null),
 	fetchUpdatableSoftwareCount: vi.fn(async () => {})
 }));
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	loadSurfaceRegistry: vi.fn(),
 	clearSurfaceRegistry: vi.fn(),
 	getSurfacesBySlot: vi.fn(() => []),
 	resolveSurfacePageNavItems: vi.fn(() => [])
 }));
-vi.mock('$lib/stores/events.svelte', () => ({ subscribeToEvent: vi.fn(() => vi.fn()) }));
+vi.mock('#lib/stores/events.svelte.ts', () => ({ subscribeToEvent: vi.fn(() => vi.fn()) }));
 
 describe('layout scroll containment', () => {
 	afterEach(() => cleanup());

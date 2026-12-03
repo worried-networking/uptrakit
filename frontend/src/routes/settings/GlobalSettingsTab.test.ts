@@ -1,23 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
-vi.mock('$lib/auth.svelte', () => ({ getUser: vi.fn(() => null) }));
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({ getUser: vi.fn(() => null) }));
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn(),
 	clearError: vi.fn()
 }));
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfacesBySlot: vi.fn(() => []),
 	loadSurfaceReadModels: vi.fn()
 }));
-vi.mock('$lib/surfaces/read-model', () => ({
+vi.mock('#lib/surfaces/read-model.ts', () => ({
 	filterSurfacesByAction: vi.fn(() => []),
 	shouldUseSurfaceRoute: vi.fn(() => false)
 }));
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getGithubProviderSettings: vi.fn(),
 	getSystemAlerts: vi.fn(),
 	renewServerCertificate: vi.fn(),
@@ -30,14 +30,14 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	updateZeroconfSettings: vi.fn(),
 	rotateCa: vi.fn()
 }));
-vi.mock('$lib/api/oauth', () => ({
+vi.mock('#lib/api/oauth.ts', () => ({
 	getOAuthSettings: vi.fn(),
 	updateOAuthSettings: vi.fn()
 }));
 
-import * as api from '$lib/api';
-import * as oauthApi from '$lib/api/oauth';
-import type { OAuthSettingsResponse } from '$lib/api/oauth';
+import * as api from '#lib/api/index.ts';
+import * as oauthApi from '#lib/api/oauth.ts';
+import type { OAuthSettingsResponse } from '#lib/api/oauth.ts';
 import GlobalSettingsTab from './GlobalSettingsTab.svelte';
 
 function defaultOAuthSettings(overrides: Partial<OAuthSettingsResponse> = {}): OAuthSettingsResponse {

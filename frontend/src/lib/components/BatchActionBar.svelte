@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Button from './Button.svelte';
-	import { portal } from '$lib/actions/portal';
+	import { portal } from '#lib/actions/portal.ts';
 
 	let {
 		selectedCount,

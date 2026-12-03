@@ -7,13 +7,19 @@
 		deleteRule,
 		type CreateNotificationRuleRequest,
 		type UpdateNotificationRuleRequest
-	} from '$lib/api';
-	import type { NotificationChannelResponse, NotificationRuleResponse, NotificationEventType } from '$lib/api';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import { DataTable, SectionCard, StatusBadge, TableFooterBar, type DataTableColumn } from '$lib/components/ui';
-	import { FormFieldRow, Checkbox, Input, Select } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	} from '#lib/api/index.ts';
+	import type { NotificationChannelResponse, NotificationRuleResponse, NotificationEventType } from '#lib/api/index.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import {
+		DataTable,
+		SectionCard,
+		StatusBadge,
+		TableFooterBar,
+		type DataTableColumn
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Checkbox, Input, Select } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let {
 		onSuccess,

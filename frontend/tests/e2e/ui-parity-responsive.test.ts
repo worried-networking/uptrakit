@@ -10,12 +10,6 @@ import {
 } from '../../src/lib/test-fixtures/ui-parity';
 import { PARITY_VIEWPORT_PRESETS, expectParityScreenshot, type ParityViewportPreset } from './parity-config';
 
-declare global {
-	const process: {
-		platform?: string;
-	};
-}
-
 const isCanonicalUiParityHost = process.platform === 'darwin';
 const canonicalUiParityReason =
 	'ui parity screenshot baselines are canonicalized on macOS Chromium to avoid cross-OS rasterization drift';

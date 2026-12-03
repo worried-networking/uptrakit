@@ -7,19 +7,19 @@ import {
 	sealedBoxEncrypt,
 	updateSurfaceInteraction,
 	updateSurfaceInteractionItem
-} from '$lib/api';
+} from '#lib/api/index.ts';
 import type {
 	InvokeSurfaceInteractionRequest as GeneratedInvokeRequest,
 	ReadSurfaceInteractionData,
 	ReadSurfaceInteractionItemData
-} from '$lib/api';
+} from '#lib/api/index.ts';
 import type {
 	ActionRef,
 	InteractionDescriptor,
 	InteractionHttpMethod,
 	InvokeSurfaceInteractionRequest,
 	SurfaceResponse
-} from '$lib/surfaces/contract';
+} from '#lib/surfaces/contract.ts';
 
 export interface SurfaceEncryptionContext {
 	keyId: string;

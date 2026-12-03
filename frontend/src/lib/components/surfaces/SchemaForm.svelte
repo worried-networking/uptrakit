@@ -1,11 +1,11 @@
 <script lang="ts">
-	import type { FormField, SelectOption } from '$lib/api';
-	import { apiGet } from '$lib/api';
-	import { showError } from '$lib/notifications.svelte';
+	import type { FormField, SelectOption } from '#lib/api/index.ts';
+	import { apiGet } from '#lib/api/index.ts';
+	import { showError } from '#lib/notifications.svelte.ts';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { CheckboxList, FormFieldRow, Input, Checkbox, Textarea, Select } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import { createFormDraft } from '$lib/forms/draft.svelte';
+	import { CheckboxList, FormFieldRow, Input, Checkbox, Textarea, Select } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { createFormDraft } from '#lib/forms/draft.svelte.ts';
 
 	type FieldRecord = Record<string, unknown>;
 

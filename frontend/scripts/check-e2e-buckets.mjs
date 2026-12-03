@@ -23,7 +23,9 @@ const BUCKETS_PATH = join(E2E_DIR, 'buckets.json');
 
 const PARITY_API_RE = /parity-config|expectParityScreenshot|toHaveScreenshot|toMatchSnapshot/;
 
+/** @type {string[]} */
 const errors = [];
+/** @param {string} msg */
 const fail = (msg) => errors.push(msg);
 
 const buckets = JSON.parse(readFileSync(BUCKETS_PATH, 'utf8'));

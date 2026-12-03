@@ -41,7 +41,7 @@ export function createUrlParam<T = string>(key: string, options?: UrlParamOption
 				next.searchParams.set(key, serialized);
 			}
 			next.searchParams.delete('page');
-			void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+			void goto(next, { replace: true, reset: false });
 		}
 	};
 }

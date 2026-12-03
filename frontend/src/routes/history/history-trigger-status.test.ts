@@ -6,11 +6,11 @@ import type {
 	SoftwareItemHostSummary,
 	SoftwareItemResponse,
 	UpdateHistoryResponse
-} from '$lib/api';
-import { Actions } from '$lib/api';
+} from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listUpdateHistory: vi.fn(),
 	triggerUpdate: vi.fn(),
 	listSoftwareItems: vi.fn(),
@@ -18,16 +18,16 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	getSoftwareItem: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
 
-vi.mock('$lib/interactive', () => ({
+vi.mock('#lib/interactive.ts', () => ({
 	connectInteractiveSession: vi.fn(() => ({
 		disconnect: vi.fn(),
 		sendInput: vi.fn(),
@@ -35,15 +35,16 @@ vi.mock('$lib/interactive', () => ({
 	}))
 }));
 
-vi.mock('$lib/sse', () => ({
+vi.mock('#lib/sse.ts', () => ({
 	connectEventStream: vi.fn(() => () => {})
 }));
 
 import HistoryPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as notifications from '$lib/notifications.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as notifications from '#lib/notifications.svelte.ts';
 import { page } from '$app/state';
+import { SvelteURL } from 'svelte/reactivity';
 
 const adminUser = {
 	id: '00000000-0000-0000-0000-000000000001',
@@ -162,8 +163,8 @@ describe('History Trigger Update Modal', () => {
 	});
 
 	beforeEach(() => {
-		page.url.pathname = '/history';
-		page.url.search = '';
+		// page.url is read-only (SvelteKit 3): replace it instead of mutating it.
+		page.url = new SvelteURL('http://localhost/history');
 		vi.mocked(auth.getUser).mockReturnValue(adminUser);
 		vi.mocked(api.listUpdateHistory).mockResolvedValue({ data: makeHistoryPage([]) } as unknown as Awaited<
 			ReturnType<typeof api.listUpdateHistory>

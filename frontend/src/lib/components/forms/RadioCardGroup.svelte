@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts" generics="T extends string">
-	import { Tooltip } from '$lib/components/ui';
+	import { Tooltip } from '#lib/components/ui/index.ts';
 
 	let {
 		name,

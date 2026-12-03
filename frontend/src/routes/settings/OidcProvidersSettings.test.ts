@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listProviders: vi.fn(),
 	createProvider: vi.fn(),
 	updateProvider: vi.fn(),
@@ -10,14 +10,14 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	activateProvider: vi.fn(),
 	deactivateProvider: vi.fn()
 }));
-vi.mock('$lib/auth.svelte', () => ({ getUser: vi.fn(() => null) }));
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({ getUser: vi.fn(() => null) }));
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
-vi.mock('$lib/stores/network.svelte', () => ({ getIsOnline: vi.fn(() => true) }));
+vi.mock('#lib/stores/network.svelte.ts', () => ({ getIsOnline: vi.fn(() => true) }));
 
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 import OidcProvidersSettings from './OidcProvidersSettings.svelte';
 
 const defaultProps = {

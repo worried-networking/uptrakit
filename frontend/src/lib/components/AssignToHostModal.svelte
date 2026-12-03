@@ -1,15 +1,22 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import Modal from '$lib/components/Modal.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { Callout } from '$lib/components/ui';
-	import { Input, Checkbox, CheckboxList, Select, type SelectOption } from '$lib/components/forms';
-	import type { CheckboxListItem } from '$lib/components/forms';
-	import { getSoftwareItem, listHosts, assignHosts, unassignHost, listPluginConfigs, listPluginTypes } from '$lib/api';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import type { HostResponse, HostPluginRoleAssignment } from '$lib/api';
-	import type { PluginConfigResponse, PluginTypeInfo } from '$lib/api';
+	import Modal from '#lib/components/Modal.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import { Input, Checkbox, CheckboxList, Select, type SelectOption } from '#lib/components/forms/index.ts';
+	import type { CheckboxListItem } from '#lib/components/forms/index.ts';
+	import {
+		getSoftwareItem,
+		listHosts,
+		assignHosts,
+		unassignHost,
+		listPluginConfigs,
+		listPluginTypes
+	} from '#lib/api/index.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import type { HostResponse, HostPluginRoleAssignment } from '#lib/api/index.ts';
+	import type { PluginConfigResponse, PluginTypeInfo } from '#lib/api/index.ts';
 
 	let {
 		softwareItemId,

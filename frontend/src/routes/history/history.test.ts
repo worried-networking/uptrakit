@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
-import { Actions, type UpdateHistoryResponse } from '$lib/api';
+import { Actions, type UpdateHistoryResponse } from '#lib/api/index.ts';
 import { page } from '$app/state';
 import { goto } from '$app/navigation';
-import type { InteractiveCallbacks } from '$lib/interactive';
+import type { InteractiveCallbacks } from '#lib/interactive.ts';
 
 const interactiveMocks = vi.hoisted(() => ({
 	disconnect: vi.fn(),
@@ -73,8 +73,8 @@ vi.mock('@xterm/addon-web-links', () => ({
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listUpdateHistory: vi.fn(),
 	triggerUpdate: vi.fn(),
 	listSoftwareItems: vi.fn(),
@@ -82,23 +82,23 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	getSoftwareItem: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
 
-vi.mock('$lib/interactive', () => ({
+vi.mock('#lib/interactive.ts', () => ({
 	connectInteractiveSession: vi.fn((_id: string, callbacks: InteractiveCallbacks) => {
 		capturedCallbacks = callbacks;
 		return interactiveMocks;
 	})
 }));
 
-vi.mock('$lib/sse', () => ({
+vi.mock('#lib/sse.ts', () => ({
 	connectEventStream: vi.fn(() => () => {})
 }));
 
@@ -108,8 +108,8 @@ import HistoryPage, {
 	historyStatusGlyph,
 	historyStatusGlyphClasses
 } from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 
 const user = {
 	id: '00000000-0000-0000-0000-000000000102',

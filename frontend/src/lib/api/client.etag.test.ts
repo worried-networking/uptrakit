@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // As of Task 12a the settings-ETag auto-cache lives solely in api/client.ts (the configured
-// client's request/response interceptors), reached here via the `$lib/api` barrel's `apiClient`.
+// client's request/response interceptors), reached here via the `#lib/api/index.ts` barrel's `apiClient`.
 // The former `request()` helper these cases used to drive has been removed; the behaviour is
 // identical, so the cases now exercise the canonical interceptor path through `apiClient`.
-import { apiClient, _resetSettingsEtagCacheForTests } from '$lib/api';
-// Import the REAL setAccessToken — do NOT vi.mock('$lib/token-store.svelte') in this file.
+import { apiClient, _resetSettingsEtagCacheForTests } from '#lib/api/index.ts';
+// Import the REAL setAccessToken — do NOT vi.mock('#lib/token-store.svelte.ts') in this file.
 // Mocking it would prevent the onTokenChange listener (registered in api/client.ts at module
 // init) from ever firing, making the sub-change cache-wipe cases (6–9) vacuous.
-import { setAccessToken } from '$lib/token-store.svelte';
+import { setAccessToken } from '#lib/token-store.svelte.ts';
 
 function jsonResponse(body: unknown, init: { status?: number; etag?: string | null } = {}): Response {
 	const headers = new Headers({ 'Content-Type': 'application/json' });

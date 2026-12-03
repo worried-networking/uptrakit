@@ -1,14 +1,18 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { listSystemEnrollmentTokens, createSystemEnrollmentToken, revokeSystemEnrollmentToken } from '$lib/api';
+	import {
+		listSystemEnrollmentTokens,
+		createSystemEnrollmentToken,
+		revokeSystemEnrollmentToken
+	} from '#lib/api/index.ts';
 	import type {
 		SystemEnrollmentTokenResponse,
 		SystemEnrollmentTokenCreatedResponse,
 		PaginatedResponseSystemEnrollmentTokenResponse,
 		CreateSystemEnrollmentTokenRequest
-	} from '$lib/api';
-	import { copyToClipboard, formatDate } from '$lib/utils';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	} from '#lib/api/index.ts';
+	import { copyToClipboard, formatDate } from '#lib/utils.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import {
 		Callout,
 		DataTable,
@@ -18,9 +22,9 @@
 		TableFooterBar,
 		type DataTableColumn,
 		type StatusBadgeTone
-	} from '$lib/components/ui';
-	import { FormFieldRow, Input } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let {
 		onSuccess,

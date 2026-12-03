@@ -1,6 +1,6 @@
 <script lang="ts">
-	import Modal from '$lib/components/Modal.svelte';
-	import FormFieldRow from '$lib/components/forms/FormFieldRow.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import FormFieldRow from '#lib/components/forms/FormFieldRow.svelte';
 	import { createRawSnippet } from 'svelte';
 
 	let { onclose }: { onclose: () => void } = $props();

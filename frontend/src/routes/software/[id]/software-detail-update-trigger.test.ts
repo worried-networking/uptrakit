@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { SoftwareItemDetailResponse, SoftwareItemHostSummary } from '$lib/api';
-import { Actions } from '$lib/api';
-import { ApiError } from '$lib/api';
+import type { SoftwareItemDetailResponse, SoftwareItemHostSummary } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
+import { ApiError } from '#lib/api/index.ts';
 
 const interactiveMocks = vi.hoisted(() => ({
 	disconnect: vi.fn(),
@@ -10,8 +10,8 @@ const interactiveMocks = vi.hoisted(() => ({
 	sendSignal: vi.fn()
 }));
 
-vi.mock('$lib/api', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api')>();
+vi.mock('#lib/api/index.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/api/index.ts')>();
 	return {
 		...actual,
 		getSoftwareItem: vi.fn(),
@@ -29,11 +29,11 @@ vi.mock('$lib/api', async (importOriginal) => {
 	};
 });
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
@@ -56,11 +56,11 @@ const eventMocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: eventMocks.subscribeToEvent
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfacesBySlot: vi.fn(() => []),
 	loadSurfaceReadModels: vi.fn(() => Promise.resolve()),
@@ -70,17 +70,17 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 	getSurfaceReadLoading: vi.fn(() => false)
 }));
 
-vi.mock('$lib/interactive', () => ({
+vi.mock('#lib/interactive.ts', () => ({
 	connectInteractiveSession: vi.fn(() => interactiveMocks)
 }));
 
 import SoftwareDetailPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as notifications from '$lib/notifications.svelte';
-import * as interactive from '$lib/interactive';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as notifications from '#lib/notifications.svelte.ts';
+import * as interactive from '#lib/interactive.ts';
 import { page } from '$app/state';
-import { AdminEventType } from '$lib/sse';
+import { AdminEventType } from '#lib/sse.ts';
 
 const adminUser = {
 	id: '00000000-0000-0000-0000-000000000001',

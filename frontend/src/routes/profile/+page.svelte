@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Copy } from '@lucide/svelte';
-	import { getUser, getAuthMethod, initialize } from '$lib/auth.svelte';
+	import { getUser, getAuthMethod, initialize } from '#lib/auth.svelte.ts';
 	import {
 		listApiTokens,
 		createApiToken,
@@ -10,11 +10,11 @@
 		initiateEmailChange,
 		cancelEmailChange,
 		changePassword
-	} from '$lib/api';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import { formatDate } from '$lib/utils';
-	import type { ApiTokenResponse } from '$lib/api';
+	} from '#lib/api/index.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { formatDate } from '#lib/utils.ts';
+	import type { ApiTokenResponse } from '#lib/api/index.ts';
 	import {
 		Callout,
 		DataTable,
@@ -25,11 +25,11 @@
 		StatusBadge,
 		TabStrip,
 		type TabStripItem
-	} from '$lib/components/ui';
+	} from '#lib/components/ui/index.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { FormFieldRow, Input } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	import { FormFieldRow, Input } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 	import SecuritySection from './SecuritySection.svelte';
 
 	const user = $derived(getUser());
@@ -45,9 +45,8 @@
 	$effect(() => {
 		const search = activeTab !== 'account' ? `?tab=${activeTab}` : '';
 		goto(search ? `${location.pathname}${search}` : location.pathname, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	});
 

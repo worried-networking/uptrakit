@@ -1,10 +1,10 @@
-import { authenticatedFetch, extractErrorMessage } from '$lib/api';
+import { authenticatedFetch, extractErrorMessage } from '#lib/api/index.ts';
 import { getOauthSettings, updateOauthSettings } from './generated';
 import type { OAuthSettingsResponse, UpdateOAuthSettingsRequest } from './generated';
 
 // This module covers only the browser OAuth consent flow (paths outside /api/v1) plus
 // the /api/v1 OAuth settings passthroughs below. Operator client management and end-user
-// consent management now go through the generated SDK ($lib/api) — see McpAccessTab.svelte
+// consent management now go through the generated SDK (#lib/api/index.ts) — see McpAccessTab.svelte
 // and routes/settings/account/authorized-apps/+page.svelte.
 //
 // Internal helper — OAuth consent-flow paths are NOT under /api/v1/, so we use

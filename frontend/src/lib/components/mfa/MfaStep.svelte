@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { mfaVerify, mfaSendEmail } from '$lib/api';
-	import type { MfaMethod, AuthResponse } from '$lib/api';
-	import { FormFieldRow, Input } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	import { mfaVerify, mfaSendEmail } from '#lib/api/index.ts';
+	import type { MfaMethod, AuthResponse } from '#lib/api/index.ts';
+	import { FormFieldRow, Input } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let {
 		mfaToken,

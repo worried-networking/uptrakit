@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import SoftwareGroupList from './SoftwareGroupList.svelte';
-import type { SoftwareItemDetailResponse, SoftwareItemHostSummary, SoftwareItemResponse } from '$lib/api';
+import type { SoftwareItemDetailResponse, SoftwareItemHostSummary, SoftwareItemResponse } from '#lib/api/index.ts';
 
 afterEach(() => {
 	cleanup();

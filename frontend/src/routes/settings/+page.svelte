@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getCombinedSettings, listProviders } from '$lib/api';
-	import type { AgentCertificateSettingsResponse } from '$lib/api';
-	import type { EnrollmentTokensSummary } from '$lib/api';
-	import type { OidcProviderResponse } from '$lib/api';
-	import { Actions, hasAction, hasAnyAction, hasActionValue, isAuthorityUnavailable } from '$lib/api';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import SurfaceReadPanel from '$lib/components/surfaces/SurfaceReadPanel.svelte';
+	import { getCombinedSettings, listProviders } from '#lib/api/index.ts';
+	import type { AgentCertificateSettingsResponse } from '#lib/api/index.ts';
+	import type { EnrollmentTokensSummary } from '#lib/api/index.ts';
+	import type { OidcProviderResponse } from '#lib/api/index.ts';
+	import { Actions, hasAction, hasAnyAction, hasActionValue, isAuthorityUnavailable } from '#lib/api/index.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import SurfaceReadPanel from '#lib/components/surfaces/SurfaceReadPanel.svelte';
 	import {
 		getSurfaceReadLoading,
 		getSurfaceReadModel,
@@ -16,12 +16,12 @@
 		getSurfaceRegistryLoaded,
 		getSurfacesBySlot,
 		loadSurfaceReadModels
-	} from '$lib/surfaces/registry.svelte';
-	import { filterSurfacesByAction, isSurfaceTabPending } from '$lib/surfaces/read-model';
-	import type { SurfaceResponse } from '$lib/surfaces/contract';
+	} from '#lib/surfaces/registry.svelte.ts';
+	import { filterSurfacesByAction, isSurfaceTabPending } from '#lib/surfaces/read-model.ts';
+	import type { SurfaceResponse } from '#lib/surfaces/contract.ts';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { Callout, PageShell, SectionCard, TabStrip, type TabStripItem } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
+	import { Callout, PageShell, SectionCard, TabStrip, type TabStripItem } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	import AccessSettings from './AccessSettings.svelte';
 	import McpAccessTab from './McpAccessTab.svelte';
@@ -219,9 +219,8 @@
 	$effect(() => {
 		const search = activeTab !== 'general' ? `?tab=${activeTab}` : '';
 		goto(search ? `${location.pathname}${search}` : location.pathname, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	});
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Static import — gets the real enum values regardless of vi.doMock later.
 // AdminEventType is a TypeScript string enum so values are plain strings at runtime.
-import { AdminEventType } from '$lib/sse';
+import { AdminEventType } from '#lib/sse.ts';
 
 type OnEventFn = (eventType: AdminEventType, data: Record<string, unknown>) => void;
 let capturedOnEvent: OnEventFn | undefined;
@@ -13,7 +13,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 		capturedOnEvent = undefined;
 		mockLoadSurfaceRegistry.mockClear();
 
-		vi.doMock('$lib/sse', () => ({
+		vi.doMock('#lib/sse.ts', () => ({
 			// Include AdminEventType in the mock so the mocked module exports it.
 			AdminEventType,
 			connectEventStream: vi.fn((callbacks: { onEvent?: OnEventFn }) => {
@@ -24,7 +24,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 			})
 		}));
 
-		vi.doMock('$lib/surfaces/registry.svelte', () => ({
+		vi.doMock('#lib/surfaces/registry.svelte.ts', () => ({
 			loadSurfaceRegistry: mockLoadSurfaceRegistry
 		}));
 
@@ -36,7 +36,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 	});
 
 	it('single surfaces_changed event calls loadSurfaceRegistry once after debounce', async () => {
-		const { subscribeToEvent } = await import('$lib/stores/events.svelte');
+		const { subscribeToEvent } = await import('#lib/stores/events.svelte.ts');
 
 		let called = false;
 		const unsub = subscribeToEvent(AdminEventType.SurfacesChanged, () => {
@@ -55,7 +55,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 	});
 
 	it('burst of three surfaces_changed events debounces to one loadSurfaceRegistry call', async () => {
-		const { subscribeToEvent } = await import('$lib/stores/events.svelte');
+		const { subscribeToEvent } = await import('#lib/stores/events.svelte.ts');
 
 		let callCount = 0;
 		const unsub = subscribeToEvent(AdminEventType.SurfacesChanged, () => {
@@ -75,7 +75,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 	});
 
 	it('surfaces_changed event with empty data object is not dropped (parseSseEvent passes {})', async () => {
-		const { subscribeToEvent } = await import('$lib/stores/events.svelte');
+		const { subscribeToEvent } = await import('#lib/stores/events.svelte.ts');
 
 		let received = false;
 		const unsub = subscribeToEvent(AdminEventType.SurfacesChanged, () => {
@@ -91,7 +91,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 	});
 
 	it('two UpdateTriggered events with different software_item_id on same host are not debounced together', async () => {
-		const { subscribeToEvent } = await import('$lib/stores/events.svelte');
+		const { subscribeToEvent } = await import('#lib/stores/events.svelte.ts');
 
 		const received: unknown[] = [];
 		const unsub = subscribeToEvent(AdminEventType.UpdateTriggered, (data) => {
@@ -118,7 +118,7 @@ describe('events.svelte — surfaces_changed handling', () => {
 	});
 
 	it('two UpdateTriggered events with same update_history_id on same host are debounced into one', async () => {
-		const { subscribeToEvent } = await import('$lib/stores/events.svelte');
+		const { subscribeToEvent } = await import('#lib/stores/events.svelte.ts');
 
 		const received: unknown[] = [];
 		const unsub = subscribeToEvent(AdminEventType.UpdateTriggered, (data) => {

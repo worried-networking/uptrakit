@@ -1,11 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { ShieldCheck } from '@lucide/svelte';
-	import { listConsents, revokeConsent } from '$lib/api';
-	import type { OAuthConsentResponse } from '$lib/api';
-	import { Callout, DataTable, EmptyState, PageShell, SectionCard, type DataTableColumn } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import { listConsents, revokeConsent } from '#lib/api/index.ts';
+	import type { OAuthConsentResponse } from '#lib/api/index.ts';
+	import {
+		Callout,
+		DataTable,
+		EmptyState,
+		PageShell,
+		SectionCard,
+		type DataTableColumn
+	} from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 
 	let consents: OAuthConsentResponse[] = $state([]);
 	let loading: boolean = $state(true);

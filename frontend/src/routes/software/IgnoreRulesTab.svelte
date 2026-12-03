@@ -6,18 +6,18 @@
 		createAutodiscoveryIgnore,
 		deleteAutodiscoveryIgnore,
 		batchAutodiscoveryIgnores
-	} from '$lib/api';
-	import { formatDate, nextValidPage } from '$lib/utils';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import BatchActionBar from '$lib/components/BatchActionBar.svelte';
-	import BatchResultDialog from '$lib/components/BatchResultDialog.svelte';
-	import { DataTable, ModalShell, TableFooterBar, type DataTableColumn } from '$lib/components/ui';
-	import { FormFieldRow, Input, Checkbox } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import { getUser } from '$lib/auth.svelte';
-	import { Actions, hasAction } from '$lib/api';
-	import type { SoftwareIgnoreResponse, BatchActionResponse } from '$lib/api';
+	} from '#lib/api/index.ts';
+	import { formatDate, nextValidPage } from '#lib/utils.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import BatchActionBar from '#lib/components/BatchActionBar.svelte';
+	import BatchResultDialog from '#lib/components/BatchResultDialog.svelte';
+	import { DataTable, ModalShell, TableFooterBar, type DataTableColumn } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Checkbox } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { Actions, hasAction } from '#lib/api/index.ts';
+	import type { SoftwareIgnoreResponse, BatchActionResponse } from '#lib/api/index.ts';
 
 	const canManage = $derived(hasAction(getUser(), Actions.DISCOVERY_IGNORES_MANAGE));
 

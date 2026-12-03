@@ -1,4 +1,4 @@
-import type { FormField } from '$lib/api';
+import type { FormField } from '#lib/api/index.ts';
 import type { SurfaceEntityType } from './entity-routes';
 
 export type SurfaceId = string;

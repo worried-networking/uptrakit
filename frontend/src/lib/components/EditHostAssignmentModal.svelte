@@ -3,19 +3,19 @@
 	import Modal from './Modal.svelte';
 	import Button from './Button.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
-	import { Input, Checkbox, Textarea, Select, type SelectItem } from '$lib/components/forms';
-	import { Callout, StatusBadge } from '$lib/components/ui';
-	import { listPluginConfigs, updateHostAssignment, deletePluginAssignment, listPluginTypes } from '$lib/api';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
+	import { Input, Checkbox, Textarea, Select, type SelectItem } from '#lib/components/forms/index.ts';
+	import { Callout, StatusBadge } from '#lib/components/ui/index.ts';
+	import { listPluginConfigs, updateHostAssignment, deletePluginAssignment, listPluginTypes } from '#lib/api/index.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
 	import type {
 		FormField,
 		HostPluginRoleSummary,
 		SelectOption,
 		SoftwareItemDetailResponse,
 		UpdateHostAssignmentRequest
-	} from '$lib/api';
-	import { PluginCapability } from '$lib/api';
-	import type { PluginConfigResponse, PluginTypeInfo } from '$lib/api';
+	} from '#lib/api/index.ts';
+	import { PluginCapability } from '#lib/api/index.ts';
+	import type { PluginConfigResponse, PluginTypeInfo } from '#lib/api/index.ts';
 
 	// ---------------------------------------------------------------------------
 	// Types
@@ -286,7 +286,7 @@
 
 	function pluginConfigItems(savedOpts: PluginConfigResponse[], typeOpts: PluginTypeInfo[]): SelectItem[] {
 		// Inline literal — do NOT annotate with `SelectOption`. The local `SelectOption` here
-		// is the `$lib/types` one (no `disabled` field); the forms barrel `SelectOption` is
+		// is the `api/local-types.ts` one (no `disabled` field); the forms barrel `SelectOption` is
 		// structurally compatible but is intentionally not imported (duplicate identifier).
 		const placeholder = { value: '', label: '— not configured —' };
 		const inlineOpts = typeOpts.map((pt) => ({

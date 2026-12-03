@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
-import { buildParitySurfacePageFixture } from '$lib/test-fixtures/ui-parity';
-import type { SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
+import { buildParitySurfacePageFixture } from '#lib/test-fixtures/ui-parity.ts';
+import type { SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
 
 function buildSurfacePageParity() {
 	return buildParitySurfacePageFixture();
@@ -30,7 +30,7 @@ vi.mock('$app/state', () => ({
 	}
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'user-1',
 		email: 'user@example.com',
@@ -42,7 +42,7 @@ vi.mock('$lib/auth.svelte', () => ({
 	}))
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceById: vi.fn(() => buildSurfacePageParity().surface),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceReadRequested: vi.fn(() => false),
@@ -53,8 +53,8 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 	getSurfaceProviders: vi.fn(() => buildSurfacePageParity().providers)
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	invokeSurfaceInteraction: vi.fn(),
 	readSurfaceInteraction: vi.fn()
 }));
@@ -65,8 +65,8 @@ vi.mock('$app/navigation', () => ({
 
 import SurfacesPage from './[id]/+page.svelte';
 import { goto } from '$app/navigation';
-import { getUser } from '$lib/auth.svelte';
-import { invokeSurfaceInteraction, readSurfaceInteraction } from '$lib/api';
+import { getUser } from '#lib/auth.svelte.ts';
+import { invokeSurfaceInteraction, readSurfaceInteraction } from '#lib/api/index.ts';
 import {
 	getSurfaceById,
 	getSurfaceReadModel,
@@ -75,7 +75,7 @@ import {
 	getSurfaceReadRequested,
 	loadSurfaceReadModels,
 	getSurfaceProviders
-} from '$lib/surfaces/registry.svelte';
+} from '#lib/surfaces/registry.svelte.ts';
 
 describe('/surfaces/[id] canonical surface page', () => {
 	beforeEach(() => {
@@ -315,14 +315,14 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 	beforeEach(() => {
 		vi.resetModules();
 
-		vi.doMock('$lib/components/surfaces/SurfaceReadPanel.svelte', async () => {
-			const mod = await import('$lib/test-mocks/surface-read-panel-mock.svelte');
+		vi.doMock('#lib/components/surfaces/SurfaceReadPanel.svelte', async () => {
+			const mod = await import('#lib/test-mocks/surface-read-panel-mock.svelte');
 			return { default: mod.default };
 		});
 	});
 
 	afterEach(() => {
-		vi.doUnmock('$lib/components/surfaces/SurfaceReadPanel.svelte');
+		vi.doUnmock('#lib/components/surfaces/SurfaceReadPanel.svelte');
 		vi.clearAllMocks();
 	});
 
@@ -334,7 +334,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 			}
 		}));
 		vi.doMock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
-		vi.doMock('$lib/auth.svelte', () => ({
+		vi.doMock('#lib/auth.svelte.ts', () => ({
 			getUser: vi.fn(() => ({
 				id: 'user-1',
 				email: 'user@example.com',
@@ -345,7 +345,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 				authority: 'ok'
 			}))
 		}));
-		vi.doMock('$lib/surfaces/registry.svelte', () => ({
+		vi.doMock('#lib/surfaces/registry.svelte.ts', () => ({
 			getSurfaceById: vi.fn(() => buildSurfacePageParity().surface),
 			getSurfaceReadModel: vi.fn(() => buildRead(buildSurfacePageParity().surface)),
 			getSurfaceReadRequested: vi.fn(() => true),
@@ -355,8 +355,8 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 			getSurfaceReadFailed: vi.fn(() => false),
 			getSurfaceProviders: vi.fn(() => buildSurfacePageParity().providers)
 		}));
-		vi.doMock('$lib/api', async (importOriginal) => ({
-			...(await importOriginal<typeof import('$lib/api')>()),
+		vi.doMock('#lib/api/index.ts', async (importOriginal) => ({
+			...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 			invokeSurfaceInteraction: vi.fn()
 		}));
 
@@ -364,7 +364,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 		const { goto: gotoMock } = await import('$app/navigation');
 		const { render: renderIsolated } = await import('@testing-library/svelte');
 		const { getCapturedOnPageChange, resetCapturedOnPageChange } =
-			await import('$lib/test-mocks/surface-read-panel-mock.svelte');
+			await import('#lib/test-mocks/surface-read-panel-mock.svelte');
 
 		resetCapturedOnPageChange();
 		renderIsolated(SurfacesPageIsolated);
@@ -375,7 +375,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 
 		expect(gotoMock).toHaveBeenCalledWith(
 			'?page_ds1=2&filter=foo&page_ds2=3',
-			expect.objectContaining({ replaceState: true, keepFocus: true, noScroll: true })
+			expect.objectContaining({ replace: true, reset: false })
 		);
 	}, 15000);
 
@@ -387,7 +387,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 			}
 		}));
 		vi.doMock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
-		vi.doMock('$lib/auth.svelte', () => ({
+		vi.doMock('#lib/auth.svelte.ts', () => ({
 			getUser: vi.fn(() => ({
 				id: 'user-1',
 				email: 'user@example.com',
@@ -398,7 +398,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 				authority: 'ok'
 			}))
 		}));
-		vi.doMock('$lib/surfaces/registry.svelte', () => ({
+		vi.doMock('#lib/surfaces/registry.svelte.ts', () => ({
 			getSurfaceById: vi.fn(() => buildSurfacePageParity().surface),
 			getSurfaceReadModel: vi.fn(() => buildRead(buildSurfacePageParity().surface)),
 			getSurfaceReadRequested: vi.fn(() => true),
@@ -408,8 +408,8 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 			getSurfaceReadFailed: vi.fn(() => false),
 			getSurfaceProviders: vi.fn(() => buildSurfacePageParity().providers)
 		}));
-		vi.doMock('$lib/api', async (importOriginal) => ({
-			...(await importOriginal<typeof import('$lib/api')>()),
+		vi.doMock('#lib/api/index.ts', async (importOriginal) => ({
+			...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 			invokeSurfaceInteraction: vi.fn()
 		}));
 
@@ -417,7 +417,7 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 		const { goto: gotoMock } = await import('$app/navigation');
 		const { render: renderIsolated } = await import('@testing-library/svelte');
 		const { getCapturedOnPageChange, resetCapturedOnPageChange } =
-			await import('$lib/test-mocks/surface-read-panel-mock.svelte');
+			await import('#lib/test-mocks/surface-read-panel-mock.svelte');
 
 		resetCapturedOnPageChange();
 		renderIsolated(SurfacesPageIsolated);
@@ -426,9 +426,6 @@ describe('/surfaces/[id] handlePageChange URL management', () => {
 		expect(onPageChange).toBeDefined();
 		onPageChange!('ds1', 1);
 
-		expect(gotoMock).toHaveBeenCalledWith(
-			'?keep=1',
-			expect.objectContaining({ replaceState: true, keepFocus: true, noScroll: true })
-		);
+		expect(gotoMock).toHaveBeenCalledWith('?keep=1', expect.objectContaining({ replace: true, reset: false }));
 	});
 });

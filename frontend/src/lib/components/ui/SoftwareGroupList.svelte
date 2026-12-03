@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-	import type { SoftwareItemDetailResponse, SoftwareItemHostSummary, SoftwareItemResponse } from '$lib/api';
-	import { formatVersion, isValidLogoUrl, resolveDisplayVersion } from '$lib/utils';
-	import { ActionBadge, PillBadge, StatusBadge, TableFooterBar } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
-	import { Checkbox } from '$lib/components/forms';
-	import UpdateAllButton from '$lib/components/UpdateAllButton.svelte';
+	import type { SoftwareItemDetailResponse, SoftwareItemHostSummary, SoftwareItemResponse } from '#lib/api/index.ts';
+	import { formatVersion, isValidLogoUrl, resolveDisplayVersion } from '#lib/utils.ts';
+	import { ActionBadge, PillBadge, StatusBadge, TableFooterBar } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { Checkbox } from '#lib/components/forms/index.ts';
+	import UpdateAllButton from '#lib/components/UpdateAllButton.svelte';
 
 	let {
 		items,

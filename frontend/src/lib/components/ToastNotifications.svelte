@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-	import { clearError, clearSuccess, getErrorMessage, getSuccessMessage } from '$lib/notifications.svelte';
-	import { Callout, SectionCard, StatusBadge } from '$lib/components/ui';
+	import { clearError, clearSuccess, getErrorMessage, getSuccessMessage } from '#lib/notifications.svelte.ts';
+	import { Callout, SectionCard, StatusBadge } from '#lib/components/ui/index.ts';
 	import Button from './Button.svelte';
 	import { X } from '@lucide/svelte';
-	import type { SystemAlert } from '$lib/api';
-	import { portal } from '$lib/actions/portal';
+	import type { SystemAlert } from '#lib/api/index.ts';
+	import { portal } from '#lib/actions/portal.ts';
 
 	let { alerts, onDismiss }: { alerts: SystemAlert[]; onDismiss: (id: string) => void } = $props();
 

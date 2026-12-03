@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import ToastNotifications from './ToastNotifications.svelte';
-import type { SystemAlert } from '$lib/api';
+import type { SystemAlert } from '#lib/api/index.ts';
 
 const notificationState = vi.hoisted(() => ({
 	successMessage: null as string | null,
 	errorMessage: null as string | null
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	getSuccessMessage: vi.fn(() => notificationState.successMessage),
 	getErrorMessage: vi.fn(() => notificationState.errorMessage),
 	clearSuccess: vi.fn(() => {

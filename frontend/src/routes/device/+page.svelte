@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
-	import { deviceAuthApprove, deviceAuthDeny, deviceAuthLookup } from '$lib/api';
-	import { getLoading, getUser } from '$lib/auth.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import ConsentPrompt from '$lib/components/ConsentPrompt.svelte';
-	import { Callout } from '$lib/components/ui';
-	import PublicEntryShell from '$lib/components/ui/PublicEntryShell.svelte';
+	import { deviceAuthApprove, deviceAuthDeny, deviceAuthLookup } from '#lib/api/index.ts';
+	import { getLoading, getUser } from '#lib/auth.svelte.ts';
+	import Button from '#lib/components/Button.svelte';
+	import ConsentPrompt from '#lib/components/ConsentPrompt.svelte';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import PublicEntryShell from '#lib/components/ui/PublicEntryShell.svelte';
 
 	let success = $state(false);
 	let denied = $state(false);

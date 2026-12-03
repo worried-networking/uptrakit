@@ -3,6 +3,6 @@
 	import { onMount } from 'svelte';
 
 	onMount(() => {
-		goto('/settings?tab=global-settings', { replaceState: true });
+		goto('/settings?tab=global-settings', { replace: true });
 	});
 </script>

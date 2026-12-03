@@ -3,7 +3,7 @@
 	import { SvelteSet, SvelteMap } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
 	import {
 		listServices,
 		approveService,
@@ -14,18 +14,18 @@
 		batchServices,
 		executeBatchChunked,
 		ApiError
-	} from '$lib/api';
-	import type { ServiceResponse, BatchActionResponse } from '$lib/api';
-	import { Actions, hasAnyAction } from '$lib/api';
-	import { formatDate, parseUrlPage, nextValidPage } from '$lib/utils';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import Button from '$lib/components/Button.svelte';
-	import EllipsisIcon from '$lib/components/icons/EllipsisIcon.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import BatchActionBar from '$lib/components/BatchActionBar.svelte';
-	import BatchResultDialog from '$lib/components/BatchResultDialog.svelte';
+	} from '#lib/api/index.ts';
+	import type { ServiceResponse, BatchActionResponse } from '#lib/api/index.ts';
+	import { Actions, hasAnyAction } from '#lib/api/index.ts';
+	import { formatDate, parseUrlPage, nextValidPage } from '#lib/utils.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import Button from '#lib/components/Button.svelte';
+	import EllipsisIcon from '#lib/components/icons/EllipsisIcon.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import BatchActionBar from '#lib/components/BatchActionBar.svelte';
+	import BatchResultDialog from '#lib/components/BatchResultDialog.svelte';
 	import {
 		ContextMenuItem,
 		ContextMenuShell,
@@ -36,9 +36,9 @@
 		SectionCard,
 		StatusBadge,
 		TableFooterBar
-	} from '$lib/components/ui';
-	import { FormFieldRow, Input, Checkbox, Select } from '$lib/components/forms';
-	import { createUrlParam } from '$lib/url-params.svelte';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Checkbox, Select } from '#lib/components/forms/index.ts';
+	import { createUrlParam } from '#lib/url-params.svelte.ts';
 
 	const CAPABILITY_FILTER_VALUES = ['all', 'software_discovery', 'ssh_remote'] as const;
 	type CapabilityFilter = (typeof CAPABILITY_FILTER_VALUES)[number];
@@ -180,7 +180,7 @@
 		} else {
 			next.searchParams.set('page', String(p));
 		}
-		void goto(next, { replaceState: true, keepFocus: true, noScroll: true });
+		void goto(next, { replace: true, reset: false });
 	}
 
 	function toggleMenu(id: string, button: HTMLElement) {

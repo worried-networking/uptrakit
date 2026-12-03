@@ -159,7 +159,7 @@ export type AdminEventType =
 In the Svelte component that needs to react to the event:
 
 ```typescript
-import { subscribeToEvent } from "$lib/stores/events.svelte";
+import { subscribeToEvent } from "#lib/stores/events.svelte.ts";
 import { onMount, onDestroy } from "svelte";
 
 let unsubscribe: (() => void) | undefined;
@@ -194,7 +194,7 @@ shared across all pages.
   `subscribeToEvent()`.
 - **Auto disconnect** -- when the last subscriber unsubscribes, the connection is
   closed and all debounce timers are cleared.
-- **Reconnection** -- uses `connectEventStream()` from `$lib/sse.ts` with
+- **Reconnection** -- uses `connectEventStream()` from `#lib/sse.ts` with
   `maxReconnectAttempts: Infinity` and exponential backoff (1s to 30s).
 
 ### Debouncing

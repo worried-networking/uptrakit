@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listScheduledTasks: vi.fn().mockResolvedValue({
 		data: [
 			{
@@ -25,7 +25,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	updateScheduledTask: vi.fn(),
 	triggerScheduledTask: vi.fn()
 }));
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'u1',
 		email: 'a@b.com',
@@ -36,11 +36,11 @@ vi.mock('$lib/auth.svelte', () => ({
 		authority: 'ok'
 	}))
 }));
-vi.mock('$lib/notifications.svelte', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
+vi.mock('#lib/notifications.svelte.ts', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
 
-import * as api from '$lib/api';
-import { Actions } from '$lib/api';
-import * as auth from '$lib/auth.svelte';
+import * as api from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
 import SchedulerTab from './SchedulerTab.svelte';
 
 afterEach(() => vi.clearAllMocks());

@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { getUser } from '$lib/auth.svelte';
-	import { listHosts, listServices, listSoftwareItems, listUpdateHistory } from '$lib/api';
-	import { formatDate } from '$lib/utils';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import { Actions, hasAction } from '$lib/api';
-	import type { UpdateHistoryResponse } from '$lib/api';
-	import type { ServiceResponse } from '$lib/api';
-	import { Callout, DataTable, PageShell, SectionCard, StatCard, StatusBadge } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { listHosts, listServices, listSoftwareItems, listUpdateHistory } from '#lib/api/index.ts';
+	import { formatDate } from '#lib/utils.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import { Actions, hasAction } from '#lib/api/index.ts';
+	import type { UpdateHistoryResponse } from '#lib/api/index.ts';
+	import type { ServiceResponse } from '#lib/api/index.ts';
+	import { Callout, DataTable, PageShell, SectionCard, StatCard, StatusBadge } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	// --- Dashboard state ---
 	let loading = $state(true);

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { portal } from '$lib/actions/portal';
+	import { portal } from '#lib/actions/portal.ts';
 	import { computeMenuPosition } from './context-menu-position';
 
 	let {

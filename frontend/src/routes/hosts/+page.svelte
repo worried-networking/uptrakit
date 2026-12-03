@@ -2,19 +2,26 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
-	import { listHosts, updateHost, deactivateHost, discoverHost, batchHosts, executeBatchChunked } from '$lib/api';
-	import type { HostResponse, BatchActionResponse } from '$lib/api';
-	import { Actions, hasAnyAction } from '$lib/api';
-	import { formatDate, parseUrlPage, nextValidPage } from '$lib/utils';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import Pagination from '$lib/components/Pagination.svelte';
-	import BatchActionBar from '$lib/components/BatchActionBar.svelte';
-	import BatchResultDialog from '$lib/components/BatchResultDialog.svelte';
-	import TagBadge from '$lib/components/TagBadge.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import {
+		listHosts,
+		updateHost,
+		deactivateHost,
+		discoverHost,
+		batchHosts,
+		executeBatchChunked
+	} from '#lib/api/index.ts';
+	import type { HostResponse, BatchActionResponse } from '#lib/api/index.ts';
+	import { Actions, hasAnyAction } from '#lib/api/index.ts';
+	import { formatDate, parseUrlPage, nextValidPage } from '#lib/utils.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Pagination from '#lib/components/Pagination.svelte';
+	import BatchActionBar from '#lib/components/BatchActionBar.svelte';
+	import BatchResultDialog from '#lib/components/BatchResultDialog.svelte';
+	import TagBadge from '#lib/components/TagBadge.svelte';
 	import {
 		ActionBadge,
 		ContextMenuItem,
@@ -25,9 +32,9 @@
 		PageShell,
 		SectionCard,
 		StatusBadge
-	} from '$lib/components/ui';
-	import { FormFieldRow, Checkbox, Input } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Checkbox, Input } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let hosts: HostResponse[] = $state([]);
 	let error: string | null = $state(null);
@@ -69,9 +76,8 @@
 	$effect(() => {
 		const search = currentPage > 1 ? `page=${currentPage}` : '';
 		goto(search ? `${location.pathname}?${search}` : location.pathname, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	});
 

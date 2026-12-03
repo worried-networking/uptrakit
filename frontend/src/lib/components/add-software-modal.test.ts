@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	createSoftwareItem: vi.fn()
 }));
-vi.mock('$lib/notifications.svelte', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
-vi.mock('$lib/utils', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
+vi.mock('#lib/utils.ts', () => ({
 	isValidLogoUrl: vi.fn((url: string) => url.startsWith('https://'))
 }));
 
 import AddSoftwareModal from './AddSoftwareModal.svelte';
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 
 describe('AddSoftwareModal Button primitive contracts', () => {
 	afterEach(() => {

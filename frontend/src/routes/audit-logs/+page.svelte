@@ -1,16 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/state';
+	import { page, type ReadonlyURL } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { getUser } from '$lib/auth.svelte';
-	import { listAuditLogs, listSystemAuditLogs } from '$lib/api';
-	import { formatDate, parseUrlPage } from '$lib/utils';
-	import { Actions, hasAction } from '$lib/api';
-	import type { AuditLogEntry } from '$lib/api';
-	import Button from '$lib/components/Button.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import { Input, Select } from '$lib/components/forms';
-	import { showSuccess } from '$lib/notifications.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { listAuditLogs, listSystemAuditLogs } from '#lib/api/index.ts';
+	import { formatDate, parseUrlPage } from '#lib/utils.ts';
+	import { Actions, hasAction } from '#lib/api/index.ts';
+	import type { AuditLogEntry } from '#lib/api/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import { Input, Select } from '#lib/components/forms/index.ts';
+	import { showSuccess } from '#lib/notifications.svelte.ts';
 	import StateTab from './StateTab.svelte';
 	import {
 		Callout,
@@ -22,7 +22,7 @@
 		TableFooterBar,
 		TabStrip,
 		type TabStripItem
-	} from '$lib/components/ui';
+	} from '#lib/components/ui/index.ts';
 
 	type TabKey = 'tenant' | 'system';
 
@@ -33,7 +33,7 @@
 	const hasBoth = $derived(canViewTenant && canViewSystem);
 
 	// Active tab: prefer URL param; default to whichever tab is available
-	function resolveTab(url: URL, tenantAllowed: boolean, systemAllowed: boolean): TabKey {
+	function resolveTab(url: URL | ReadonlyURL, tenantAllowed: boolean, systemAllowed: boolean): TabKey {
 		const raw = url.searchParams.get('tab');
 		if (raw === 'system' && systemAllowed) return 'system';
 		if (raw === 'tenant' && tenantAllowed) return 'tenant';
@@ -100,9 +100,8 @@
 		if (currentPage > 1) parts.push(`page=${currentPage}`);
 		const qs = parts.join('&');
 		goto(qs ? `${location.pathname}?${qs}` : location.pathname, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	});
 

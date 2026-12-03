@@ -1,11 +1,11 @@
 import { createRawSnippet } from 'svelte';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as softwareUpdates from '$lib/stores/software-updates.svelte';
+import * as softwareUpdates from '#lib/stores/software-updates.svelte.ts';
 import layoutSource from './+layout.svelte?raw';
 import Layout from './+layout.svelte';
-import * as auth from '$lib/auth.svelte';
-import type { User } from '$lib/api';
+import * as auth from '#lib/auth.svelte.ts';
+import type { User } from '#lib/api/index.ts';
 import { page } from '$app/state';
 import { UPDATES_AVAILABLE_HREF } from './software/constants';
 
@@ -19,7 +19,7 @@ vi.mock('$app/navigation', () => ({
 	goto: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'user-1',
 		email: 'user@example.com',
@@ -36,34 +36,34 @@ vi.mock('$lib/auth.svelte', () => ({
 	setSessionExpired: vi.fn()
 }));
 
-vi.mock('$lib/theme.svelte', () => ({
+vi.mock('#lib/theme.svelte.ts', () => ({
 	getThemeMode: vi.fn(() => 'system'),
 	setThemeMode: vi.fn(),
 	initTheme: vi.fn()
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getSystemAlerts: vi.fn(async () => ({ data: { alerts: [] } }))
 }));
 
-vi.mock('$lib/stores/network.svelte', () => ({
+vi.mock('#lib/stores/network.svelte.ts', () => ({
 	getIsOnline: vi.fn(() => true)
 }));
 
-vi.mock('$lib/stores/software-updates.svelte', () => ({
+vi.mock('#lib/stores/software-updates.svelte.ts', () => ({
 	getUpdatableSoftwareCount: vi.fn(() => null),
 	fetchUpdatableSoftwareCount: vi.fn(async () => {})
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	loadSurfaceRegistry: vi.fn(),
 	clearSurfaceRegistry: vi.fn(),
 	getSurfacesBySlot: vi.fn(() => []),
 	resolveSurfacePageNavItems: vi.fn(() => [])
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => vi.fn())
 }));
 

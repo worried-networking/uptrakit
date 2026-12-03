@@ -2,23 +2,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import EditHostAssignmentModal from './EditHostAssignmentModal.svelte';
-import { PluginCapability } from '$lib/api';
-import type { HostPluginRoleSummary, PluginConfigResponse, PluginTypeInfo, SoftwareItemDetailResponse } from '$lib/api';
+import { PluginCapability } from '#lib/api/index.ts';
+import type {
+	HostPluginRoleSummary,
+	PluginConfigResponse,
+	PluginTypeInfo,
+	SoftwareItemDetailResponse
+} from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listPluginConfigs: vi.fn(),
 	updateHostAssignment: vi.fn(),
 	deletePluginAssignment: vi.fn(),
 	listPluginTypes: vi.fn()
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn(),
 	showSuccess: vi.fn()
 }));
 
-import * as api from '$lib/api';
+import * as api from '#lib/api/index.ts';
 
 function makePluginConfigs(): PluginConfigResponse[] {
 	return [

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	listPluginConfigs: vi
 		.fn()
 		.mockResolvedValue({ data: { items: [], total: 0, page: 1, per_page: 20, total_pages: 0 } }),
@@ -23,7 +23,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	setInstancePluginEnabled: vi.fn(),
 	upsertInstancePluginConfig: vi.fn()
 }));
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => ({
 		id: 'u1',
 		email: 'a@b.com',
@@ -41,15 +41,15 @@ vi.mock('$lib/auth.svelte', () => ({
 		authority: 'ok'
 	}))
 }));
-vi.mock('$lib/notifications.svelte', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({ showSuccess: vi.fn(), showError: vi.fn() }));
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribe: vi.fn(() => () => {}),
 	getLastEvent: vi.fn(() => null)
 }));
 
-import { Actions, type InstancePluginSummary } from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as api from '$lib/api';
+import { Actions, type InstancePluginSummary } from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as api from '#lib/api/index.ts';
 import PluginConfigsTab from './PluginConfigsTab.svelte';
 
 describe('PluginConfigsTab button variants', () => {

@@ -2,13 +2,13 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { CircleCheckBig } from '@lucide/svelte';
-	import { Callout } from '$lib/components/ui';
-	import PublicEntryShell from '$lib/components/ui/PublicEntryShell.svelte';
-	import ConsentPrompt from '$lib/components/ConsentPrompt.svelte';
-	import type { ConsentPromptTrust } from '$lib/components/ConsentPrompt.svelte';
-	import Link from '$lib/components/Link.svelte';
-	import { getConsentDetails, approveConsent, denyConsent, type ConsentDetails } from '$lib/api/oauth';
-	import { getUser } from '$lib/auth.svelte';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import PublicEntryShell from '#lib/components/ui/PublicEntryShell.svelte';
+	import ConsentPrompt from '#lib/components/ConsentPrompt.svelte';
+	import type { ConsentPromptTrust } from '#lib/components/ConsentPrompt.svelte';
+	import Link from '#lib/components/Link.svelte';
+	import { getConsentDetails, approveConsent, denyConsent, type ConsentDetails } from '#lib/api/oauth.ts';
+	import { getUser } from '#lib/auth.svelte.ts';
 
 	let details = $state<ConsentDetails | null>(null);
 	let loadError = $state<string | null>(null);

@@ -4,13 +4,13 @@
 // has migrated either to the generated SDK or to api/client.ts (refresh / ETag-cache reset).
 // The ETag auto-cache, the deduped `/auth/refresh` logic, and the user-change cache-wipe all
 // now live solely in api/client.ts. Task 12b moved this file (formerly the top-level api
-// barrel) into the directory as api/index.ts, repointed every `$lib/types` importer here,
+// barrel) into the directory as api/index.ts, repointed every former `$lib/types` importer here,
 // and deleted types.ts.
 
 // Configure the client + interceptors as a side-effect on first import.
 import './client';
 
-// Generated SDK + types are reachable via `$lib/api`.
+// Generated SDK + types are reachable via `#lib/api/index.ts`.
 export * from './generated';
 
 // Frontend-only survivor types with no generated equivalent (PaginatedResponse, User,

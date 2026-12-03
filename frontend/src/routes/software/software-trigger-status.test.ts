@@ -7,12 +7,12 @@ import type {
 	SoftwareItemDetailResponse,
 	SoftwareItemHostSummary,
 	SoftwareItemResponse
-} from '$lib/api';
-import { Actions } from '$lib/api';
-import { ApiError } from '$lib/api';
+} from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
+import { ApiError } from '#lib/api/index.ts';
 
-vi.mock('$lib/api', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api')>();
+vi.mock('#lib/api/index.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/api/index.ts')>();
 	return {
 		...actual,
 		listSoftwareItems: vi.fn(),
@@ -30,11 +30,11 @@ vi.mock('$lib/api', async (importOriginal) => {
 	};
 });
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
@@ -49,11 +49,11 @@ const { mockEventSubscriptions, mockSubscribeToEvent } = vi.hoisted(() => ({
 	})
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: mockSubscribeToEvent
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadLoading: vi.fn(() => false),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceReadRequested: vi.fn(() => false),
@@ -63,11 +63,12 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 }));
 
 import SoftwarePage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as notifications from '$lib/notifications.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as notifications from '#lib/notifications.svelte.ts';
 import { page } from '$app/state';
-import { AdminEventType } from '$lib/sse';
+import { SvelteURL } from 'svelte/reactivity';
+import { AdminEventType } from '#lib/sse.ts';
 
 const adminUser = {
 	id: '00000000-0000-0000-0000-000000000001',
@@ -168,8 +169,8 @@ const emptyBatchResponse: BatchActionResponse = { succeeded: [], failed: [] };
 
 describe('Software Page Trigger Status Handling', () => {
 	beforeEach(() => {
-		page.url.pathname = '/software';
-		page.url.search = '';
+		// page.url is read-only (SvelteKit 3): replace it instead of mutating it.
+		page.url = new SvelteURL('http://localhost/software');
 		mockEventSubscriptions.clear();
 		vi.mocked(auth.getUser).mockReturnValue(adminUser);
 		vi.mocked(api.listPluginTypes).mockResolvedValue({ data: [] as PluginTypeInfo[] } as unknown as Awaited<

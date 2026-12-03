@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from '$app/state';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	authMethods: vi.fn(),
 	deviceAuthApprove: vi.fn(),
 	deviceAuthDeny: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	loginRaw: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null),
 	getLoading: vi.fn(() => false),
 	handleLogin: vi.fn(),
@@ -22,14 +22,14 @@ vi.mock('$lib/auth.svelte', () => ({
 	handleOidcCompleteRegistration: vi.fn()
 }));
 
-vi.mock('$lib/stores/network.svelte', () => ({
+vi.mock('#lib/stores/network.svelte.ts', () => ({
 	getIsOnline: vi.fn(() => true)
 }));
 
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as network from '$lib/stores/network.svelte';
-import { Checkbox } from '$lib/components/forms';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as network from '#lib/stores/network.svelte.ts';
+import { Checkbox } from '#lib/components/forms/index.ts';
 import LoginPage from './login/+page.svelte';
 import RegisterPage from './register/+page.svelte';
 import DevicePage from './device/+page.svelte';

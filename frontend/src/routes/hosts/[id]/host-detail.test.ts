@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { HostResponse, PaginatedResponse, UpdateHistoryResponse } from '$lib/api';
-import { Actions } from '$lib/api';
-import type { SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
+import type { HostResponse, PaginatedResponse, UpdateHistoryResponse } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
+import type { SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getHost: vi.fn(),
 	listUpdateHistory: vi.fn(),
 	updateHost: vi.fn(),
@@ -22,21 +22,21 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	listSoftwareItems: vi.fn()
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null),
 	getAccessToken: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => () => {})
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfacesBySlot: vi.fn(() => []),
 	getSurfaceReadModel: vi.fn(() => undefined),
 	loadSurfaceReadModels: vi.fn(() => Promise.resolve()),
@@ -45,9 +45,9 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 }));
 
 import HostDetailPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as surfaceRegistry from '$lib/surfaces/registry.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as surfaceRegistry from '#lib/surfaces/registry.svelte.ts';
 import { page } from '$app/state';
 
 // ---------------------------------------------------------------------------
@@ -394,7 +394,7 @@ describe('Host Detail Page', () => {
 		vi.mocked(api.discoverHost).mockResolvedValue({ data: { plugins_queued: 3, message: 'ok' } } as unknown as Awaited<
 			ReturnType<typeof api.discoverHost>
 		>);
-		const { showSuccess } = await import('$lib/notifications.svelte');
+		const { showSuccess } = await import('#lib/notifications.svelte.ts');
 
 		render(HostDetailPage);
 		await waitFor(() => expect(screen.getByRole('button', { name: /trigger discovery/i })).toBeInTheDocument());

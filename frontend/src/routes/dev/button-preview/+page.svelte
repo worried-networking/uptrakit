@@ -1,8 +1,8 @@
 <script lang="ts">
-	import Button from '$lib/components/Button.svelte';
-	import UpdateAllButton from '$lib/components/UpdateAllButton.svelte';
-	import SurfaceActionButton from '$lib/components/surfaces/SurfaceActionButton.svelte';
-	import type { ButtonVariant, ButtonSize } from '$lib/components/Button.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import UpdateAllButton from '#lib/components/UpdateAllButton.svelte';
+	import SurfaceActionButton from '#lib/components/surfaces/SurfaceActionButton.svelte';
+	import type { ButtonVariant, ButtonSize } from '#lib/components/Button.svelte';
 
 	const VARIANTS: ButtonVariant[] = ['primary', 'ghost', 'danger', 'secondary'];
 	const SIZES: ButtonSize[] = ['md', 'sm'];

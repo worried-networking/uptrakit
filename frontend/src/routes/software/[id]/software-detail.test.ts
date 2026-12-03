@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { SoftwareItemDetailResponse, SoftwareItemHostSummary } from '$lib/api';
-import { Actions } from '$lib/api';
-import type { SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
+import type { SoftwareItemDetailResponse, SoftwareItemHostSummary } from '#lib/api/index.ts';
+import { Actions } from '#lib/api/index.ts';
+import type { SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	getSoftwareItem: vi.fn(),
 	listSoftwareItems: vi.fn(),
 	checkVersions: vi.fn(),
@@ -21,20 +21,20 @@ vi.mock('$lib/api', async (importOriginal) => ({
 	readSurfaceInteraction: vi.fn(() => Promise.resolve({ data: {} }))
 }));
 
-vi.mock('$lib/auth.svelte', () => ({
+vi.mock('#lib/auth.svelte.ts', () => ({
 	getUser: vi.fn(() => null)
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showSuccess: vi.fn(),
 	showError: vi.fn()
 }));
 
-vi.mock('$lib/stores/events.svelte', () => ({
+vi.mock('#lib/stores/events.svelte.ts', () => ({
 	subscribeToEvent: vi.fn(() => () => {})
 }));
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceReadModel: vi.fn(() => undefined),
 	getSurfaceProviders: vi.fn(() => []),
 	getSurfacesBySlot: vi.fn(() => []),
@@ -45,7 +45,7 @@ vi.mock('$lib/surfaces/registry.svelte', () => ({
 	getSurfaceReadLoading: vi.fn(() => false)
 }));
 
-vi.mock('$lib/interactive', () => ({
+vi.mock('#lib/interactive.ts', () => ({
 	connectInteractiveSession: vi.fn(() => ({
 		disconnect: vi.fn(),
 		sendInput: vi.fn(),
@@ -53,15 +53,15 @@ vi.mock('$lib/interactive', () => ({
 	}))
 }));
 
-vi.mock('$lib/components/TerminalOutput.svelte', async () => {
-	const mod = await import('$lib/test-mocks/terminal-output-mock.svelte');
+vi.mock('#lib/components/TerminalOutput.svelte', async () => {
+	const mod = await import('#lib/test-mocks/terminal-output-mock.svelte');
 	return { default: mod.default };
 });
 
 import SoftwareDetailPage from './+page.svelte';
-import * as api from '$lib/api';
-import * as auth from '$lib/auth.svelte';
-import * as surfaceRegistry from '$lib/surfaces/registry.svelte';
+import * as api from '#lib/api/index.ts';
+import * as auth from '#lib/auth.svelte.ts';
+import * as surfaceRegistry from '#lib/surfaces/registry.svelte.ts';
 import { page } from '$app/state';
 
 const adminUser = {

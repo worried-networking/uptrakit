@@ -2,9 +2,10 @@
  * Tests for the login page's behaviour when an OAuth AS redirects an
  * unauthenticated browser request to /login?redirect=/oauth/authorize&_auth_context=oauth.
  *
- * The root problem: SvelteKit's goto() for a non-SvelteKit route (/oauth/authorize)
- * falls back to a hard browser reload. That reload has no Authorization header, so
- * the server redirects to /login again, creating an infinite loop until 429.
+ * The root problem: /oauth/authorize is not a SvelteKit route, so it can only be
+ * reached by a full browser load (SvelteKit 2's goto() fell back to one; SvelteKit 3's
+ * rejects instead). That load has no Authorization header, so the server redirects to
+ * /login again, creating an infinite loop until 429.
  *
  * The fix: when _auth_context=oauth, the login page must call the non-SvelteKit
  * /oauth/authorize endpoint via fetch() with an Authorization: Bearer header, then

@@ -6,7 +6,7 @@ architecture invariants, Rust crate layout, and quality gates, **read the root
 
 ## Technology stack
 
-- **Framework:** SvelteKit `^2.70.4` (static adapter, see `svelte.config.js`)
+- **Framework:** SvelteKit `^3.4.1` (static adapter, configured via `sveltekit()` in `vite.config.ts`)
 - **UI library:** Skeleton UI `^5.0.7` + Tailwind CSS `^4.3.5`
 - **Language:** TypeScript `^6.0.3` — TypeScript 7 is blocked by peer ranges
   (`typescript-eslint` requires `<6.1.0`, `svelte-check` and `@sveltejs/kit` accept `^5 || ^6`)
@@ -39,16 +39,15 @@ architecture invariants, Rust crate layout, and quality gates, **read the root
 ```text
 frontend/
 ├── package.json            # npm scripts and dependency manifest
-├── svelte.config.js        # SvelteKit config (static adapter)
 ├── tsconfig.json           # TypeScript config
-├── vite.config.ts          # Vite config (Tailwind CSS, dev proxy to :8443)
+├── vite.config.ts          # Vite + SvelteKit config (static adapter, CSP, Tailwind, dev proxy)
 ├── vitest.config.ts        # Vitest unit test config
 ├── playwright.config.ts    # Playwright E2E test config
 ├── static/                 # Static assets served as-is
 └── src/
     └── lib/
         ├── api/                     # API client (see "Regenerating the API client" below)
-        │   ├── index.ts             # `$lib/api` barrel — re-exports the generated SDK + the helpers below
+        │   ├── index.ts             # `#lib/api/index.ts` barrel — re-exports the generated SDK + the helpers below
         │   ├── generated/           # @hey-api/openapi-ts output from openapi.json (committed; do not hand-edit)
         │   ├── client.ts            # configured hey-api client + interceptors (auth, 401 refresh-retry, ETag, 2FA, ApiError)
         │   ├── errors.ts            # ApiError + Response→message/ApiError mappers
@@ -112,11 +111,11 @@ src/routes/
 
 ## Rules for AI agents
 
-1. **API calls use the generated SDK via `$lib/api`.** Do not call `fetch` directly for API
-   endpoints. Import the generated operation (e.g. `listServices`) from `$lib/api` and call it with
+1. **API calls use the generated SDK via `#lib/api/index.ts`.** Do not call `fetch` directly for API
+   endpoints. Import the generated operation (e.g. `listServices`) from `#lib/api/index.ts` and call it with
    option-object args (`{ path, query, body }`, snake_case keys), destructuring `{ data }`; the
    configured client adds bearer auth, deduped 401 refresh-retry, ETag `If-Match`, the 2FA redirect,
-   and `ApiError` mapping. Generated types come from `$lib/api` too (no hand-maintained mirror).
+   and `ApiError` mapping. Generated types come from `#lib/api/index.ts` too (no hand-maintained mirror).
    Surface interactions are fully spec'd — dispatched by their declared `http_method` (GET/PUT/DELETE/POST)
    via `dispatchSurfaceInteraction` in `src/lib/surfaces/interactions.ts`, which calls the matching generated
    operation. The one sanctioned escape hatch left is in that function's GET branch: the generated query type

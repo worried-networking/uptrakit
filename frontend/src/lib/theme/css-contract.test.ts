@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-// @ts-expect-error node:fs is not part of the browser-focused frontend type environment
 const { readFileSync } = await import('node:fs');
-// @ts-expect-error node:url is not part of the browser-focused frontend type environment
 const { fileURLToPath } = await import('node:url');
 
 function resolveFromThisTest(relativePath: string): string {

@@ -1,18 +1,18 @@
 <script lang="ts">
-	import Button from '$lib/components/Button.svelte';
-	import Callout from '$lib/components/ui/Callout.svelte';
-	import SchemaForm from '$lib/components/surfaces/SchemaForm.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import { Textarea } from '$lib/components/forms';
+	import Button from '#lib/components/Button.svelte';
+	import Callout from '#lib/components/ui/Callout.svelte';
+	import SchemaForm from '#lib/components/surfaces/SchemaForm.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { Textarea } from '#lib/components/forms/index.ts';
 	import {
 		buildSurfaceInteractionRequest,
 		dispatchSurfaceInteraction,
 		resolveInteraction,
 		type SurfaceEncryptionContext
-	} from '$lib/surfaces/interactions';
-	import { showError, showSuccess } from '$lib/notifications.svelte';
-	import type { SelectOption } from '$lib/api';
-	import type { InteractionDescriptor } from '$lib/surfaces/contract';
+	} from '#lib/surfaces/interactions.ts';
+	import { showError, showSuccess } from '#lib/notifications.svelte.ts';
+	import type { SelectOption } from '#lib/api/index.ts';
+	import type { InteractionDescriptor } from '#lib/surfaces/contract.ts';
 
 	let {
 		surfaceId,

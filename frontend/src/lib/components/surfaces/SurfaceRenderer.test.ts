@@ -2,19 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import SurfaceRenderer from './SurfaceRenderer.svelte';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	invokeSurfaceInteraction: vi.fn(),
 	sealedBoxEncrypt: vi.fn()
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn(),
 	showSuccess: vi.fn()
 }));
 
-import { invokeSurfaceInteraction, sealedBoxEncrypt } from '$lib/api';
-import type { InteractionDescriptor, SurfaceNode } from '$lib/surfaces/contract';
+import { invokeSurfaceInteraction, sealedBoxEncrypt } from '#lib/api/index.ts';
+import type { InteractionDescriptor, SurfaceNode } from '#lib/surfaces/contract.ts';
 
 describe('SurfaceRenderer', () => {
 	beforeEach(() => {

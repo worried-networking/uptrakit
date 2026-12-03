@@ -1,22 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import SurfaceWorkflow from './SurfaceWorkflow.svelte';
-import type { InteractionDescriptor } from '$lib/surfaces/contract';
+import type { InteractionDescriptor } from '#lib/surfaces/contract.ts';
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	invokeSurfaceInteraction: vi.fn(),
 	readSurfaceInteraction: vi.fn(),
 	sealedBoxEncrypt: vi.fn()
 }));
 
-vi.mock('$lib/notifications.svelte', () => ({
+vi.mock('#lib/notifications.svelte.ts', () => ({
 	showError: vi.fn(),
 	showSuccess: vi.fn()
 }));
 
-import { invokeSurfaceInteraction, readSurfaceInteraction, sealedBoxEncrypt } from '$lib/api';
-import { showError, showSuccess } from '$lib/notifications.svelte';
+import { invokeSurfaceInteraction, readSurfaceInteraction, sealedBoxEncrypt } from '#lib/api/index.ts';
+import { showError, showSuccess } from '#lib/notifications.svelte.ts';
 
 describe('SurfaceWorkflow', () => {
 	beforeEach(() => {

@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import type { Snippet } from 'svelte';
 	import type { LucideIcon } from '@lucide/svelte';
-	import type { SystemAlert } from '$lib/api';
+	import type { SystemAlert } from '#lib/api/index.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import {
@@ -12,24 +12,24 @@
 		handleLogout,
 		getSessionExpired,
 		setSessionExpired
-	} from '$lib/auth.svelte';
-	import { getThemeMode, setThemeMode, initTheme, type ThemeMode } from '$lib/theme.svelte';
-	import { getSystemAlerts } from '$lib/api';
-	import { getIsOnline } from '$lib/stores/network.svelte';
-	import { Actions, hasAction, hasActionValue, isAuthorityUnavailable, type Action } from '$lib/api';
+	} from '#lib/auth.svelte.ts';
+	import { getThemeMode, setThemeMode, initTheme, type ThemeMode } from '#lib/theme.svelte.ts';
+	import { getSystemAlerts } from '#lib/api/index.ts';
+	import { getIsOnline } from '#lib/stores/network.svelte.ts';
+	import { Actions, hasAction, hasActionValue, isAuthorityUnavailable, type Action } from '#lib/api/index.ts';
 	import {
 		loadSurfaceRegistry,
 		clearSurfaceRegistry,
 		getSurfacesBySlot,
 		resolveSurfacePageNavItems
-	} from '$lib/surfaces/registry.svelte';
-	import { subscribeToEvent } from '$lib/stores/events.svelte';
-	import { AdminEventType } from '$lib/sse';
-	import { getUpdatableSoftwareCount, fetchUpdatableSoftwareCount } from '$lib/stores/software-updates.svelte';
+	} from '#lib/surfaces/registry.svelte.ts';
+	import { subscribeToEvent } from '#lib/stores/events.svelte.ts';
+	import { AdminEventType } from '#lib/sse.ts';
+	import { getUpdatableSoftwareCount, fetchUpdatableSoftwareCount } from '#lib/stores/software-updates.svelte.ts';
 	import { UPDATES_AVAILABLE_HREF } from './software/constants';
-	import { Callout, StatusBadge } from '$lib/components/ui';
-	import ToastNotifications from '$lib/components/ToastNotifications.svelte';
-	import Button from '$lib/components/Button.svelte';
+	import { Callout, StatusBadge } from '#lib/components/ui/index.ts';
+	import ToastNotifications from '#lib/components/ToastNotifications.svelte';
+	import Button from '#lib/components/Button.svelte';
 	import {
 		RotateCcwClock,
 		HardDrive,
@@ -46,7 +46,7 @@
 		Sun,
 		Tags
 	} from '@lucide/svelte';
-	import { resolveIcon } from '$lib/icons';
+	import { resolveIcon } from '#lib/icons.ts';
 	import '../app.css';
 
 	let { children }: { children: Snippet } = $props();

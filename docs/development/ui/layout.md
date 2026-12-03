@@ -64,7 +64,7 @@ Props:
 For form layout inside the shell, use the exported constant:
 
 ```typescript
-import { PUBLIC_ENTRY_FORM_CLASS } from "$lib/components/ui/PublicEntryShell.svelte";
+import { PUBLIC_ENTRY_FORM_CLASS } from "#lib/components/ui/PublicEntryShell.svelte";
 // PUBLIC_ENTRY_FORM_CLASS = 'space-y-4'
 ```
 

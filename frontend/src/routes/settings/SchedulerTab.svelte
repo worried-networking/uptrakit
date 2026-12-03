@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { listScheduledTasks, updateScheduledTask, triggerScheduledTask } from '$lib/api';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import { formatDate } from '$lib/utils';
-	import { getUser } from '$lib/auth.svelte';
-	import { Actions, hasAction } from '$lib/api';
-	import type { ScheduledTaskResponse } from '$lib/api';
-	import { Callout, DataTable, ModalShell, SectionCard, StatusBadge } from '$lib/components/ui';
-	import type { DataTableColumn } from '$lib/components/ui';
-	import { FormFieldRow, Input, Checkbox } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	import { listScheduledTasks, updateScheduledTask, triggerScheduledTask } from '#lib/api/index.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import { formatDate } from '#lib/utils.ts';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { Actions, hasAction } from '#lib/api/index.ts';
+	import type { ScheduledTaskResponse } from '#lib/api/index.ts';
+	import { Callout, DataTable, ModalShell, SectionCard, StatusBadge } from '#lib/components/ui/index.ts';
+	import type { DataTableColumn } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Checkbox } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	const canManage = $derived(hasAction(getUser(), Actions.SCHEDULER_MANAGE));
 

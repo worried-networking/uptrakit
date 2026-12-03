@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { updateAgentCertificateSettings } from '$lib/api';
-	import type { AgentCertificateSettingsResponse } from '$lib/api';
-	import { SectionCard } from '$lib/components/ui';
-	import { FormFieldRow, Checkbox, Input } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import { createFormDraft } from '$lib/forms/draft.svelte';
+	import { updateAgentCertificateSettings } from '#lib/api/index.ts';
+	import type { AgentCertificateSettingsResponse } from '#lib/api/index.ts';
+	import { SectionCard } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Checkbox, Input } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { createFormDraft } from '#lib/forms/draft.svelte.ts';
 
 	let {
 		settings,

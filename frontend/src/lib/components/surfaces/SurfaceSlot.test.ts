@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import SurfaceSlot from './SurfaceSlot.svelte';
-import { getSurfaceDescriptorRenderKey } from '$lib/surfaces/interactions';
-import type { SurfaceResponse } from '$lib/surfaces/contract';
+import { getSurfaceDescriptorRenderKey } from '#lib/surfaces/interactions.ts';
+import type { SurfaceResponse } from '#lib/surfaces/contract.ts';
 
 afterEach(() => {
 	cleanup();

@@ -1,3 +1,5 @@
+import type { ReadonlyURL } from '$app/state';
+
 /**
  * Validates that a URL is a safe logo URL (HTTPS only).
  * Returns true for valid https:// URLs, false for everything else
@@ -46,23 +48,47 @@ export function nextValidPage(currentPage: number, totalPages: number): number |
 	return null;
 }
 
+/** Backslash or any C0/C1 control character (incl. tab, CR, LF). */
+const UNSAFE_REDIRECT_CHARS = /[\\\p{Cc}]/u;
+
 /**
- * Validates a redirect path: allows paths that start with "/" but not "//".
- * Rejects null, absolute URLs, and protocol-relative URLs to prevent open
- * redirect vulnerabilities. Returns "/" as the safe fallback.
+ * Validates a post-login redirect target and returns it as a same-origin
+ * path (`pathname + search + hash`), or "/" when it is not safe to follow.
+ *
+ * A plain `startsWith('/')` check is not enough: the WHATWG URL parser treats
+ * `\` as `/` and strips tab/CR/LF, so `/\evil.com` and `/<TAB>/evil.com`
+ * both resolve to `https://evil.com/`. The target is therefore rejected if it
+ * contains a backslash or a control character, and otherwise parsed against
+ * the current origin and accepted only when it stays on that origin. The
+ * returned path is re-serialised from the parsed URL, so what the caller
+ * navigates to is exactly what was checked.
  */
 export function safeRedirect(redirect: string | null): string {
-	if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
-		return redirect;
+	if (!redirect || !redirect.startsWith('/') || UNSAFE_REDIRECT_CHARS.test(redirect)) {
+		return '/';
 	}
-	return '/';
+	let url: URL;
+	try {
+		url = new URL(redirect, window.location.origin);
+	} catch {
+		return '/';
+	}
+	if (url.origin !== window.location.origin || url.pathname.startsWith('//')) {
+		return '/';
+	}
+	return url.pathname + url.search + url.hash;
 }
 
 /**
  * Parse and validate an enum-typed URL search param.
  * Returns the fallback for missing or invalid values.
  */
-export function parseUrlParam<T extends string>(url: URL, key: string, allowed: readonly T[], fallback: T): T {
+export function parseUrlParam<T extends string>(
+	url: URL | ReadonlyURL,
+	key: string,
+	allowed: readonly T[],
+	fallback: T
+): T {
 	const val = url.searchParams.get(key);
 	if (val !== null && (allowed as readonly string[]).includes(val)) {
 		return val as T;
@@ -74,7 +100,7 @@ export function parseUrlParam<T extends string>(url: URL, key: string, allowed: 
  * Parse a page number from a URL search param.
  * Returns 1 for missing or invalid values (non-integer, zero, or negative).
  */
-export function parseUrlPage(url: URL): number {
+export function parseUrlPage(url: URL | ReadonlyURL): number {
 	const val = url.searchParams.get('page');
 	if (val === null || !/^\d+$/.test(val)) return 1;
 	const num = parseInt(val, 10);

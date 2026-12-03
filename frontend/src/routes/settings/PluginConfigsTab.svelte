@@ -19,14 +19,14 @@
 		listInstancePlugins,
 		setInstancePluginEnabled,
 		upsertInstancePluginConfig
-	} from '$lib/api';
-	import { formatDate } from '$lib/utils';
-	import { showSuccess, showError } from '$lib/notifications.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import BatchActionBar from '$lib/components/BatchActionBar.svelte';
-	import BatchResultDialog from '$lib/components/BatchResultDialog.svelte';
-	import { getUser } from '$lib/auth.svelte';
-	import { Actions, PluginCapability, hasAction, hasAnyAction } from '$lib/api';
+	} from '#lib/api/index.ts';
+	import { formatDate } from '#lib/utils.ts';
+	import { showSuccess, showError } from '#lib/notifications.svelte.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import BatchActionBar from '#lib/components/BatchActionBar.svelte';
+	import BatchResultDialog from '#lib/components/BatchResultDialog.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import { Actions, PluginCapability, hasAction, hasAnyAction } from '#lib/api/index.ts';
 	import {
 		Callout,
 		DataTable,
@@ -35,10 +35,10 @@
 		StatusBadge,
 		TableFooterBar,
 		type DataTableColumn
-	} from '$lib/components/ui';
-	import { FormFieldRow, Input, Textarea, Checkbox, Select } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
-	import type { FormField, SelectOption } from '$lib/api';
+	} from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Textarea, Checkbox, Select } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
+	import type { FormField, SelectOption } from '#lib/api/index.ts';
 	import type {
 		PluginConfigResponse,
 		TenantDiscoveryAllowlistEntry,
@@ -47,7 +47,7 @@
 		BatchActionResponse,
 		TestPluginConfigResponse,
 		InstancePluginSummary
-	} from '$lib/api';
+	} from '#lib/api/index.ts';
 
 	const canViewConfigs = $derived(hasAction(getUser(), Actions.SOFTWARE_READ));
 	const canManageConfigs = $derived(hasAction(getUser(), Actions.COMMANDS_MANAGE));

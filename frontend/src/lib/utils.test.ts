@@ -117,6 +117,30 @@ describe('safeRedirect', () => {
 	it('returns / for empty string', () => {
 		expect(safeRedirect('')).toBe('/');
 	});
+
+	it('preserves the query string and fragment of a same-origin path', () => {
+		expect(safeRedirect('/oauth/authorize?client_id=x&state=y#frag')).toBe('/oauth/authorize?client_id=x&state=y#frag');
+	});
+
+	it.each([
+		['a backslash after the leading slash', '/\\evil.com'],
+		['a backslash later in the path', '/foo\\bar'],
+		['a tab between the slashes', '/\t/evil.com'],
+		['a newline between the slashes', '/\n/evil.com'],
+		['a carriage return between the slashes', '/\r/evil.com'],
+		['a javascript: URL', 'javascript:alert(1)'],
+		['a path without a leading slash', 'dashboard']
+	])('rejects %s', (_label, input) => {
+		expect(safeRedirect(input)).toBe('/');
+	});
+
+	it('rejects a path that the URL parser normalises to a protocol-relative path', () => {
+		expect(safeRedirect('/.//evil.com')).toBe('/');
+	});
+
+	it('keeps an encoded slash on the current origin', () => {
+		expect(safeRedirect('/%2F%2Fevil.com')).toBe('/%2F%2Fevil.com');
+	});
 });
 
 // ── parseUrlParam ─────────────────────────────────────────────────────────────

@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import SurfaceReadPanel from './SurfaceReadPanel.svelte';
-import type { SurfaceReadResponse, SurfaceResponse } from '$lib/surfaces/contract';
-import { readSurfaceInteraction } from '$lib/api';
-import { getSurfaceProviders } from '$lib/surfaces/registry.svelte';
+import type { SurfaceReadResponse, SurfaceResponse } from '#lib/surfaces/contract.ts';
+import { readSurfaceInteraction } from '#lib/api/index.ts';
+import { getSurfaceProviders } from '#lib/surfaces/registry.svelte.ts';
 
-vi.mock('$lib/surfaces/registry.svelte', () => ({
+vi.mock('#lib/surfaces/registry.svelte.ts', () => ({
 	getSurfaceProviders: vi.fn(() => [])
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api')>()),
+vi.mock('#lib/api/index.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/index.ts')>()),
 	readSurfaceInteraction: vi.fn(),
 	apiGet: vi.fn(async (path: string) => {
 		const res = await fetch(path);

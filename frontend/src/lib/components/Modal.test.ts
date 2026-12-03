@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import Modal from './Modal.svelte';
-import ModalWithFormFieldFixture from '$lib/test-mocks/modal-with-form-field-fixture.svelte';
+import ModalWithFormFieldFixture from '#lib/test-mocks/modal-with-form-field-fixture.svelte';
 
 function makeChildren(html = '<p>Modal content</p>') {
 	return createRawSnippet(() => ({

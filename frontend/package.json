@@ -9,8 +9,8 @@
 		"preview": "vite preview",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"test": "vitest run",
-		"test:coverage": "vitest run --coverage",
+		"test": "svelte-kit sync && vitest run",
+		"test:coverage": "svelte-kit sync && vitest run --coverage",
 		"test:e2e": "playwright test",
 		"test:e2e:behavior": "playwright test --config=playwright.behavior.config.ts",
 		"test:e2e:parity": "playwright test --config=playwright.parity.config.ts",
@@ -21,7 +21,6 @@
 		"gen:api": "svelte-kit sync && openapi-ts"
 	},
 	"overrides": {
-		"cookie": "^1.1.1",
 		"js-yaml": "^4.3.1"
 	},
 	"devDependencies": {
@@ -30,8 +29,8 @@
 		"@playwright/test": "^1.65.2",
 		"@skeletonlabs/skeleton": "^5.0.7",
 		"@skeletonlabs/skeleton-svelte": "^5.0.7",
-		"@sveltejs/adapter-static": "^3.0.11",
-		"@sveltejs/kit": "^2.70.4",
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.4.1",
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"@tailwindcss/forms": "^0.5.11",
 		"@tailwindcss/vite": "^4.3.5",
@@ -41,6 +40,7 @@
 		"@testing-library/user-event": "^14.6.14",
 		"@types/markdown-it-emoji": "^3.0.1",
 		"@types/markdown-it-footnote": "^3.0.4",
+		"@types/node": "^26.6.11",
 		"@vitest/coverage-v8": "^5.1.2",
 		"@xterm/addon-fit": "^0.11.0",
 		"@xterm/addon-web-links": "^0.12.0",
@@ -67,5 +67,8 @@
 		"markdown-it-footnote": "^4.0.0",
 		"markdown-it-github-alerts": "^1.0.1",
 		"markdown-it-task-lists": "^2.1.1"
+	},
+	"imports": {
+		"#lib/*": "./src/lib/*"
 	}
 }

@@ -1,5 +1,5 @@
 import type { Plugin } from 'vite';
-import { cssForTheme } from '../src/theme/tokens';
+import { cssForTheme } from '../src/theme/tokens.ts';
 
 export const VIRTUAL_ID = 'virtual:theme/tokens.css';
 const RESOLVED_VIRTUAL_ID = '\0' + VIRTUAL_ID;

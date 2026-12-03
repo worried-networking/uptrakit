@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { page } from '$app/state';
+	import { page, type ReadonlyURL } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
-	import { getUser } from '$lib/auth.svelte';
-	import SurfaceReadPanel from '$lib/components/surfaces/SurfaceReadPanel.svelte';
+	import { getUser } from '#lib/auth.svelte.ts';
+	import SurfaceReadPanel from '#lib/components/surfaces/SurfaceReadPanel.svelte';
 	import {
 		getSurfaceById,
 		getSurfaceReadFailed,
@@ -13,10 +13,10 @@
 		getSurfaceReadRequested,
 		getSurfaceRegistryLoaded,
 		loadSurfaceReadModels
-	} from '$lib/surfaces/registry.svelte';
-	import { isSurfaceTabPending } from '$lib/surfaces/read-model';
-	import { hasActionValue, isAuthorityUnavailable } from '$lib/api';
-	import { Callout, PageShell } from '$lib/components/ui';
+	} from '#lib/surfaces/registry.svelte.ts';
+	import { isSurfaceTabPending } from '#lib/surfaces/read-model.ts';
+	import { hasActionValue, isAuthorityUnavailable } from '#lib/api/index.ts';
+	import { Callout, PageShell } from '#lib/components/ui/index.ts';
 
 	let surfaceId = $derived(page.params.id as string);
 	let surface = $derived(getSurfaceById(surfaceId));
@@ -40,7 +40,7 @@
 
 	const pageBySource = $derived(readPageParams(page.url));
 
-	function readPageParams(url: URL): Record<string, number> {
+	function readPageParams(url: URL | ReadonlyURL): Record<string, number> {
 		const result: Record<string, number> = {};
 		for (const [key, value] of url.searchParams) {
 			if (key.startsWith('page_')) {
@@ -55,7 +55,7 @@
 	}
 
 	function handlePageChange(dataSourceId: string, pageNum: number): void {
-		const params = new SvelteURLSearchParams(page.url.searchParams);
+		const params = new SvelteURLSearchParams(page.url.search);
 		const key = `page_${dataSourceId}`;
 		if (pageNum <= 1) {
 			params.delete(key);
@@ -64,9 +64,8 @@
 		}
 		const search = params.toString();
 		void goto(search ? `?${search}` : page.url.pathname, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	}
 

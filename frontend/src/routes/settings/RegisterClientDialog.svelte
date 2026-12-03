@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { manualRegisterClient } from '$lib/api';
-	import { ModalShell, Callout } from '$lib/components/ui';
-	import { FormFieldRow, Input, Select, Textarea } from '$lib/components/forms';
-	import Button from '$lib/components/Button.svelte';
+	import { manualRegisterClient } from '#lib/api/index.ts';
+	import { ModalShell, Callout } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Select, Textarea } from '#lib/components/forms/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let {
 		open,

@@ -5,8 +5,8 @@
 </script>
 
 <script lang="ts">
-	import { Callout } from '$lib/components/ui';
-	import Button from '$lib/components/Button.svelte';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import Button from '#lib/components/Button.svelte';
 
 	let {
 		trust,

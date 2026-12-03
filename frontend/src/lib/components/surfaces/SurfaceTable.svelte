@@ -1,13 +1,13 @@
 <script lang="ts">
-	import DataTable from '$lib/components/ui/DataTable.svelte';
-	import TableFooterBar from '$lib/components/ui/TableFooterBar.svelte';
+	import DataTable from '#lib/components/ui/DataTable.svelte';
+	import TableFooterBar from '#lib/components/ui/TableFooterBar.svelte';
 	import SurfaceInteractionButton from './SurfaceInteractionButton.svelte';
 	import {
 		buildSurfaceInteractionRequest,
 		dispatchSurfaceInteraction,
 		resolveInteraction,
 		type SurfaceEncryptionContext
-	} from '$lib/surfaces/interactions';
+	} from '#lib/surfaces/interactions.ts';
 	import type {
 		DataSourceDescriptor,
 		InteractionDescriptor,
@@ -15,9 +15,9 @@
 		SurfaceTableColumn,
 		SurfaceTableRowAction,
 		SurfaceEntityRef
-	} from '$lib/surfaces/contract';
-	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
-	import { entityRoute } from '$lib/surfaces/entity-routes';
+	} from '#lib/surfaces/contract.ts';
+	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
+	import { entityRoute } from '#lib/surfaces/entity-routes.ts';
 	import { untrack } from 'svelte';
 
 	let {

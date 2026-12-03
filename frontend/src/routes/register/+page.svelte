@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { getUser, handleRegister } from '$lib/auth.svelte';
-	import { getIsOnline } from '$lib/stores/network.svelte';
-	import { Callout } from '$lib/components/ui';
-	import { FormFieldRow, Input, Checkbox } from '$lib/components/forms';
-	import PublicEntryShell, { PUBLIC_ENTRY_FORM_CLASS } from '$lib/components/ui/PublicEntryShell.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import Link from '$lib/components/Link.svelte';
+	import { getUser, handleRegister } from '#lib/auth.svelte.ts';
+	import { getIsOnline } from '#lib/stores/network.svelte.ts';
+	import { Callout } from '#lib/components/ui/index.ts';
+	import { FormFieldRow, Input, Checkbox } from '#lib/components/forms/index.ts';
+	import PublicEntryShell, { PUBLIC_ENTRY_FORM_CLASS } from '#lib/components/ui/PublicEntryShell.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import Link from '#lib/components/Link.svelte';
 
 	type RegisterFieldErrors = {
 		email: string;
