@@ -43,7 +43,7 @@ x509-parser = { version = "0.18", default-features = false, features = ["verify-
 # parking_lot stays at 0.12 (latest: 0.13). moka 0.12.16, futures-intrusive 0.5 (sqlx) and
 # dashmap 6 (russh-sftp) require parking_lot 0.12, lock_api 0.4 or parking_lot_core 0.9. A bump
 # adds three duplicates.
-parking_lot = "0.12"
+parking_lot = "0.13"
 rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
 schemars = { version = "1" }
 serde = { version = "1", features = ["derive"] }
