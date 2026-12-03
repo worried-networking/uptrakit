@@ -1,4 +1,4 @@
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
 
 // Suppress expected console.error output from components that log hydration
