@@ -1373,9 +1373,9 @@ dependencies = [
  "cfg-if",
  "crossbeam-utils",
  "hashbrown 0.14.5",
- "lock_api",
+ "lock_api 0.4.14",
  "once_cell",
- "parking_lot_core",
+ "parking_lot_core 0.9.12",
 ]
 
 [[package]]
@@ -1909,8 +1909,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d930c203dd0b6ff06e0201a4a2fe9149b43c684fd4420555b26d21b1a02956f"
 dependencies = [
  "futures-core",
- "lock_api",
- "parking_lot",
+ "lock_api 0.4.14",
+ "parking_lot 0.12.5",
 ]
 
 [[package]]
@@ -3024,6 +3024,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3233,7 +3242,7 @@ dependencies = [
  "crossbeam-epoch",
  "crossbeam-utils",
  "equivalent",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "smallvec",
  "tagptr",
@@ -3669,8 +3678,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -3681,7 +3700,19 @@ checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
 dependencies = [
  "cfg-if",
  "libc",
- "redox_syscall",
+ "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
 ]
@@ -3778,18 +3809,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
 dependencies = [
  "base64ct",
-]
-
-[[package]]
-name = "pep440_rs"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31095ca1f396e3de32745f42b20deef7bc09077f918b085307e8eab6ddd8fb9c"
-dependencies = [
- "once_cell",
- "serde",
- "unicode-width",
- "unscanny",
 ]
 
 [[package]]
@@ -4263,6 +4282,15 @@ name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+dependencies = [
+ "bitflags",
+]
+
+[[package]]
+name = "redox_syscall"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags",
 ]
@@ -5566,7 +5594,7 @@ version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -6643,12 +6671,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
-name = "unscanny"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9df2af067a7953e9c3831320f35c1cc0600c30d44d9f7a12b01db1cd88d6b47"
-
-[[package]]
 name = "untrusted"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6688,7 +6710,7 @@ dependencies = [
  "async-trait",
  "backon",
  "futures-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "reqwest",
  "rootcause",
  "serde",
@@ -6762,7 +6784,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "futures-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.10.4",
  "rcgen",
  "rootcause",
@@ -6804,7 +6826,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "sea-orm",
  "serde",
@@ -6849,7 +6871,7 @@ dependencies = [
  "futures-util",
  "hostname",
  "httpmock",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rcgen",
  "reqwest",
  "rootcause",
@@ -6882,7 +6904,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "rustix",
  "tempfile",
@@ -6908,7 +6930,7 @@ dependencies = [
  "futures",
  "nix",
  "notify-debouncer-full",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "serde",
  "serde_json",
@@ -6940,7 +6962,7 @@ dependencies = [
  "ipnet",
  "metrics",
  "moka",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "sea-orm",
  "serde_json",
@@ -6982,7 +7004,7 @@ dependencies = [
  "listenfd",
  "mdns-sd",
  "nix",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rcgen",
  "reqwest",
  "rootcause",
@@ -7160,7 +7182,7 @@ dependencies = [
  "http-body-util",
  "ipnet",
  "jsonwebtoken",
- "parking_lot",
+ "parking_lot 0.13.0",
  "paste",
  "rcgen",
  "reqwest",
@@ -7417,7 +7439,7 @@ name = "uptrakit-package-manager-routeros"
 version = "0.0.3"
 dependencies = [
  "async-trait",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "serde",
  "serde_json",
@@ -7470,7 +7492,7 @@ name = "uptrakit-plugin-enhancement-dashboard-icons"
 version = "0.0.3"
 dependencies = [
  "async-trait",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "serde",
  "serde_json",
@@ -7535,7 +7557,7 @@ version = "0.0.3"
 dependencies = [
  "async-trait",
  "httpmock",
- "parking_lot",
+ "parking_lot 0.13.0",
  "reqwest",
  "rootcause",
  "sea-orm",
@@ -7567,7 +7589,7 @@ dependencies = [
  "async-trait",
  "futures-util",
  "httpmock",
- "parking_lot",
+ "parking_lot 0.13.0",
  "reqwest",
  "rootcause",
  "sea-orm",
@@ -7840,28 +7862,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "uptrakit-plugin-package-manager-uv"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "futures-util",
- "httpmock",
- "pep440_rs",
- "reqwest",
- "rootcause",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uptrakit-command",
- "uptrakit-plugin-infrastructure-core",
- "uptrakit-shared-macros",
- "uptrakit-shared-types",
- "url",
-]
-
-[[package]]
 name = "uptrakit-plugin-releases-docker"
 version = "0.0.3"
 dependencies = [
@@ -7869,7 +7869,7 @@ dependencies = [
  "base64 0.23.1",
  "bollard",
  "futures-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "reqwest",
  "rootcause",
  "sea-orm",
@@ -7895,7 +7895,7 @@ version = "0.0.3"
 dependencies = [
  "async-trait",
  "httpmock",
- "parking_lot",
+ "parking_lot 0.13.0",
  "regex",
  "reqwest",
  "rootcause",
@@ -7917,7 +7917,7 @@ version = "0.0.3"
 dependencies = [
  "async-trait",
  "httpmock",
- "parking_lot",
+ "parking_lot 0.13.0",
  "regex",
  "reqwest",
  "rootcause",
@@ -7940,7 +7940,7 @@ version = "0.0.3"
 dependencies = [
  "async-trait",
  "httpmock",
- "parking_lot",
+ "parking_lot 0.13.0",
  "regex",
  "reqwest",
  "rootcause",
@@ -7989,7 +7989,7 @@ dependencies = [
  "async-trait",
  "const-oid 0.9.6",
  "der 0.7.10",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.10.4",
  "rootcause",
  "sea-orm",
@@ -8021,7 +8021,7 @@ name = "uptrakit-service-connections"
 version = "0.0.2"
 dependencies = [
  "futures-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.10.4",
  "time",
  "tokio",
@@ -8063,7 +8063,7 @@ dependencies = [
  "hostname",
  "http",
  "nix",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rcgen",
  "reqwest",
  "rootcause",
@@ -8156,7 +8156,7 @@ version = "0.0.3"
 dependencies = [
  "async-trait",
  "metrics",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rootcause",
  "sea-orm",
  "serde",
@@ -8239,7 +8239,7 @@ dependencies = [
  "jsonwebtoken",
  "metrics",
  "openidconnect",
- "parking_lot",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "rand 0.10.4",
  "rcgen",
@@ -8306,7 +8306,7 @@ dependencies = [
  "http",
  "jsonwebtoken",
  "openidconnect",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.10.4",
  "rootcause",
  "sea-orm",
@@ -8333,7 +8333,7 @@ name = "uptrakit-web-api-queries"
 version = "0.0.3"
 dependencies = [
  "async-trait",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.10.4",
  "rootcause",
  "sea-orm",
