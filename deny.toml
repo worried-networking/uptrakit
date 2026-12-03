@@ -79,12 +79,18 @@ ignore = [
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile is unmaintained but transitively used by rumqttc 0.25.1. Waiting for rumqttc update to migrate to rustls-pki-types." },
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained. Pulled transitively by utoipa-axum (no safe upgrade; utoipa-axum hasn't migrated to pastey) and by integration-tests dev-deps." },
     { id = "RUSTSEC-2023-0071", reason = "rsa Marvin Attack — pulled transitively by openidconnect for OIDC JWT verification. No patched rsa crate exists. openidconnect uses rsa only for ID token signature verification (public-key operation), which is not susceptible to the Marvin timing attack." },
-    # rustls-webpki 0.102.8 vulnerabilities — pulled transitively by rumqttc 0.25.1. The constraint
-    # requires misissuance to exploit (signature verification passes first). Waiting for rumqttc update.
-    { id = "RUSTSEC-2026-0049", reason = "CRL distribution point matching bug in rustls-webpki 0.102.8 (rumqttc 0.25.1). Requires misissuance to exploit; waiting for rumqttc to update its TLS stack." },
-    { id = "RUSTSEC-2026-0098", reason = "URI name constraint acceptance bug in rustls-webpki 0.102.8 (rumqttc 0.25.1). Requires misissuance to exploit; waiting for rumqttc to update its TLS stack." },
-    { id = "RUSTSEC-2026-0099", reason = "Wildcard name constraint acceptance bug in rustls-webpki 0.102.8 (rumqttc 0.25.1). Requires misissuance to exploit; waiting for rumqttc to update its TLS stack." },
-    { id = "RUSTSEC-2026-0104", reason = "CRL parsing panic in rustls-webpki 0.102.8 (rumqttc 0.25.1). Not reachable unless CRL validation is explicitly enabled; waiting for rumqttc to update its TLS stack." },
+    # rustls-webpki 0.102.8 — pulled by rumqttc 0.25.1 (latest; upstream main still pins 0.102.8) ONLY for
+    # its `webpki::Error` type (rumqttc src/tls.rs:42). Chain verification runs via tokio-rustls 0.26 ->
+    # rustls 0.23 -> rustls-webpki 0.103.x, which these advisories do not affect. The MQTT root store holds
+    # only the user-supplied CA (no system-roots fallback). Re-audit all of these on any rumqttc bump.
+    { id = "RUSTSEC-2026-0049", reason = "CRL distribution point matching bug in rustls-webpki 0.102.8 (rumqttc 0.25.1). 0.102.8 is linked only for its Error type; verification uses rustls 0.23 -> rustls-webpki 0.103.x. Re-audit on any rumqttc bump." },
+    { id = "RUSTSEC-2026-0098", reason = "URI name constraint acceptance bug in rustls-webpki 0.102.8 (rumqttc 0.25.1). 0.102.8 is linked only for its Error type; verification uses rustls 0.23 -> rustls-webpki 0.103.x. Re-audit on any rumqttc bump." },
+    { id = "RUSTSEC-2026-0099", reason = "Wildcard name constraint acceptance bug in rustls-webpki 0.102.8 (rumqttc 0.25.1). 0.102.8 is linked only for its Error type; verification uses rustls 0.23 -> rustls-webpki 0.103.x. Re-audit on any rumqttc bump." },
+    { id = "RUSTSEC-2026-0104", reason = "CRL parsing panic in rustls-webpki 0.102.8 (rumqttc 0.25.1). 0.102.8 is linked only for its Error type; verification uses rustls 0.23 -> rustls-webpki 0.103.x. Re-audit on any rumqttc bump." },
+    { id = "RUSTSEC-2026-0382", reason = "Distrusted emSign intermediates accepted by rustls-webpki 0.102.8 (rumqttc 0.25.1). 0.102.8 is linked only for its Error type; verification uses rustls 0.23 -> rustls-webpki 0.103.17 (patched, >=0.103.16). MQTT root store is user-supplied CA only. Re-audit on any rumqttc bump." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained. No direct use (workspace uses `time`). Required non-optionally by oauth2 5 / openidconnect 4.1, and sea-orm-migration re-enables sea-orm with-chrono via default features. No action until upstreams migrate." },
+    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained. Dev-only via testcontainers 0.28 (uptrakit-integration-tests). Upstream fix testcontainers/testcontainers-rs#1006 ships as breaking 0.29, coupled with the bollard 0.21 hold in Cargo.toml." },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained. Pulled by serde_yaml_ng 0.10 (uptrakit-cli --output yaml; uptrakit-wire dev-dep for asyncapi.yaml). Temporary: remove once migrated to serde-saphyr (pure safe Rust; serde_norway is not an option, it uses an unsafe-libyaml fork)." },
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
