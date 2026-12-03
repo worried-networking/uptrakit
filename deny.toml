@@ -287,34 +287,34 @@ skip = [
     # untrusted: 0.7.1 via aws-lc-rs, 0.9.0 via ring/rustls-webpki. Will resolve with dependency updates.
     { crate = "untrusted@0.7.1", reason = "pulled by aws-lc-rs; waiting for upstream convergence" },
 
-    # windows-sys 0.52.0 via windows-targets@0.52.6 (older toolchain deps); newer 0.61.x used by tokio/clap
-    { crate = "windows-sys@0.52.0", reason = "pulled by windows-targets@0.52.6 (older toolchain deps); newer 0.61.x used by tokio, clap" },
+    # windows-sys 0.52.0 via ring 0.17; newer 0.61.x used by tokio and most of the ecosystem
+    { crate = "windows-sys@0.52.0", reason = "pulled by ring 0.17; newer 0.61.x used by tokio, mio, socket2, rustix" },
 
-    # windows-sys 0.60.2 via file-id / notify 8.2 (notify-debouncer-full → uptrakit-config-reload);
-    # newer 0.61.x used by tokio/clap
-    { crate = "windows-sys@0.60.2", reason = "pulled by file-id and notify 8.2 (notify-debouncer-full → uptrakit-config-reload); newer 0.61.x used by tokio, clap" },
-    { crate = "windows-targets@0.53.5", reason = "pulled by windows-sys@0.60.2 (file-id, notify 8.2)" },
+    # windows-sys 0.60.2 via file-id 0.2.3 (notify-debouncer-full → uptrakit-config-reload);
+    # newer 0.61.x used by tokio, notify 8.2
+    { crate = "windows-sys@0.60.2", reason = "pulled by file-id 0.2.3 (notify-debouncer-full 0.7 → uptrakit-config-reload); newer 0.61.x used by tokio, notify 8.2" },
+    { crate = "windows-targets@0.53.5", reason = "pulled by windows-sys@0.60.2 (file-id)" },
 
-    # windows-targets 0.52.6 via older toolchain deps
-    { crate = "windows-targets@0.52.6", reason = "pulled by windows-sys@0.52.0 (older toolchain deps); newer 0.53.5+ used by clap, tokio" },
+    # windows-targets 0.52.6 via windows-sys 0.52 (ring)
+    { crate = "windows-targets@0.52.6", reason = "pulled by windows-sys@0.52.0 (ring); newer 0.53.5 used by windows-sys 0.60 (file-id)" },
 
     # windows arch crates 0.52.6 via windows-targets@0.52.6
-    { crate = "windows_aarch64_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_aarch64_gnullvm@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_aarch64_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_aarch64_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_i686_gnu@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_i686_gnu@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_i686_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_i686_gnullvm@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_i686_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_i686_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_x86_64_gnu@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_x86_64_gnu@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_x86_64_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_x86_64_gnullvm@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
-    { crate = "windows_x86_64_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (older toolchain deps)" },
-    { crate = "windows_x86_64_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (file-id, notify 8.2)" },
+    { crate = "windows_aarch64_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_aarch64_gnullvm@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_aarch64_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_aarch64_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_i686_gnu@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_i686_gnu@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_i686_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_i686_gnullvm@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_i686_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_i686_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_x86_64_gnu@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_x86_64_gnu@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_x86_64_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_x86_64_gnullvm@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
+    { crate = "windows_x86_64_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
+    { crate = "windows_x86_64_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
 
     # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.22 and sqlx-sqlite 0.9
     { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.22 and sqlx-sqlite 0.9" },
@@ -328,26 +328,25 @@ skip = [
     { crate = "darling_core@0.20.11", reason = "pulled by darling 0.20 (sea-query-derive); newer 0.24.x used by darling 0.24" },
     { crate = "darling_macro@0.20.11", reason = "pulled by darling 0.20 (sea-query-derive); newer 0.24.x used by darling 0.24" },
 
-    # hashbrown: 0.14.x via dashmap (russh-sftp), 0.16.x via indexmap/rootcause, 0.17.x via newer crates
-    { crate = "hashbrown@0.14.5", reason = "pulled by dashmap 6.x (russh-sftp); newer 0.16.x used by indexmap, rootcause" },
-    { crate = "hashbrown@0.16.1", reason = "pulled by indexmap 2.x; newer 0.17.x used by newer crates" },
+    # hashbrown: 0.14.x via dashmap (russh-sftp), 0.16.x via hashlink (sqlx-core), 0.17.x via indexmap/rootcause
+    { crate = "hashbrown@0.14.5", reason = "pulled by dashmap 6.x (russh-sftp); newer 0.17.x used by indexmap, rootcause" },
+    { crate = "hashbrown@0.16.1", reason = "pulled by hashlink 0.11 (sqlx-core); newer 0.17.x used by indexmap, rootcause" },
 
     # heck: 0.4.x via sea-orm macros, 0.5.x via clap/sea-orm-macros
     { crate = "heck@0.4.1", reason = "pulled by sea-orm derive macros; newer 0.5.x used by clap, sea-orm-macros" },
 
 
-    # ordered-float: 2.x via serde-value (openidconnect), 4.x/5.x via sea-query
-    { crate = "ordered-float@2.10.1", reason = "pulled by serde-value (openidconnect); newer 4.x/5.x used by sea-query" },
-    { crate = "ordered-float@4.6.0", reason = "pulled by sea-query older pin; newer 5.x used by sea-query current" },
+    # ordered-float: 2.x via serde-value (openidconnect), 4.x via sea-query
+    { crate = "ordered-float@2.10.1", reason = "pulled by serde-value (openidconnect); newer 4.x used by sea-query" },
 
-    # num-bigint: 0.4 via der-parser 10 (x509-parser → rcgen, dev) and num 0.4.3 (bollard); 0.5 via russh
-    { crate = "num-bigint@0.4.8", reason = "der-parser 10 / num 0.4.3; num-bigint 0.5 (russh) replaces russh's former vendored internal-russh-num-bigint 0.5, so no new compiled copy" },
+    # num-bigint: 0.4 via der-parser 10, num 0.4.3 (bollard), num-rational; 0.5 via russh
+    { crate = "num-bigint@0.4.8", reason = "pulled by der-parser 10 (x509-parser → rcgen, dev), num 0.4.3 (bollard) and num-rational; num-bigint 0.5 (russh) replaces russh's former vendored internal-russh-num-bigint 0.5, so no new compiled copy" },
 
-    # rand: 0.8.x via openidconnect/rsa, 0.9.x via tungstenite, 0.10.x is the workspace pin
-    { crate = "rand@0.8.8", reason = "pulled by openidconnect/rsa; newer 0.9.x used by tungstenite, uptrakit" },
+    # rand: 0.8.x via openidconnect/oauth2/rsa 0.9, 0.9.x via tungstenite, 0.10.x is the workspace pin
+    { crate = "rand@0.8.8", reason = "pulled by openidconnect, oauth2 and num-bigint-dig (rsa 0.9); the workspace pins rand 0.10" },
     { crate = "rand@0.9.5", reason = "pulled by tungstenite 0.29 (tokio-tungstenite, via axum and the workspace); the workspace itself pins rand 0.10" },
     { crate = "rand_chacha@0.3.1", reason = "pulled by rand 0.8; newer 0.9.x used by rand 0.9" },
-    { crate = "rand_core@0.6.4", reason = "pulled by crypto crates (openidconnect); newer 0.9.x used by rand 0.9" },
+    { crate = "rand_core@0.6.4", reason = "pulled by rand 0.8 / rand_chacha 0.3 (openidconnect, oauth2), rsa 0.9 and signature 2; newer 0.9.x used by rand 0.9" },
 
     # thiserror: 1.x via openidconnect/oauth2, 2.x via most ecosystem
     { crate = "thiserror@1.0.69", reason = "pulled by openidconnect, oauth2; newer 2.x used by most ecosystem" },
@@ -358,10 +357,10 @@ skip = [
     # newer 0.11.x/0.2.x series pulled by russh 0.65 crypto stack. Will resolve when upstream converges.
     { crate = "block-buffer@0.10.4", reason = "pulled by digest 0.10 (openidconnect crypto); newer 0.12 used by digest 0.11" },
     { crate = "crypto-common@0.1.7", reason = "pulled by digest 0.10; newer 0.2 used by digest 0.11" },
-    { crate = "digest@0.10.7", reason = "pulled by hmac 0.12, sha1/sha2 0.10, rsa 0.9 and signature 2 (openidconnect, jsonwebtoken); newer 0.11 used by sha2, hmac, argon2 0.6" },
-    { crate = "const-oid@0.9.6", reason = "pulled by spki/pkcs8 0.7 (openidconnect ecdsa/rsa chain); newer 0.10 used by spki/pkcs8 0.8" },
-    { crate = "sha1@0.10.7", reason = "pulled by openidconnect (oauth2); newer 0.11 used by russh 0.65" },
-    { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect) and jsonwebtoken 11; newer 3.x-rc used by russh 0.65 crypto" },
+    { crate = "digest@0.10.7", reason = "pulled by hmac 0.12, sha2 0.10, rsa 0.9 and signature 2 (openidconnect chain) and by sha1 0.10 (axum, tungstenite); newer 0.11 used by sha2, hmac, blake2 (argon2 0.6), russh" },
+    { crate = "const-oid@0.9.6", reason = "pulled by der/digest 0.10/rsa 0.9 (openidconnect chain), x509-cert/x509-ocsp and the workspace const-oid 0.9 pin; newer 0.10 used by der 0.8, digest 0.11" },
+    { crate = "sha1@0.10.7", reason = "pulled by axum, headers and tungstenite (WebSocket handshake); newer 0.11 used by russh 0.65, ssh-key, totp-rs" },
+    { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect); newer 3.x used by jsonwebtoken 12, russh 0.65 crypto" },
 
     # getrandom: 0.3 via rand_core 0.9 (rand 0.9), 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
     { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via tungstenite 0.29); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
@@ -372,21 +371,21 @@ skip = [
     # rand_core: 0.9 via rand 0.9 (tungstenite), 0.10 via the workspace rand 0.10 pin
     { crate = "rand_core@0.9.5", reason = "pulled by rand 0.9 (tungstenite); the workspace rand 0.10 pin uses rand_core 0.10" },
 
-    # RustCrypto stack duplicates: older stable versions pulled by openidconnect/ecdsa/elliptic-curve;
+    # RustCrypto stack duplicates: older stable versions pulled by the openidconnect rsa 0.9 chain, x509-cert/x509-ocsp and axum/tungstenite;
     # newer stable/RC versions pulled by russh 0.65 crypto stack. Will resolve when upstream crates converge.
-    { crate = "cpufeatures@0.2.17", reason = "pulled by aes 0.8 (openidconnect crypto); newer 0.3 used by aes 0.9 (russh 0.65)" },
-    { crate = "der@0.7.10", reason = "pulled by spki/pkcs8 0.7/0.10 (openidconnect ecdsa/rsa chain); newer 0.8 used by russh 0.65 crypto" },
+    { crate = "cpufeatures@0.2.17", reason = "pulled by sha1/sha2 0.10 (axum/tungstenite, openidconnect crypto); newer 0.3 used by sha1/sha2 0.11, aes 0.9, argon2 0.6" },
+    { crate = "der@0.7.10", reason = "pulled by spki/pkcs8 0.7/0.10 (openidconnect rsa chain) and x509-cert/x509-ocsp; newer 0.8 used by russh 0.65 crypto" },
     { crate = "hmac@0.12.1", reason = "pulled by openidconnect; newer 0.13 is the workspace pin (hmac = \"0.13\") and is also used by totp-rs 6, sqlx-postgres, russh" },
-    { crate = "pem-rfc7468@0.7.0", reason = "pulled by pkcs8 0.10 (openidconnect); newer 1.0 used by russh 0.65 crypto" },
+    { crate = "pem-rfc7468@0.7.0", reason = "pulled by der 0.7 (openidconnect rsa chain, x509-cert/x509-ocsp); newer 1.0 used by der 0.8, russh 0.65 crypto" },
     { crate = "pkcs1@0.7.5", reason = "pulled by rsa 0.9 (openidconnect); newer 0.8 used by rsa 0.10 (russh 0.65)" },
-    { crate = "pkcs8@0.10.2", reason = "pulled by rsa 0.9 / ecdsa (openidconnect); newer 0.11-rc used by russh 0.65 crypto" },
+    { crate = "pkcs8@0.10.2", reason = "pulled by rsa 0.9 / pkcs1 0.7 (openidconnect); newer 0.11 used by russh 0.65 crypto" },
     { crate = "rsa@0.9.10", reason = "pulled by openidconnect; newer 0.10 used by russh 0.65" },
 { crate = "rustls-webpki@0.102.8", reason = "pulled by rumqttc 0.25.1 TLS stack; newer 0.103.x used by rustls 0.23" },
     { crate = "sha2@0.10.9", reason = "pulled by the digest 0.10 chain (openidconnect); newer 0.11 is the workspace pin (sha2 = \"0.11\") and is also used by russh" },
-    { crate = "spki@0.7.3", reason = "pulled by pkcs8 0.10 / ecdsa (openidconnect ecdsa/rsa chain); newer 0.8 used by russh 0.65 crypto" },
+    { crate = "spki@0.7.3", reason = "pulled by pkcs8 0.10 / rsa 0.9 (openidconnect) and x509-cert/x509-ocsp; newer 0.8 used by russh 0.65 crypto" },
 
-    # syn: 2.x used across the ecosystem, 3.x pulled by async-trait 0.1.92 (build-time proc-macro) and xtask
-    { crate = "syn@3.0.10", reason = "pulled by async-trait 0.1.92 proc-macro (build-time only) and the xtask dev tool; syn 2.x used across the ecosystem — no runtime binary impact" },
+    # syn: 2.x still used by most proc-macros (sea-orm/sqlx macros, tracing-attributes and others); 3.x by serde_derive, thiserror 2, tokio-macros, clap_derive
+    { crate = "syn@3.0.10", reason = "pulled by serde_derive, thiserror-impl 2, tokio-macros, clap_derive, utoipa-gen and others; syn 2.x still used by most proc-macros (sea-orm/sqlx macros, tracing-attributes and others); build-time only" },
 ]
 # Similarly to `skip` allows you to skip certain crates during duplicate
 # detection. Unlike skip, it also includes the entire tree of transitive
