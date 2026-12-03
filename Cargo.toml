@@ -186,7 +186,7 @@ russh-sftp = { version = "4" }
 # tower-http stays at 0.6 (latest: 0.7.1). reqwest 0.13.5 (latest) requires tower-http ^0.6.8.
 # reqwest main uses 0.7, but no release has it. A bump now would put two tower-http versions in
 # the graph for no gain.
-tower-http = { version = "0.6", default-features = false }
+tower-http = { version = "0.7", default-features = false }
 # nix stays at 0.31 (latest: 0.32) — russh-cryptovec 0.62 (russh 0.65) requires nix ^0.31.
 nix = { version = "0.31", default-features = false }
 notify-debouncer-full = "0.8"
