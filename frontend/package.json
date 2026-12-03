@@ -21,7 +21,12 @@
 		"gen:api": "svelte-kit sync && openapi-ts"
 	},
 	"overrides": {
-		"js-yaml": "^4.3.1"
+		"@hey-api/json-schema-ref-parser": {
+			"js-yaml": "^4.3.2"
+		},
+		"@hey-api/shared": {
+			"cross-spawn": "^7.1.2"
+		}
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
