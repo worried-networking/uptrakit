@@ -397,7 +397,9 @@ async fn reload_audit_bridge(
 #[cfg(test)]
 mod tests {
     //! Bridge tests. Both `match`es in `reload_audit_bridge` have `_` arms, so the
-    //! compiler does not flag a missing variant arm; these tests are the guard.
+    //! compiler does not flag a missing variant arm. These tests pin the status-watch
+    //! effects of each variant; a `NoOp`/`FileChanged` arm dropped from the audit match
+    //! would fall into the `_` arm (no row, a warn log) and is not caught by these tests.
 
     use super::*;
     use std::collections::BTreeMap;

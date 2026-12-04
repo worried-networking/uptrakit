@@ -249,10 +249,13 @@ const BASE: &str = "master_key = \"env:UT\"\n\
 /// Write `content` to `dir/config.toml` with mode 0600 (an inline-key check
 /// rejects group/other-readable files) and return the path.
 fn write_config(dir: &Path, content: &str) -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("config.toml");
     std::fs::write(&path, content)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
     Ok(path)
 }
 
@@ -562,7 +565,7 @@ async fn file_reload_invalid_toml_is_audited() -> Result<(), String> {
     Ok(())
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(flavor = "current_thread")]
 async fn file_reload_validate_failure_is_audited() -> Result<(), String> {
     struct RejectingReloadable;
     #[async_trait::async_trait]
@@ -623,9 +626,12 @@ async fn file_reload_validate_failure_is_audited() -> Result<(), String> {
 
 #[tokio::test(start_paused = true)]
 async fn db_bump_with_audit_section_is_audited() -> Result<(), String> {
+    let count = Arc::new(AtomicU32::new(0));
     let (audit_tx, mut audit_rx) = tokio::sync::mpsc::unbounded_channel();
     let (coord, handle) = ReloadCoordinator::new(
-        vec![],
+        vec![Arc::new(CountingReloadable {
+            count: Arc::clone(&count),
+        })],
         audit_tx,
         Arc::new(uptrakit_config_reload::NoopAlertWriter),
     );
@@ -640,16 +646,14 @@ async fn db_bump_with_audit_section_is_audited() -> Result<(), String> {
         },
     )
     .await?;
-    assert!(
-        matches!(
-            events.as_slice(),
-            [
-                ReloadAuditEvent::Requested { .. },
-                ReloadAuditEvent::Applied { .. }
-            ]
-        ),
-        "expected [Requested, Applied]; got: {events:?}"
-    );
+    match events.as_slice() {
+        [
+            ReloadAuditEvent::Requested { .. },
+            ReloadAuditEvent::Applied { sections, .. },
+        ] => assert_eq!(sections, &vec!["counter".to_string()]),
+        _ => return Err(format!("expected [Requested, Applied]; got: {events:?}")),
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 1);
     assert!(matches!(handle.state(), CoordinatorState::Idle));
     Ok(())
 }

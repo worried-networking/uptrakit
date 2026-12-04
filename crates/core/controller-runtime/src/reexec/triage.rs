@@ -204,7 +204,7 @@ mod tests {
         level.log = LogConfig::new("/var/log/uptrakit/controller.log", "debug");
         assert!(
             !hook.reexec_needed(&prior, &level),
-            "log.level is hot-reloadable"
+            "log.level does not force reexec"
         );
     }
 }

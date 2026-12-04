@@ -26,6 +26,13 @@ enum Prepared {
     /// Nothing to apply and no reexec needed. `digest` is the loaded file's digest, if a
     /// file was read.
     NoOp { digest: Option<String> },
+    /// Something to apply or a reexec to trigger; handed to [`ReloadCoordinator::execute`].
+    Work(Work),
+}
+
+/// Non-empty reload work: the only input [`ReloadCoordinator::execute`] accepts, so a no-op
+/// cannot reach it.
+enum Work {
     /// File-sourced work: apply `deltas`, or reexec when `reexec` is set.
     File {
         path: PathBuf,
@@ -206,7 +213,9 @@ impl ReloadCoordinator {
             }
 
             let outcome = match prepared {
-                Ok(work) => self.execute(work).await,
+                Ok(Prepared::Work(work)) => self.execute(work).await,
+                // Handled above; an empty cycle must never be audited as `Applied`.
+                Ok(Prepared::NoOp { .. }) => continue,
                 Err(e) => Err(e),
             };
 
@@ -279,19 +288,19 @@ impl ReloadCoordinator {
                         digest: Some(loaded.digest),
                     });
                 }
-                Ok(Prepared::File {
+                Ok(Prepared::Work(Work::File {
                     path,
                     new_config: Box::new(new_config),
                     deltas,
                     reexec,
-                })
+                }))
             }
             ReloadSource::DbBump { sections, .. } => {
                 let deltas = sections_to_deltas(sections, &self.current_config);
                 if deltas.is_empty() {
                     Ok(Prepared::NoOp { digest: None })
                 } else {
-                    Ok(Prepared::Db { deltas })
+                    Ok(Prepared::Work(Work::Db { deltas }))
                 }
             }
             ReloadSource::Boot | ReloadSource::Other(_) => {
@@ -310,9 +319,9 @@ impl ReloadCoordinator {
     ///
     /// Returns an error if a needed reexec fails (`trigger_reexec` returned its `exec()`
     /// error) or `run_cycle` fails.
-    async fn execute(&mut self, work: Prepared) -> Result<BTreeMap<String, u64>, Report> {
+    async fn execute(&mut self, work: Work) -> Result<BTreeMap<String, u64>, Report> {
         match work {
-            Prepared::File {
+            Work::File {
                 path,
                 new_config,
                 deltas,
@@ -334,9 +343,7 @@ impl ReloadCoordinator {
                 self.current_config = Arc::new(*new_config);
                 Ok(per_ms)
             }
-            Prepared::Db { deltas } => self.run_cycle(deltas).await,
-            // `run()` handles `NoOp` before calling `execute`.
-            Prepared::NoOp { .. } => Ok(BTreeMap::new()),
+            Work::Db { deltas } => self.run_cycle(deltas).await,
         }
     }
 
@@ -589,8 +596,8 @@ impl ReloadCoordinator {
 /// Diff `prior` and `new`; return the minimal set of in-process deltas.
 ///
 /// Irreversibly-bound keys (`db.url`, `master_key`, `log.path`,
-/// embedded topology) are checked by the reexec hook BEFORE this function
-/// is called. `EmbeddedServices` is never emitted as a delta.
+/// embedded topology) are decided separately by the reexec hook in `prepare`,
+/// alongside this function. `EmbeddedServices` is never emitted as a delta.
 fn build_deltas(prior: &RuntimeConfig, new: &RuntimeConfig) -> Vec<RuntimeConfigDelta> {
     let mut deltas = Vec::new();
     if prior.db != new.db {
@@ -611,8 +618,8 @@ fn build_deltas(prior: &RuntimeConfig, new: &RuntimeConfig) -> Vec<RuntimeConfig
     if prior.zeroconf != new.zeroconf {
         deltas.push(RuntimeConfigDelta::Zeroconf(Arc::new(new.zeroconf.clone())));
     }
-    // EmbeddedServices topology changes trigger reexec (handled before
-    // build_deltas is called). Never emit EmbeddedServices here.
+    // EmbeddedServices topology changes trigger reexec (decided by the
+    // reexec hook in `prepare`). Never emit EmbeddedServices here.
     deltas
 }
 
