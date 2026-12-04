@@ -48,12 +48,13 @@ GET /api/v1/instance/config-state
 Requires the `system.config-state:read` action. The response includes:
 
 - `coordinator_state` — one of `idle`, `reloading`, or `degraded`
-- `file` — an object with `path`, `digest` (SHA-256 of the last loaded TOML), `loaded_at` and `pending_digest`
+- `file` — an object with `path`, `digest` (SHA-256 of the last loaded TOML), `loaded_at`, `pending_digest` and `pending_detected_at`
 - `last_reload` — timestamp and summary of the most recent reload that applied changes
 - `recent_events` — ordered list of recent reload lifecycle events
 
-A reload request that finds nothing to apply (for example, the file is unchanged, or only comments or
-whitespace changed) writes no audit row and changes neither `last_reload` nor `recent_events`. For a
+A reload request that finds nothing to apply (for example, the file is unchanged, only comments or
+whitespace changed, or the only change is to a setting that a reload does not apply, such as
+`log.level`; such a change is not applied by the reload) writes no audit row and changes neither `last_reload` nor `recent_events`. For a
 file reload it shows as a new `file.loaded_at` and a cleared `file.pending_digest`, and as a new
 `file.digest` if the bytes changed. It also logs a line: `info` for `SIGHUP`, `debug` otherwise.
 
