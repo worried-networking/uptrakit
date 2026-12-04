@@ -21,6 +21,22 @@ use crate::delta::RuntimeConfigDelta;
 use crate::reexec_hook::ReexecHook;
 use crate::reloadable::ReloadableErased;
 
+/// Work derived from one reload request by [`ReloadCoordinator::prepare`].
+enum Prepared {
+    /// Nothing to apply and no reexec needed. `digest` is the loaded file's digest, if a
+    /// file was read.
+    NoOp { digest: Option<String> },
+    /// File-sourced work: apply `deltas`, or reexec when `reexec` is set.
+    File {
+        path: PathBuf,
+        new_config: Box<RuntimeConfig>,
+        deltas: Vec<RuntimeConfigDelta>,
+        reexec: bool,
+    },
+    /// DB-bump work: apply `deltas`.
+    Db { deltas: Vec<RuntimeConfigDelta> },
+}
+
 /// The coordinator state machine.
 ///
 /// Drives reload cycles for a heterogeneous set of [`ReloadableErased`]
@@ -134,6 +150,9 @@ impl ReloadCoordinator {
 
     /// Drive the coordinator loop until the sender side of the channel is
     /// dropped.
+    ///
+    /// A request that finds nothing to apply sends only [`ReloadAuditEvent::NoOp`]. Any other
+    /// request sends `Requested` first, then `FileChanged` (file work) and `Applied`/`Failed`.
     pub async fn run(mut self) {
         while let Some(req) = self.rx.recv().await {
             // Requests arriving while run_cycle executes wait in the 64-entry channel buffer
@@ -153,9 +172,29 @@ impl ReloadCoordinator {
                 continue;
             }
 
-            // Clone source before moving `req` into process_request.
             let source = req.source.clone();
             self.state.store(Arc::new(CoordinatorState::Reloading));
+
+            let prepared = self.prepare(&req.source);
+            if let Ok(Prepared::NoOp { digest }) = prepared {
+                if matches!(source, ReloadSource::Sighup) {
+                    info!(source = ?source, "reload: nothing to apply; no-op");
+                } else {
+                    tracing::debug!(source = ?source, "reload: nothing to apply; no-op");
+                }
+                // Idle must be stored before NoOp is sent so a consumer that reacts to the
+                // event observes a settled coordinator.
+                self.state.store(Arc::new(CoordinatorState::Idle));
+                if self
+                    .audit_tx
+                    .send(ReloadAuditEvent::NoOp { source, digest })
+                    .is_err()
+                {
+                    warn!("audit channel closed; NoOp event dropped");
+                }
+                continue;
+            }
+
             if self
                 .audit_tx
                 .send(ReloadAuditEvent::Requested {
@@ -166,7 +205,10 @@ impl ReloadCoordinator {
                 warn!("audit channel closed; Requested event dropped");
             }
 
-            let outcome = self.process_request(req).await;
+            let outcome = match prepared {
+                Ok(work) => self.execute(work).await,
+                Err(e) => Err(e),
+            };
 
             match outcome {
                 Ok(per_ms) => {
@@ -205,82 +247,96 @@ impl ReloadCoordinator {
         }
     }
 
-    /// Process one reload request: load/diff/triage for file triggers;
-    /// map sections to deltas for DB bumps.
+    /// Decide what one reload request needs, without sending any audit event.
+    ///
+    /// File triggers load and diff the config and ask the reexec hook (the only call of
+    /// [`ReexecHook::reexec_needed`]); DB bumps map sections to deltas. A request with no
+    /// deltas and no reexec is [`Prepared::NoOp`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no config path is set or TOML loading fails.
+    fn prepare(&self, source: &ReloadSource) -> Result<Prepared, Report> {
+        match source {
+            ReloadSource::Sighup | ReloadSource::FileWatch { .. } => {
+                let Some(path) = self.config_path.clone() else {
+                    return Err(rootcause::report!(
+                        "coordinator has no config_path set; cannot reload from file"
+                    ));
+                };
+                let loaded = crate::loader::TomlConfigLoader::load(&path)?;
+                for w in &loaded.warnings {
+                    tracing::warn!("config reload: {w}");
+                }
+                let new_config = loaded.config;
+                let deltas = build_deltas(&self.current_config, &new_config);
+                let reexec = self
+                    .reexec_hook
+                    .as_ref()
+                    .is_some_and(|h| h.reexec_needed(&self.current_config, &new_config));
+                if deltas.is_empty() && !reexec {
+                    return Ok(Prepared::NoOp {
+                        digest: Some(loaded.digest),
+                    });
+                }
+                Ok(Prepared::File {
+                    path,
+                    new_config: Box::new(new_config),
+                    deltas,
+                    reexec,
+                })
+            }
+            ReloadSource::DbBump { sections, .. } => {
+                let deltas = sections_to_deltas(sections, &self.current_config);
+                if deltas.is_empty() {
+                    Ok(Prepared::NoOp { digest: None })
+                } else {
+                    Ok(Prepared::Db { deltas })
+                }
+            }
+            ReloadSource::Boot | ReloadSource::Other(_) => {
+                tracing::debug!(source = ?source, "coordinator: ignoring non-actionable source");
+                Ok(Prepared::NoOp { digest: None })
+            }
+        }
+    }
+
+    /// Execute prepared work. Sends `FileChanged` for file work, triggers reexec when needed,
+    /// otherwise runs the reload cycle.
     ///
     /// Extracted into its own `async fn` to satisfy `clippy::large_futures`.
     ///
     /// # Errors
     ///
-    /// Returns an error if TOML loading fails, a needed reexec fails
-    /// (`trigger_reexec` returned its `exec()` error), or `run_cycle` fails.
-    async fn process_request(
-        &mut self,
-        req: ReloadRequest,
-    ) -> Result<BTreeMap<String, u64>, Report> {
-        match &req.source {
-            ReloadSource::Sighup | ReloadSource::FileWatch { .. } => {
-                let config_path = match &self.config_path {
-                    Some(p) => p.clone(),
-                    None => {
-                        return Err(rootcause::report!(
-                            "coordinator has no config_path set; cannot reload from file"
-                        ));
-                    }
-                };
-
-                let loaded = crate::loader::TomlConfigLoader::load(&config_path)?;
-                for w in &loaded.warnings {
-                    tracing::warn!("config reload: {w}");
-                }
-                let new_config = loaded.config;
-
-                // Emit FileChanged so the audit bridge sets pending_digest.
+    /// Returns an error if a needed reexec fails (`trigger_reexec` returned its `exec()`
+    /// error) or `run_cycle` fails.
+    async fn execute(&mut self, work: Prepared) -> Result<BTreeMap<String, u64>, Report> {
+        match work {
+            Prepared::File {
+                path,
+                new_config,
+                deltas,
+                reexec,
+            } => {
+                // FileChanged makes the audit bridge set pending_digest.
                 if self
                     .audit_tx
-                    .send(ReloadAuditEvent::FileChanged {
-                        path: config_path.clone(),
-                    })
+                    .send(ReloadAuditEvent::FileChanged { path })
                     .is_err()
                 {
                     warn!("audit channel closed; FileChanged event dropped");
                 }
-
-                let prior = Arc::clone(&self.current_config);
-
-                // Check for irreversibly-bound key changes via the hook.
-                if let Some(hook) = &self.reexec_hook
-                    && hook.reexec_needed(&prior, &new_config)
-                {
+                if reexec && let Some(hook) = &self.reexec_hook {
                     return Err(hook.trigger_reexec());
                 }
-
-                let deltas = build_deltas(&prior, &new_config);
-                if deltas.is_empty() {
-                    info!("file reload: no section changes detected; no-op");
-                    return Ok(BTreeMap::new());
-                }
-
                 let per_ms = self.run_cycle(deltas).await?;
-
                 // Update current config only after successful apply.
-                self.current_config = Arc::new(new_config);
+                self.current_config = Arc::new(*new_config);
                 Ok(per_ms)
             }
-
-            ReloadSource::DbBump { sections, .. } => {
-                let current = Arc::clone(&self.current_config);
-                let deltas = sections_to_deltas(sections, &current);
-                if deltas.is_empty() {
-                    return Ok(BTreeMap::new());
-                }
-                self.run_cycle(deltas).await
-            }
-
-            ReloadSource::Boot | ReloadSource::Other(_) => {
-                tracing::debug!(source = ?req.source, "coordinator: ignoring non-actionable source");
-                Ok(BTreeMap::new())
-            }
+            Prepared::Db { deltas } => self.run_cycle(deltas).await,
+            // `run()` handles `NoOp` before calling `execute`.
+            Prepared::NoOp { .. } => Ok(BTreeMap::new()),
         }
     }
 

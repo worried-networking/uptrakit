@@ -20,12 +20,14 @@ pub enum ReloadAuditEvent {
         /// Human-readable reason for rejection.
         reason: String,
     },
-    /// A reload request was accepted and is being processed.
+    /// A reload request was accepted and has work to do, or failed while loading; never sent
+    /// for a no-op. Sent before a reexec is triggered; the audit row is written best-effort
+    /// and may be missing after a successful reexec.
     Requested {
         /// The source that submitted the request.
         source: ReloadSource,
     },
-    /// The coordinator loaded a new TOML file and is about to apply it.
+    /// The coordinator loaded a TOML file and is about to apply it or to reexec.
     ///
     /// Emitted between `Requested` and `Applied`/`Failed`. The bridge uses
     /// this to set `ConfigFileState::pending_digest` / `pending_detected_at`.

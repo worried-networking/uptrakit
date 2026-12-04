@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use time::OffsetDateTime;
-use uptrakit_config_reload::ReloadCoordinator;
 use uptrakit_config_reload::audit::ReloadAuditEvent;
 use uptrakit_config_reload::coordinator::{ReloadRequest, ReloadSource};
 use uptrakit_config_reload::delta::RuntimeConfigDelta;
+use uptrakit_config_reload::{CoordinatorState, ReloadCoordinator};
 
 // Minimal no-op reloadable that records apply calls.
 struct CountingReloadable {
@@ -75,7 +75,7 @@ async fn run_loop_routes_db_bump_to_run_cycle() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn run_loop_emits_requested_then_applied() {
+async fn run_loop_empty_db_bump_emits_only_noop() {
     use tokio::sync::mpsc;
 
     let (audit_tx, mut audit_rx) = mpsc::unbounded_channel();
@@ -110,17 +110,13 @@ async fn run_loop_emits_requested_then_applied() {
     }
 
     assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, ReloadAuditEvent::Requested { .. })),
-        "expected Requested event; got: {events:?}"
+        matches!(
+            events.as_slice(),
+            [ReloadAuditEvent::NoOp { digest: None, .. }]
+        ),
+        "expected exactly [NoOp {{ digest: None }}]; got: {events:?}"
     );
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, ReloadAuditEvent::Applied { .. })),
-        "expected Applied event; got: {events:?}"
-    );
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
 }
 
 // start_paused = true because run_cycle's watchdog uses tokio::time::timeout.
@@ -208,6 +204,33 @@ async fn run_loop_refuses_when_degraded() {
             .any(|e| matches!(e, ReloadAuditEvent::Refused { .. })),
         "expected Refused event after Degraded; got: {events:?}"
     );
+
+    // Two more requests while Degraded: each is refused, nothing else is sent.
+    events.clear();
+    for _ in 0..2 {
+        handle
+            .sender()
+            .send(ReloadRequest {
+                source: ReloadSource::Sighup,
+                timestamp: OffsetDateTime::now_utc(),
+            })
+            .await
+            .unwrap();
+    }
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    while let Ok(e) = audit_rx.try_recv() {
+        events.push(e);
+    }
+    assert!(
+        events.len() == 2
+            && events
+                .iter()
+                .all(|e| matches!(e, ReloadAuditEvent::Refused { .. })),
+        "expected exactly 2 Refused; got: {events:?}"
+    );
+    assert!(matches!(handle.state(), CoordinatorState::Degraded(_)));
 }
 
 // ── Reexec hook: decision (`reexec_needed`) and trigger (`trigger_reexec`) ──
@@ -215,7 +238,7 @@ async fn run_loop_refuses_when_degraded() {
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU32;
 
-use uptrakit_config_reload::{CoordinatorState, ReexecHook, RuntimeConfig, TomlConfigLoader};
+use uptrakit_config_reload::{ReexecHook, RuntimeConfig, TomlConfigLoader};
 
 const BASE: &str = "master_key = \"env:UT\"\n\
 [db]\nurl = \"sqlite://x\"\npool_size = 1\nacquire_timeout_ms = 5000\n\
@@ -371,8 +394,262 @@ async fn hook_not_needed_never_triggers() -> Result<(), String> {
         },
     )?;
 
-    let _ = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
 
     assert_eq!(triggered.load(Ordering::SeqCst), 0);
+    assert!(
+        matches!(events.as_slice(), [ReloadAuditEvent::NoOp { .. }]),
+        "expected exactly [NoOp]; got: {events:?}"
+    );
+    Ok(())
+}
+
+// ── No-op cycles send only `NoOp`; cycles with work or a failure are audited ──
+
+fn never_reexec() -> FieldHook {
+    FieldHook {
+        needed: |_, _| false,
+        triggered: Arc::new(AtomicU32::new(0)),
+    }
+}
+
+fn digest_of(path: &Path) -> Result<String, String> {
+    uptrakit_config_reload::file_digest(path).map_err(|e| format!("digest: {e:?}"))
+}
+
+fn expect_only_noop(
+    label: &str,
+    events: &[ReloadAuditEvent],
+    digest: Option<&str>,
+) -> Result<(), String> {
+    match events {
+        [ReloadAuditEvent::NoOp { digest: d, .. }] if d.as_deref() == digest => Ok(()),
+        _ => Err(format!(
+            "{label}: expected exactly [NoOp {{ {digest:?} }}]; got: {events:?}"
+        )),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn file_reload_unchanged_emits_only_noop() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = write_config(dir.path(), BASE).map_err(|e| e.to_string())?;
+    let count = Arc::new(AtomicU32::new(0));
+    let (audit_tx, mut audit_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (mut coord, handle) = ReloadCoordinator::new(
+        vec![Arc::new(CountingReloadable {
+            count: Arc::clone(&count),
+        })],
+        audit_tx,
+        Arc::new(uptrakit_config_reload::NoopAlertWriter),
+    );
+    coord.set_config_path(path.clone());
+    let loaded = TomlConfigLoader::load(&path).map_err(|e| format!("{e:?}"))?;
+    coord.set_current_config(Arc::new(loaded.config));
+    let _task = tokio::spawn(coord.run());
+    let expected = digest_of(&path)?;
+
+    for source in [
+        ReloadSource::Sighup,
+        ReloadSource::FileWatch { path: path.clone() },
+    ] {
+        let events = send_and_drain(&handle, &mut audit_rx, source).await?;
+        expect_only_noop("unchanged", &events, Some(&expected))?;
+        assert!(matches!(handle.state(), CoordinatorState::Idle));
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 0, "no apply may run");
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn file_reload_whitespace_edit_emits_only_noop_with_new_digest() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = write_config(dir.path(), BASE).map_err(|e| e.to_string())?;
+    let (handle, mut audit_rx) = spawn_file_coordinator(&path, never_reexec())?;
+    let old = digest_of(&path)?;
+    write_config(dir.path(), &format!("# c\n\n{BASE}\n")).map_err(|e| e.to_string())?;
+    let new = digest_of(&path)?;
+    assert_ne!(old, new);
+
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    expect_only_noop("whitespace", &events, Some(&new))?;
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn file_reload_log_level_edit_emits_only_noop() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = write_config(dir.path(), BASE).map_err(|e| e.to_string())?;
+    let (handle, mut audit_rx) = spawn_file_coordinator(&path, never_reexec())?;
+    write_config(
+        dir.path(),
+        &BASE.replace("level = \"info\"", "level = \"debug\""),
+    )
+    .map_err(|e| e.to_string())?;
+    let new = digest_of(&path)?;
+
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    expect_only_noop("log level", &events, Some(&new))?;
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn file_reload_changed_section_is_audited() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = write_config(dir.path(), BASE).map_err(|e| e.to_string())?;
+    let count = Arc::new(AtomicU32::new(0));
+    let (audit_tx, mut audit_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (mut coord, handle) = ReloadCoordinator::new(
+        vec![Arc::new(CountingReloadable {
+            count: Arc::clone(&count),
+        })],
+        audit_tx,
+        Arc::new(uptrakit_config_reload::NoopAlertWriter),
+    );
+    coord.set_config_path(path.clone());
+    let loaded = TomlConfigLoader::load(&path).map_err(|e| format!("{e:?}"))?;
+    coord.set_current_config(Arc::new(loaded.config));
+    let _task = tokio::spawn(coord.run());
+    write_config(
+        dir.path(),
+        &BASE.replace("retention_days = 90", "retention_days = 30"),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    match events.as_slice() {
+        [
+            ReloadAuditEvent::Requested { .. },
+            ReloadAuditEvent::FileChanged { .. },
+            ReloadAuditEvent::Applied { sections, .. },
+        ] => assert_eq!(sections, &vec!["counter".to_string()]),
+        _ => {
+            return Err(format!(
+                "expected [Requested, FileChanged, Applied]; got: {events:?}"
+            ));
+        }
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
+
+    // current_config advanced: the same file is now a no-op.
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    expect_only_noop("second sighup", &events, Some(&digest_of(&path)?))?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn file_reload_invalid_toml_is_audited() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = write_config(dir.path(), BASE).map_err(|e| e.to_string())?;
+    let (handle, mut audit_rx) = spawn_file_coordinator(&path, never_reexec())?;
+    write_config(dir.path(), "not = [toml").map_err(|e| e.to_string())?;
+
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                ReloadAuditEvent::Requested { .. },
+                ReloadAuditEvent::Failed { .. }
+            ]
+        ),
+        "expected [Requested, Failed]; got: {events:?}"
+    );
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn file_reload_validate_failure_is_audited() -> Result<(), String> {
+    struct RejectingReloadable;
+    #[async_trait::async_trait]
+    impl uptrakit_config_reload::reloadable::ReloadableErased for RejectingReloadable {
+        fn name(&self) -> &'static str {
+            "rejecting"
+        }
+        fn validate(&self, _: &RuntimeConfigDelta) -> Result<(), rootcause::Report> {
+            Err(rootcause::report!("validate rejected (test)"))
+        }
+        async fn apply(&self, _: &RuntimeConfigDelta) -> Result<(), rootcause::Report> {
+            Ok(())
+        }
+        async fn revert(&self) -> Result<(), rootcause::Report> {
+            Ok(())
+        }
+        async fn health_check(&self) -> Result<(), rootcause::Report> {
+            Ok(())
+        }
+        fn rollback_window(&self) -> std::time::Duration {
+            std::time::Duration::from_secs(1)
+        }
+    }
+
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = write_config(dir.path(), BASE).map_err(|e| e.to_string())?;
+    let (audit_tx, mut audit_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (mut coord, handle) = ReloadCoordinator::new(
+        vec![Arc::new(RejectingReloadable)],
+        audit_tx,
+        Arc::new(uptrakit_config_reload::NoopAlertWriter),
+    );
+    coord.set_config_path(path.clone());
+    let loaded = TomlConfigLoader::load(&path).map_err(|e| format!("{e:?}"))?;
+    coord.set_current_config(Arc::new(loaded.config));
+    let _task = tokio::spawn(coord.run());
+    write_config(
+        dir.path(),
+        &BASE.replace("retention_days = 90", "retention_days = 30"),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let events = send_and_drain(&handle, &mut audit_rx, ReloadSource::Sighup).await?;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                ReloadAuditEvent::Requested { .. },
+                ReloadAuditEvent::FileChanged { .. },
+                ReloadAuditEvent::Failed { .. }
+            ]
+        ),
+        "expected [Requested, FileChanged, Failed]; got: {events:?}"
+    );
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn db_bump_with_audit_section_is_audited() -> Result<(), String> {
+    let (audit_tx, mut audit_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (coord, handle) = ReloadCoordinator::new(
+        vec![],
+        audit_tx,
+        Arc::new(uptrakit_config_reload::NoopAlertWriter),
+    );
+    let _task = tokio::spawn(coord.run());
+
+    let events = send_and_drain(
+        &handle,
+        &mut audit_rx,
+        ReloadSource::DbBump {
+            scope: uptrakit_config_reload::Scope::Global,
+            sections: vec!["audit".to_string()],
+        },
+    )
+    .await?;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                ReloadAuditEvent::Requested { .. },
+                ReloadAuditEvent::Applied { .. }
+            ]
+        ),
+        "expected [Requested, Applied]; got: {events:?}"
+    );
+    assert!(matches!(handle.state(), CoordinatorState::Idle));
     Ok(())
 }
