@@ -52,7 +52,7 @@ use uptrakit_audit_log::AuditLogDispatcher;
 use uptrakit_build_info::BuildInfo;
 use uptrakit_shared_macros::impl_report_conversion;
 
-use uptrakit_config_reload::{ReexecHook, ReexecOutcome};
+use uptrakit_config_reload::ReexecHook;
 use uptrakit_web_api::oauth::boot::deregister_oauth_instance;
 
 #[derive(Debug, Error)]
@@ -101,17 +101,19 @@ pub(crate) struct ControllerReexecHook {
 }
 
 impl ReexecHook for ControllerReexecHook {
-    fn check_and_trigger(
+    fn reexec_needed(
         &self,
         prior: &uptrakit_config_reload::RuntimeConfig,
         new: &uptrakit_config_reload::RuntimeConfig,
-    ) -> ReexecOutcome {
+    ) -> bool {
         let decision = reexec::triage::decide(prior, new);
-        if !decision.needed {
-            return ReexecOutcome::NotNeeded;
+        if decision.needed {
+            tracing::info!(reasons = ?decision.reasons, "reexec required by config change");
         }
-        tracing::info!(reasons = ?decision.reasons, "reexec required by config change");
+        decision.needed
+    }
 
+    fn trigger_reexec(&self) -> rootcause::Report {
         let plan = reexec::ReexecPlan {
             current_exe: self.current_exe.clone(),
             config_path: self.config_path.clone(),
@@ -122,7 +124,7 @@ impl ReexecHook for ControllerReexecHook {
         };
 
         // INVARIANT: block_in_place requires the multi_thread Tokio runtime (panics on
-        // current_thread). Tests exercising check_and_trigger must use
+        // current_thread). Tests exercising trigger_reexec must use
         // #[tokio::test(flavor = "multi_thread")].
         if let Some((instance_id, ref db)) = self.oauth_instance {
             tokio::task::block_in_place(|| {
@@ -145,7 +147,7 @@ impl ReexecHook for ControllerReexecHook {
 
         match reexec::perform_reexec(&plan) {
             Ok(infallible) => match infallible {},
-            Err(e) => ReexecOutcome::ExecFailed(e),
+            Err(e) => e,
         }
     }
 }

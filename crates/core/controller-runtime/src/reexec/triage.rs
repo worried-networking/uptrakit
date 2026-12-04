@@ -159,4 +159,52 @@ mod tests {
         assert!(decision.needed);
         assert_eq!(decision.reasons.len(), 2);
     }
+
+    #[test]
+    fn controller_hook_decision_matches_triage() {
+        use uptrakit_config_reload::ReexecHook;
+
+        let hook = crate::ControllerReexecHook {
+            current_exe: "/nonexistent".into(),
+            config_path: "/nonexistent".into(),
+            master_key_from: None,
+            generation: 0,
+            listener_count: 1,
+            first_listener_fd: -1,
+            oauth_instance: None,
+        };
+        let prior = base_config();
+
+        let mut db = prior.clone();
+        db.db = DbConfig::new("sqlite:///var/lib/uptrakit/other.db");
+        let mut nats = prior.clone();
+        nats.nats = NatsConfig::new("nats://new:4222");
+        let mut trust = prior.clone();
+        trust.tls.trust_domain = "changed.example".into();
+        let mut key = prior.clone();
+        key.master_key = SecretString::new("file:/etc/uptrakit/new.key");
+        let mut log_path = prior.clone();
+        log_path.log = LogConfig::new("/var/log/uptrakit/other.log", "info");
+        let mut embedded = prior.clone();
+        embedded.embedded_services.scheduler = true;
+
+        for (field, new) in [
+            ("db.url", db),
+            ("nats.url", nats),
+            ("tls.trust_domain", trust),
+            ("master_key", key),
+            ("log.path", log_path),
+            ("embedded_services", embedded),
+        ] {
+            assert!(hook.reexec_needed(&prior, &new), "{field} must need reexec");
+        }
+
+        assert!(!hook.reexec_needed(&prior, &prior.clone()));
+        let mut level = prior.clone();
+        level.log = LogConfig::new("/var/log/uptrakit/controller.log", "debug");
+        assert!(
+            !hook.reexec_needed(&prior, &level),
+            "log.level is hot-reloadable"
+        );
+    }
 }

@@ -2251,8 +2251,8 @@ delegates the decision to a `ReexecHook` implementation registered at startup.
 
 **Rules:**
 
-- The `uptrakit-config-reload` crate defines `ReexecHook` and `ReexecOutcome`; it must not import `triage::decide` or `perform_reexec` from
-  `controller-runtime`. This boundary keeps the shared crate ignorant of process-exec internals.
+- The `uptrakit-config-reload` crate defines `ReexecHook` (`reexec_needed` decides, `trigger_reexec` executes); it must not import
+  `triage::decide` or `perform_reexec` from `controller-runtime`. This boundary keeps the shared crate ignorant of process-exec internals.
 - The `controller-runtime` crate implements `ControllerReexecHook` (which calls `triage::decide` and `perform_reexec`) and registers it via
   `coordinator.set_reexec_hook(...)` before spawning `coordinator.run()`.
 - Capture `current_exe` via `std::env::current_exe()` at startup (before the hook is constructed) and propagate any error through `run_server()`'s

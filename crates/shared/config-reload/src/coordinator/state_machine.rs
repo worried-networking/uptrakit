@@ -212,8 +212,8 @@ impl ReloadCoordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if TOML loading fails, the reexec hook returns
-    /// `ExecFailed`, or `run_cycle` fails.
+    /// Returns an error if TOML loading fails, a needed reexec fails
+    /// (`trigger_reexec` returned its `exec()` error), or `run_cycle` fails.
     async fn process_request(
         &mut self,
         req: ReloadRequest,
@@ -249,19 +249,10 @@ impl ReloadCoordinator {
                 let prior = Arc::clone(&self.current_config);
 
                 // Check for irreversibly-bound key changes via the hook.
-                if let Some(hook) = &self.reexec_hook {
-                    #[expect(
-                        unreachable_patterns,
-                        reason = "ReexecOutcome is #[non_exhaustive]; this arm is dead within \
-                                  the defining crate but required for external match sites"
-                    )]
-                    match hook.check_and_trigger(&prior, &new_config) {
-                        crate::reexec_hook::ReexecOutcome::NotNeeded => {}
-                        crate::reexec_hook::ReexecOutcome::ExecFailed(err) => return Err(err),
-                        _ => {
-                            tracing::warn!("unknown ReexecOutcome variant; treating as NotNeeded");
-                        }
-                    }
+                if let Some(hook) = &self.reexec_hook
+                    && hook.reexec_needed(&prior, &new_config)
+                {
+                    return Err(hook.trigger_reexec());
                 }
 
                 let deltas = build_deltas(&prior, &new_config);

@@ -29,6 +29,6 @@ pub use delta::RuntimeConfigDelta;
 pub use error::ConfigReloadError;
 pub use loader::{LoadedConfig, TomlConfigLoader, file_digest};
 pub use reconciler::SettingsVersionCache;
-pub use reexec_hook::{ReexecHook, ReexecOutcome};
+pub use reexec_hook::ReexecHook;
 pub use reloadable::{Reloadable, ReloadableErased};
 pub use status::{ConfigFileState, LastReloadInfo};
