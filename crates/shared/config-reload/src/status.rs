@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 ///
 /// Populated at boot from the TOML file path passed to the controller, and
 /// updated by the `reload_audit_bridge` task whenever a reload cycle applies
-/// a new file.
+/// a new file or finds nothing to apply.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ConfigFileState {
@@ -14,7 +14,8 @@ pub struct ConfigFileState {
     pub path: String,
     /// Canonical `sha256:<hex>` digest of the active config file.
     ///
-    /// This value is set at boot and updated after each successful reload.
+    /// This value is set at boot and updated after each successful reload. After
+    /// a no-op cycle it is the digest the coordinator loaded.
     /// On a transient applied-path re-read error the field retains its previous
     /// value (never blanked). A *persistent* re-read failure — e.g. the config
     /// file is moved or removed after the controller started — therefore leaves a
@@ -62,7 +63,7 @@ impl Default for ConfigFileState {
     }
 }
 
-/// Summary of the last completed reload cycle.
+/// Summary of the last reload cycle that ran; a no-op does not replace it.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct LastReloadInfo {

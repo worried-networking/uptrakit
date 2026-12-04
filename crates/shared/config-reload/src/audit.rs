@@ -63,4 +63,14 @@ pub enum ReloadAuditEvent {
         /// Human-readable reason the revert was triggered.
         reason: String,
     },
+    /// The request was processed and there was nothing to do: no config section
+    /// changed and no reexec is needed. Status-only: never written to the audit log,
+    /// and not preceded by `Requested`.
+    NoOp {
+        /// The source that submitted the request.
+        source: ReloadSource,
+        /// `sha256:<hex>` of the file the coordinator loaded and validated;
+        /// `None` for sources that read no file.
+        digest: Option<String>,
+    },
 }

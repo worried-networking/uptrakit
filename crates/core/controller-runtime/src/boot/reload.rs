@@ -205,7 +205,9 @@ pub(crate) async fn wire(
 /// system-scoped [`AuditEntry`] rows via [`AuditEmitter::emit_event`].
 ///
 /// Also maintains the three status watch channels consumed by the
-/// `GET /api/v1/instance/config-state` endpoint.
+/// `GET /api/v1/instance/config-state` endpoint. A `NoOp` event refreshes the
+/// config file state from its digest (no file re-read) and writes no audit row,
+/// no `last_reload` and no recent-events entry.
 async fn reload_audit_bridge(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<uptrakit_config_reload::ReloadAuditEvent>,
     emitter: uptrakit_audit_log::AuditEmitter,
@@ -321,6 +323,16 @@ async fn reload_audit_bridge(
                     }
                 });
             }
+            ReloadAuditEvent::NoOp { digest, .. } => {
+                if let Some(d) = digest {
+                    channels.file_state_tx.send_modify(|s| {
+                        s.digest = d.clone();
+                        s.loaded_at = time::OffsetDateTime::now_utc();
+                        s.pending_digest = None;
+                        s.pending_detected_at = None;
+                    });
+                }
+            }
             _ => {
                 tracing::warn!(
                     "reload_audit_bridge: unhandled ReloadAuditEvent variant in status-watch; not updating any channel"
@@ -362,7 +374,8 @@ async fn reload_audit_bridge(
                 AuditOutcome::Failed,
                 serde_json::json!({ "subsystem": subsystem, "reason": reason }),
             ),
-            ReloadAuditEvent::FileChanged { .. } => continue, // not audit-logged; handled in status watch
+            // Not audit-logged; handled in the status watch above.
+            ReloadAuditEvent::FileChanged { .. } | ReloadAuditEvent::NoOp { .. } => continue,
             _ => {
                 tracing::warn!(
                     "reload_audit_bridge: unhandled ReloadAuditEvent variant (skipping audit emit)"
@@ -378,5 +391,233 @@ async fn reload_audit_bridge(
         {
             emitter.emit_event(entry);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Bridge tests. Both `match`es in `reload_audit_bridge` have `_` arms, so the
+    //! compiler does not flag a missing variant arm; these tests are the guard.
+
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use uptrakit_audit_log::{
+        AuditEmitter, AuditEntryErased, AuditLogBackend, AuditLogDispatcher, AuditLogError,
+        AuditOutcome,
+    };
+    use uptrakit_config_reload::config::Scope;
+    use uptrakit_config_reload::coordinator::{ReloadPhase, ReloadSource};
+    use uptrakit_config_reload::{ConfigFileState, LastReloadInfo, ReloadAuditEvent};
+
+    #[derive(Default)]
+    struct Rec {
+        entries: parking_lot::Mutex<Vec<AuditEntryErased>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AuditLogBackend for Rec {
+        async fn write(
+            &self,
+            entry: &AuditEntryErased,
+        ) -> std::result::Result<(), rootcause::Report<AuditLogError>> {
+            self.entries.lock().push(entry.clone());
+            Ok(())
+        }
+    }
+
+    struct Rig {
+        tx: tokio::sync::mpsc::UnboundedSender<ReloadAuditEvent>,
+        rec: Arc<Rec>,
+        file_state: watch::Receiver<ConfigFileState>,
+        last_reload: watch::Receiver<Option<LastReloadInfo>>,
+        recent: watch::Receiver<Vec<serde_json::Value>>,
+        path: PathBuf,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Rig {
+        fn rows(&self) -> Vec<(String, AuditOutcome)> {
+            self.rec
+                .entries
+                .lock()
+                .iter()
+                .map(|e| (e.action_type.as_str().to_string(), e.outcome))
+                .collect()
+        }
+
+        fn send(&self, event: ReloadAuditEvent) -> Result<(), String> {
+            self.tx.send(event).map_err(|e| e.to_string())
+        }
+
+        fn file_source(&self) -> ReloadSource {
+            ReloadSource::FileWatch {
+                path: self.path.clone(),
+            }
+        }
+    }
+
+    fn rig() -> Result<Rig, String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = dir.path().join("controller.toml");
+        std::fs::write(&path, "a = 1\n").map_err(|e| e.to_string())?;
+        let digest = uptrakit_config_reload::file_digest(&path).map_err(|e| e.to_string())?;
+        let rec = Arc::new(Rec::default());
+        let backend: Arc<dyn AuditLogBackend> = Arc::clone(&rec) as _;
+        let emitter = AuditEmitter::new(AuditLogDispatcher::new(backend));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (file_state_tx, file_state) = watch::channel(ConfigFileState::new(
+            path.display().to_string(),
+            digest,
+            time::OffsetDateTime::UNIX_EPOCH,
+            None,
+            None,
+        ));
+        let (last_reload_tx, last_reload) = watch::channel(None);
+        let (recent_events_tx, recent) = watch::channel(Vec::new());
+        tokio::spawn(reload_audit_bridge(
+            rx,
+            emitter,
+            ReloadBridgeChannels {
+                file_state_tx,
+                last_reload_tx,
+                recent_events_tx,
+                config_path: path.clone(),
+            },
+        ));
+        Ok(Rig {
+            tx,
+            rec,
+            file_state,
+            last_reload,
+            recent,
+            path,
+            _dir: dir,
+        })
+    }
+
+    /// No Tokio time API: bridge and dispatcher are plain spawned tasks.
+    async fn settle() {
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn noop_with_digest(r: &Rig) -> ReloadAuditEvent {
+        ReloadAuditEvent::NoOp {
+            source: r.file_source(),
+            digest: Some("sha256:feed".into()),
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn noop_with_digest_writes_no_row_and_refreshes_file_state() -> Result<(), String> {
+        let r = rig()?;
+        r.send(noop_with_digest(&r))?;
+        settle().await;
+        assert!(r.rows().is_empty());
+        let fs = r.file_state.borrow().clone();
+        // Differs from the file on disk: proves the bridge did not re-read it.
+        assert_eq!(fs.digest, "sha256:feed");
+        assert_ne!(fs.loaded_at, time::OffsetDateTime::UNIX_EPOCH);
+        assert_eq!(fs.pending_digest, None);
+        assert!(r.last_reload.borrow().is_none());
+        assert!(r.recent.borrow().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn noop_clears_pending_digest() -> Result<(), String> {
+        let r = rig()?;
+        r.send(ReloadAuditEvent::FileChanged {
+            path: r.path.clone(),
+        })?;
+        settle().await;
+        assert!(r.file_state.borrow().pending_digest.is_some());
+        r.send(noop_with_digest(&r))?;
+        settle().await;
+        let fs = r.file_state.borrow().clone();
+        assert_eq!(fs.pending_digest, None);
+        assert_eq!(fs.pending_detected_at, None);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn noop_after_applied_keeps_last_reload_and_ring() -> Result<(), String> {
+        let r = rig()?;
+        let source = r.file_source();
+        r.send(ReloadAuditEvent::Requested {
+            source: source.clone(),
+        })?;
+        r.send(ReloadAuditEvent::FileChanged {
+            path: r.path.clone(),
+        })?;
+        r.send(ReloadAuditEvent::Applied {
+            sections: vec!["audit".into()],
+            per_subsystem_ms: BTreeMap::from([("audit".to_string(), 12u64)]),
+            source,
+        })?;
+        r.send(noop_with_digest(&r))?;
+        settle().await;
+        let actions: Vec<String> = r.rows().into_iter().map(|(a, _)| a).collect();
+        assert_eq!(
+            actions,
+            vec![
+                "system.config_reload.requested".to_string(),
+                "system.config_reload.applied".to_string()
+            ]
+        );
+        let last = r.last_reload.borrow().clone();
+        assert_eq!(last.map(|l| l.sections), Some(vec!["audit".to_string()]));
+        assert_eq!(r.recent.borrow().len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn noop_without_digest_changes_nothing() -> Result<(), String> {
+        let r = rig()?;
+        let before = r.file_state.borrow().clone();
+        r.send(ReloadAuditEvent::NoOp {
+            source: ReloadSource::DbBump {
+                scope: Scope::Global,
+                sections: vec![],
+            },
+            digest: None,
+        })?;
+        settle().await;
+        assert!(r.rows().is_empty());
+        let after = r.file_state.borrow().clone();
+        assert_eq!(after.digest, before.digest);
+        assert_eq!(after.loaded_at, before.loaded_at);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn failed_cycle_is_still_audited() -> Result<(), String> {
+        let r = rig()?;
+        r.send(ReloadAuditEvent::Requested {
+            source: ReloadSource::Sighup,
+        })?;
+        r.send(ReloadAuditEvent::Failed {
+            phase: ReloadPhase::Apply,
+            subsystem: None,
+            error: "boom".into(),
+        })?;
+        settle().await;
+        assert_eq!(
+            r.rows(),
+            vec![
+                (
+                    "system.config_reload.requested".to_string(),
+                    AuditOutcome::Success
+                ),
+                (
+                    "system.config_reload.failed".to_string(),
+                    AuditOutcome::Failed
+                ),
+            ]
+        );
+        Ok(())
     }
 }
