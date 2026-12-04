@@ -49,8 +49,16 @@ Requires the `system.config-state:read` action. The response includes:
 
 - `coordinator_state` — one of `idle`, `reloading`, or `degraded`
 - `file_digest` — SHA-256 of the last successfully loaded TOML
-- `last_reload` — timestamp and summary of the most recent reload attempt
+- `last_reload` — timestamp and summary of the most recent reload that applied changes
 - `recent_events` — ordered list of recent reload lifecycle events
+
+A reload request that finds nothing to apply (the file is unchanged, or only comments or whitespace
+changed) writes no audit row and adds nothing to `recent_events`. It shows as a new `loaded_at` (and a
+new `file_digest` if the bytes changed) and as a log line: `info` for `SIGHUP`, `debug` for the file
+watcher.
+
+The `system.config_reload.requested` audit row for a reload that ends in a reexec is written
+best-effort and can be missing after the process is replaced.
 
 ### Dashboard
 
