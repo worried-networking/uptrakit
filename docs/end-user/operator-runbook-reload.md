@@ -53,10 +53,10 @@ Requires the `system.config-state:read` action. The response includes:
 - `recent_events` — ordered list of recent reload lifecycle events
 
 A reload request that finds nothing to apply (for example, the file is unchanged, only comments or
-whitespace changed, or the only change is to a setting that a reload does not apply, such as
-`log.level`) writes no audit row and changes neither `last_reload` nor `recent_events`. For a file
-reload it shows as a new `file.loaded_at` and a cleared `file.pending_digest`, and as a new
-`file.digest` if the bytes changed. It also logs a line: `info` for `SIGHUP`, `debug` otherwise.
+whitespace changed, or the only change is to `log.level`, which a reload does not apply) writes no
+audit row and changes neither `last_reload` nor `recent_events`. For a file reload it shows as a
+new `file.loaded_at` and a cleared `file.pending_digest`, and as a new `file.digest` if the bytes
+changed. It also logs a line: `info` for `SIGHUP`, `debug` otherwise.
 
 The `system.config_reload.requested` audit row for a reload that ends in a reexec is written
 best-effort and can be missing after the process is replaced.
