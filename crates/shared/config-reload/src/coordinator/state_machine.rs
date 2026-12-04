@@ -182,25 +182,30 @@ impl ReloadCoordinator {
             let source = req.source.clone();
             self.state.store(Arc::new(CoordinatorState::Reloading));
 
-            let prepared = self.prepare(&req.source);
-            if let Ok(Prepared::NoOp { digest }) = prepared {
-                if matches!(source, ReloadSource::Sighup) {
-                    info!(source = ?source, "reload: nothing to apply; no-op");
-                } else {
-                    tracing::debug!(source = ?source, "reload: nothing to apply; no-op");
+            // One match decides no-op vs work, so an empty cycle can never reach `Requested`
+            // or `Applied`.
+            let prepared = match self.prepare(&req.source) {
+                Ok(Prepared::Work(work)) => Ok(work),
+                Err(e) => Err(e),
+                Ok(Prepared::NoOp { digest }) => {
+                    if matches!(source, ReloadSource::Sighup) {
+                        info!(source = ?source, "reload: nothing to apply; no-op");
+                    } else {
+                        tracing::debug!(source = ?source, "reload: nothing to apply; no-op");
+                    }
+                    // Idle must be stored before NoOp is sent so a consumer that reacts to the
+                    // event observes a settled coordinator.
+                    self.state.store(Arc::new(CoordinatorState::Idle));
+                    if self
+                        .audit_tx
+                        .send(ReloadAuditEvent::NoOp { source, digest })
+                        .is_err()
+                    {
+                        warn!("audit channel closed; NoOp event dropped");
+                    }
+                    continue;
                 }
-                // Idle must be stored before NoOp is sent so a consumer that reacts to the
-                // event observes a settled coordinator.
-                self.state.store(Arc::new(CoordinatorState::Idle));
-                if self
-                    .audit_tx
-                    .send(ReloadAuditEvent::NoOp { source, digest })
-                    .is_err()
-                {
-                    warn!("audit channel closed; NoOp event dropped");
-                }
-                continue;
-            }
+            };
 
             if self
                 .audit_tx
@@ -213,9 +218,7 @@ impl ReloadCoordinator {
             }
 
             let outcome = match prepared {
-                Ok(Prepared::Work(work)) => self.execute(work).await,
-                // Handled above; an empty cycle must never be audited as `Applied`.
-                Ok(Prepared::NoOp { .. }) => continue,
+                Ok(work) => self.execute(work).await,
                 Err(e) => Err(e),
             };
 
