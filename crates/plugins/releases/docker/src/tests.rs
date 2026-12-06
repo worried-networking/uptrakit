@@ -1728,6 +1728,52 @@ fn moved_tag_registry() -> Arc<crate::registry::MockRegistryClient> {
     })
 }
 
+/// The registry mock answers only the listed references once a by-reference
+/// map is set, also when a fixed result is set: a lookup by an unlisted
+/// reference fails. The digest-pinned tests rely on this to detect a lookup
+/// by the wrong reference.
+#[tokio::test]
+async fn mock_registry_by_reference_rejects_unlisted_reference() {
+    use crate::registry::{ManifestInfo, MockRegistryClient, RegistryClientOps as _};
+
+    let fixed = ManifestInfo {
+        digest: pinned_platform_b(),
+        created_at: None,
+    };
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(
+        pinned_index_a(),
+        ManifestInfo {
+            digest: pinned_platform_a(),
+            created_at: None,
+        },
+    );
+    let mock = MockRegistryClient {
+        platform_digest_by_reference: by_reference.clone(),
+        platform_digest_result: Some(fixed.clone()),
+        manifest_info_by_reference: by_reference,
+        manifest_info_result: Some(fixed),
+        ..Default::default()
+    };
+    let (registry, repository) = ("registry-1.docker.io", "nodered/node-red");
+
+    let listed = mock
+        .get_platform_manifest_digest(registry, repository, &pinned_index_a(), "linux/amd64")
+        .await
+        .unwrap();
+    assert_eq!(listed.map(|info| info.digest), Some(pinned_platform_a()));
+    assert!(
+        mock.get_platform_manifest_digest(registry, repository, "latest", "linux/amd64")
+            .await
+            .is_err()
+    );
+    assert!(
+        mock.get_manifest_info(registry, repository, "latest")
+            .await
+            .is_err()
+    );
+}
+
 /// 4a. Platform configured, tag moved: detect and batch_detect report the
 /// installed platform manifest A; fetch_releases reports B; they differ.
 #[tokio::test]
@@ -1882,7 +1928,9 @@ async fn digest_pinned_batch_detect_display_follows_local_index_without_platform
 /// 4d. Platform configured, the registry answers 404 for the installed index
 /// digest (a cleanup policy deleted it after the tag moved) and the tracked tag
 /// still resolves: detect and batch_detect report the local index digest with
-/// no display version, so the item shows an update instead of an error.
+/// no display version, so the item shows an update instead of an error. The
+/// plugin logs a warning that names the installed index digest.
+#[tracing_test::traced_test]
 #[tokio::test]
 async fn digest_pinned_detect_reports_local_index_digest_when_registry_returns_404() {
     let mock_docker = Arc::new(MockDockerClient {
@@ -1934,12 +1982,26 @@ async fn digest_pinned_detect_reports_local_index_digest_when_registry_returns_4
         Some(pinned_index_a())
     );
     assert!(results[0].display_version.is_none());
+
+    let index_a = pinned_index_a();
+    logs_assert(|lines: &[&str]| {
+        if lines
+            .iter()
+            .any(|line| line.contains("WARN") && line.contains(&index_a))
+        {
+            Ok(())
+        } else {
+            Err("no WARN line names the installed index digest".to_owned())
+        }
+    });
 }
 
 /// 4e. Platform configured, the registry answers 404 for the installed index
 /// digest and also for the tracked tag (for example GHCR for a deleted or
 /// renamed repository): detect returns `Err` and batch_detect records an
-/// error, never the local index digest (tag-confirmation rule).
+/// error, never the local index digest (tag-confirmation rule). The plugin
+/// logs a warning with the error of the tag lookup.
+#[tracing_test::traced_test]
 #[tokio::test]
 async fn digest_pinned_detect_errors_when_digest_and_tag_return_404() {
     let mock_docker = Arc::new(MockDockerClient {
@@ -1980,13 +2042,25 @@ async fn digest_pinned_detect_errors_when_digest_and_tag_return_404() {
     assert_eq!(results.len(), 1);
     assert!(results[0].error.is_some());
     assert!(results[0].installed_version.is_none());
+
+    logs_assert(|lines: &[&str]| {
+        if lines.iter().any(|line| {
+            line.contains("WARN") && line.contains("tag=latest") && line.contains("error=")
+        }) {
+            Ok(())
+        } else {
+            Err("no WARN line carries the error of the tag lookup".to_owned())
+        }
+    });
 }
 
 /// 4g. Platform configured, the registry answers 404 for the installed index
 /// digest, and the tracked tag resolves to an index that does not list the
 /// platform (`Ok(None)`): detect returns `Err` and batch_detect records an
 /// error, never the local index digest. Only a tag lookup that returns a
-/// platform manifest confirms the 404 rule.
+/// platform manifest confirms the 404 rule. The plugin logs a warning that
+/// names the tag and carries no lookup error.
+#[tracing_test::traced_test]
 #[tokio::test]
 async fn digest_pinned_detect_errors_when_digest_404_and_tag_lacks_platform() {
     let mock_docker = Arc::new(MockDockerClient {
@@ -2029,6 +2103,16 @@ async fn digest_pinned_detect_errors_when_digest_404_and_tag_lacks_platform() {
     assert_eq!(results.len(), 1);
     assert!(results[0].error.is_some());
     assert!(results[0].installed_version.is_none());
+
+    logs_assert(|lines: &[&str]| {
+        if lines.iter().any(|line| {
+            line.contains("WARN") && line.contains("tag=latest") && !line.contains("error=")
+        }) {
+            Ok(())
+        } else {
+            Err("no WARN line names the tag without a lookup error".to_owned())
+        }
+    });
 }
 
 /// 4f. Platform configured, the digest-pinned lookup fails with a non-404

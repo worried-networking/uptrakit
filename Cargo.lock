@@ -7879,6 +7879,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "tracing-test",
  "uptrakit-command",
  "uptrakit-plugin-infrastructure-core",
  "uptrakit-shared-db",

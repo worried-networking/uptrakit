@@ -44,49 +44,70 @@ only letters, digits, `_`, `.`, and `-`. Maximum 253 characters.
 
 ## How Version Tracking Works
 
-The plugin reads image manifests from the OCI registry (`GET /v2/<repository>/manifests/<reference>`) and uses the
-`Docker-Content-Digest` response header (`sha256:…`) as the version. An update is available when the latest digest
-differs from the installed digest, even if the tag name (e.g. `latest`) has not changed.
+The plugin reads image manifests from the OCI registry
+(`GET /v2/<repository>/manifests/<reference>`). It uses the
+`Docker-Content-Digest` response header (`sha256:…`) as the version. An update
+is available when the latest digest differs from the installed digest. This is
+also true when the tag name (e.g. `latest`) has not changed.
 
-- **Available version** — the manifest digest that the tracked tag points to in the registry now.
-- **Installed version** — the digest of the image on the host. The plugin reads it from the local Docker daemon via
-  `inspect_image` → `RepoDigests`. If the image is not present locally, no installed version is reported.
+- **Available version** — the manifest digest that the tracked tag points to in
+  the registry now.
+- **Installed version** — the digest of the image on the host. The plugin reads
+  it from the local Docker daemon via `inspect_image` → `RepoDigests`. If the
+  image is not present locally, no installed version is reported.
 
 ### Platform-specific digests
 
-When `platform` is set (e.g. `linux/amd64`), both versions are the digest of the platform-specific manifest inside a
-multi-arch image index. An update published only for a different architecture is therefore not reported for this
+When `platform` is set (e.g. `linux/amd64`), both versions are the digest of
+the platform-specific manifest inside a multi-arch image index. An update
+published only for a different architecture is therefore not reported for this
 host.
 
-- **Available version** — the registry resolves the tracked tag to its image index, and the plugin selects the
-  manifest for the configured platform.
-- **Installed version** — the plugin resolves the image index by the digest from the local `RepoDigests`, not by the
-  tag, and selects the manifest for the configured platform. A digest reference never changes, so the installed
-  version names the image that the local tag points to on the host, even after the registry tag has moved to a
-  newer build.
+- **Available version** — the registry resolves the tracked tag to its image
+  index, and the plugin selects the manifest for the configured platform.
+- **Installed version** — the plugin resolves the image index by the digest
+  from the local `RepoDigests`, not by the tag. It then selects the manifest for
+  the configured platform. A digest reference never changes. So the installed
+  version names the image that the local tag points to on the host. This stays
+  true after the registry tag moves to a newer build.
 
-Autodiscovery sets `platform` automatically from the operating system and architecture of the local image.
+Autodiscovery sets `platform` automatically from the operating system and
+architecture of the local image.
 
-If the registry no longer stores the installed image index while `platform` is set (the registry
-answers 404 for the installed digest and the tag still resolves, for example after a cleanup policy deleted old
-images), version detection reports the image-index digest. That digest differs from the available version, so the item shows an update. On any
-other registry failure while `platform` is set (for example, the registry is unreachable), version detection
-fails and keeps the last known installed version. The plugin logs a warning on the host that runs the detection.
+A registry can delete the installed image index, for example by a cleanup
+policy after the tag moved. Suppose that `platform` is set, the registry
+answers 404 for the installed digest and the tag still resolves.
+Then version detection reports the image-index digest. That digest differs
+from the available version, so the item shows an update.
 
-Autodiscovery reports the image-index digest on any registry failure. Autodiscovery does not overwrite a stored installed
-version of a container that is already tracked, so this affects only a container that autodiscovery adds or adds again,
-or a tracked container that has no installed version yet. The next successful version detection then sets the installed
-version.
+On any other registry failure while `platform` is set (for example, an
+unreachable registry), version detection
+fails and keeps the last known installed version.
+The plugin logs a warning on the host that runs the detection.
+
+Autodiscovery reports the image-index digest on any registry failure.
+Autodiscovery does not overwrite a stored installed version of a container that
+is already tracked. So this
+affects only a container that autodiscovery adds or adds again, or a tracked
+container that has no installed version yet. The next successful version
+detection then sets the installed version.
 
 ### Display version
 
-Each version also has a display version: the creation date (`created_at`) of its manifest, in the form
-`YYYY-MM-DDTHH:MM:SSZ`. The installed display version comes from the manifest that the local image digest names, so
-it is the build date of the image on the host, not the publish date of the newest build. The installed display
-version can be empty when the plugin cannot select a platform manifest (no `platform` set and no operating system or
-architecture data on the local image), when the registry lookup of the installed manifest fails, or when the registry
-no longer stores it. Without `platform`, the available display version of a multi-arch image is empty, because an
-image index carries no creation date.
+Each version also has a display version: the creation date (`created_at`) of
+its manifest, in the form `YYYY-MM-DDTHH:MM:SSZ`. The installed display version
+comes from the manifest that the local image digest names. So it is the build
+date of the image on the host, not the publish date of the newest build.
+
+The installed display version is empty in these cases:
+
+- The plugin cannot select a platform manifest: no `platform` is set, and the
+  local image has no operating system or architecture data.
+- The registry lookup of the installed manifest fails.
+- The registry no longer stores the installed manifest.
+
+Without `platform`, the available display version of a multi-arch image is
+empty, because an image index carries no creation date.
 
 ## After Pulling: Container Recreation
 
@@ -363,8 +384,10 @@ qualifier in the `host_software_item.qualifier` field, not in the plugin config.
 is reported for all containers that share an image — version differences only appear when one
 container has been updated (and thus holds a different image locally) while another has not.
 
-When the local image carries operating system and architecture data, autodiscovery sets `platform`, and
-`installed_version` is the platform-specific manifest digest; see [Platform-specific digests](#platform-specific-digests).
+When the local image carries operating system and architecture data,
+autodiscovery sets `platform`. Then `installed_version` is the
+platform-specific manifest digest. See
+[Platform-specific digests](#platform-specific-digests).
 
 Version check results and fetch-releases updates apply to **all** `host_software_item` rows for
 a given `(host_id, software_item_id)` pair — i.e. all containers using the same image on the

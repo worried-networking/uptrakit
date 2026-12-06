@@ -109,31 +109,50 @@ impl DockerPlugin {
                     // stores the installed index (for example the tag moved and a
                     // cleanup policy deleted the old index). Report the local
                     // index digest: it differs from the platform digest that
-                    // `fetch_releases` returns, so the item shows an update. A
-                    // RepoDigests entry of a foreign repository also gets a 404
-                    // here (tracked as a separate follow-up). When the tag lookup
-                    // does not return a manifest (for example GHCR answers 404 for
-                    // a deleted or renamed repository), keep the error below.
-                    if crate::registry::is_not_found_response(&e)
-                        && matches!(
-                            self.registry_client
-                                .get_platform_manifest_digest(&ir.registry, &ir.repository, tag, p)
-                                .await,
-                            Ok(Some(_))
-                        )
-                    {
-                        tracing::warn!(
-                            registry = %ir.registry,
-                            repository = %ir.repository,
-                            digest = %digest_info.digest,
-                            platform = %p,
-                            "registry has no manifest for the installed image index (404) \
-                             but the tracked tag resolves; reporting the local image-index digest"
-                        );
-                        return Ok(Some(ResolvedImageVersion {
-                            version: digest_info.digest.clone(),
-                            display_version: None,
-                        }));
+                    // `fetch_releases` returns, so the item shows an update.
+                    // Known limit: a RepoDigests entry of a foreign repository
+                    // also gets a 404 here, and then this branch reports a false
+                    // update. When the tag lookup does not return a manifest (for
+                    // example GHCR answers 404 for a deleted or renamed
+                    // repository), keep the error below.
+                    if crate::registry::is_not_found_response(&e) {
+                        match self
+                            .registry_client
+                            .get_platform_manifest_digest(&ir.registry, &ir.repository, tag, p)
+                            .await
+                        {
+                            Ok(Some(_)) => {
+                                tracing::warn!(
+                                    registry = %ir.registry,
+                                    repository = %ir.repository,
+                                    digest = %digest_info.digest,
+                                    platform = %p,
+                                    "registry has no manifest for the installed image index (404) \
+                                     but the tracked tag resolves; reporting the local image-index digest"
+                                );
+                                return Ok(Some(ResolvedImageVersion {
+                                    version: digest_info.digest.clone(),
+                                    display_version: None,
+                                }));
+                            }
+                            // The tag lookup result goes to the log, so the 404 error
+                            // returned below does not hide the real cause.
+                            Ok(None) => tracing::warn!(
+                                repository = %ir.repository,
+                                tag = %tag,
+                                platform = %p,
+                                "tracked tag lists no manifest for the platform after a 404 \
+                                 for the installed image index; keeping the error"
+                            ),
+                            Err(tag_err) => tracing::warn!(
+                                repository = %ir.repository,
+                                tag = %tag,
+                                platform = %p,
+                                error = %tag_err,
+                                "tracked tag lookup failed after a 404 for the installed \
+                                 image index; keeping the error"
+                            ),
+                        }
                     }
                     // Every other registry error lands here, including a 404 for
                     // the installed index when the tracked tag does not resolve.
