@@ -73,9 +73,10 @@ images), version detection reports the image-index digest. That digest differs f
 other registry failure while `platform` is set (for example, the registry is unreachable), version detection
 fails and keeps the last known installed version. The plugin logs a warning on the host that runs the detection.
 
-Autodiscovery reports the image-index digest on any registry failure. Autodiscovery does not overwrite the installed
-version of a container that is already tracked, so this affects only a container that autodiscovery adds or adds again.
-The next successful version detection then sets the installed version.
+Autodiscovery reports the image-index digest on any registry failure. Autodiscovery does not overwrite a stored installed
+version of a container that is already tracked, so this affects only a container that autodiscovery adds or adds again,
+or a tracked container that has no installed version yet. The next successful version detection then sets the installed
+version.
 
 ### Display version
 
