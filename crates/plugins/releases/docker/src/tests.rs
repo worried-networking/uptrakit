@@ -1683,6 +1683,358 @@ async fn batch_detect_returns_local_digest_not_platform_digest_when_no_platform_
     assert!(results[0].error.is_none());
 }
 
+// ── digest-pinned installed-version resolution ─────────────────────────────
+//
+// Fixture: the host runs image index A (pulled earlier). The registry tag
+// `latest` has since moved to a newer build. Each digest has 64 hex chars
+// after `sha256:`. The registry mock answers only the references it lists,
+// so a lookup by the wrong reference fails loudly.
+
+fn pinned_index_a() -> String {
+    format!("sha256:6cb1b27fa5a8{}", "1".repeat(52))
+}
+
+fn pinned_platform_a() -> String {
+    format!("sha256:ca13faf3f558{}", "2".repeat(52))
+}
+
+fn pinned_platform_b() -> String {
+    format!("sha256:fd9b18a15dae{}", "3".repeat(52))
+}
+
+/// Index A (by digest) resolves to platform manifest A, created 2026-07-27;
+/// the moved tag `latest` resolves to platform manifest B, created 2026-09-01.
+fn moved_tag_registry() -> Arc<crate::registry::MockRegistryClient> {
+    use crate::registry::{ManifestInfo, MockRegistryClient};
+
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(
+        pinned_index_a(),
+        ManifestInfo {
+            digest: pinned_platform_a(),
+            created_at: Some(time::macros::datetime!(2026-07-27 10:00:00 UTC)),
+        },
+    );
+    by_reference.insert(
+        "latest".to_string(),
+        ManifestInfo {
+            digest: pinned_platform_b(),
+            created_at: Some(time::macros::datetime!(2026-09-01 22:39:32 UTC)),
+        },
+    );
+    Arc::new(MockRegistryClient {
+        platform_digest_by_reference: by_reference,
+        ..Default::default()
+    })
+}
+
+/// 4a. Platform configured, tag moved: detect and batch_detect report the
+/// installed platform manifest A; fetch_releases reports B; they differ.
+#[tokio::test]
+async fn digest_pinned_detect_reports_installed_platform_digest_when_tag_moved() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        config,
+        mock_executor(),
+        mock_docker,
+        moved_tag_registry(),
+    )
+    .unwrap();
+
+    let installed = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await
+        .unwrap()
+        .map(|v| v.to_string());
+    assert_eq!(installed, Some(pinned_platform_a()));
+
+    let releases = plugin
+        .fetch_releases("nodered/node-red:latest")
+        .await
+        .unwrap();
+    assert_eq!(releases.len(), 1);
+    let latest = releases[0].version.to_string();
+    assert_eq!(latest, pinned_platform_b());
+    assert_ne!(
+        installed,
+        Some(latest),
+        "a tag that moved past the installed index must surface an update"
+    );
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_none());
+    assert_eq!(
+        results[0].installed_version.as_ref().map(|v| v.to_string()),
+        Some(pinned_platform_a())
+    );
+    assert_eq!(
+        results[0].display_version.as_deref(),
+        Some("2026-07-27T10:00:00Z"),
+        "display version must be the installed manifest's created_at"
+    );
+}
+
+/// 4b. Guard for the digest-namespace invariant (see the section above at
+/// "digest consistency with fetch_releases"): when the local index and the
+/// registry tag agree, detect and fetch return the same platform digest, and
+/// detect does not return the bare index digest. Only a registry 404 for the
+/// installed index, with a tag that still resolves, returns it (test 4d). A
+/// 404 for the tag too returns `Err` (test 4e), and a non-404 failure returns
+/// `Err` (the transient-failure tests).
+#[tokio::test]
+async fn digest_pinned_detect_matches_fetch_when_tag_unchanged() {
+    use crate::registry::{ManifestInfo, MockRegistryClient};
+
+    let platform_a = ManifestInfo {
+        digest: pinned_platform_a(),
+        created_at: Some(time::macros::datetime!(2026-07-27 10:00:00 UTC)),
+    };
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(pinned_index_a(), platform_a.clone());
+    by_reference.insert("latest".to_string(), platform_a);
+    let mock_registry = Arc::new(MockRegistryClient {
+        platform_digest_by_reference: by_reference,
+        ..Default::default()
+    });
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        config,
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let installed = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await
+        .unwrap()
+        .map(|v| v.to_string());
+    assert_eq!(installed, Some(pinned_platform_a()));
+    assert_ne!(
+        installed,
+        Some(pinned_index_a()),
+        "detect must stay in the platform-manifest digest namespace"
+    );
+
+    let releases = plugin
+        .fetch_releases("nodered/node-red:latest")
+        .await
+        .unwrap();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(installed, Some(releases[0].version.to_string()));
+}
+
+/// 4c. No platform configured, tag moved: the canonical version stays the
+/// local index digest, and the display date comes from the installed
+/// manifest (2026-07-27), not from the moved tag (2026-09-01).
+#[tokio::test]
+async fn digest_pinned_batch_detect_display_follows_local_index_without_platform() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        DockerConfig::default(),
+        mock_executor(),
+        mock_docker,
+        moved_tag_registry(),
+    )
+    .unwrap();
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_none());
+    assert_eq!(
+        results[0].installed_version.as_ref().map(|v| v.to_string()),
+        Some(pinned_index_a())
+    );
+    assert_eq!(
+        results[0].display_version.as_deref(),
+        Some("2026-07-27T10:00:00Z")
+    );
+}
+
+/// 4d. Platform configured, the registry answers 404 for the installed index
+/// digest (a cleanup policy deleted it after the tag moved) and the tracked tag
+/// still resolves: detect and batch_detect report the local index digest with
+/// no display version, so the item shows an update instead of an error.
+#[tokio::test]
+async fn digest_pinned_detect_reports_local_index_digest_when_registry_returns_404() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let mut not_found = std::collections::HashSet::new();
+    not_found.insert(pinned_index_a());
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(
+        "latest".to_string(),
+        crate::registry::ManifestInfo {
+            digest: pinned_platform_b(),
+            created_at: None,
+        },
+    );
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_not_found_references: not_found,
+        platform_digest_by_reference: by_reference,
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        config,
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let installed = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await
+        .unwrap()
+        .map(|v| v.to_string());
+    assert_eq!(installed, Some(pinned_index_a()));
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_none());
+    assert_eq!(
+        results[0].installed_version.as_ref().map(|v| v.to_string()),
+        Some(pinned_index_a())
+    );
+    assert!(results[0].display_version.is_none());
+}
+
+/// 4e. Platform configured, the registry answers 404 for the installed index
+/// digest and also for the tracked tag (for example GHCR for a deleted or
+/// renamed repository): detect returns `Err` and batch_detect records an
+/// error, never the local index digest (tag-confirmation rule).
+#[tokio::test]
+async fn digest_pinned_detect_errors_when_digest_and_tag_return_404() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let mut not_found = std::collections::HashSet::new();
+    not_found.insert(pinned_index_a());
+    not_found.insert("latest".to_string());
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_not_found_references: not_found,
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        config,
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let result = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await;
+    assert!(
+        result.is_err(),
+        "a 404 for the installed index and for the tag must keep Err"
+    );
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_some());
+    assert!(results[0].installed_version.is_none());
+}
+
+/// 4f. Platform configured, the digest-pinned lookup fails with a non-404
+/// error while the tracked tag still resolves: detect returns `Err` and
+/// batch_detect records an error, never the local index digest. Only a 404
+/// starts the tag lookup.
+#[tokio::test]
+async fn digest_pinned_detect_errors_on_non_404_digest_failure_when_tag_resolves() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    // Only the tag is listed: the lookup by the index digest fails with the
+    // mock's non-404 `DockerError::Request` for an unlisted reference.
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(
+        "latest".to_string(),
+        crate::registry::ManifestInfo {
+            digest: pinned_platform_b(),
+            created_at: None,
+        },
+    );
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_by_reference: by_reference,
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        config,
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let result = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await;
+    assert!(
+        result.is_err(),
+        "a non-404 failure of the digest lookup must keep Err"
+    );
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_some());
+    assert!(results[0].installed_version.is_none());
+}
+
 // ── discover_software — platform-digest namespace fix ─────────────────────
 //
 // When auto-discovery inspects a multi-arch image and detects a platform from

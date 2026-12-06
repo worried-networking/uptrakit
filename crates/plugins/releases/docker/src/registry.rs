@@ -53,17 +53,23 @@ pub(crate) fn format_display_version(dt: time::OffsetDateTime) -> String {
 /// making real network calls, following the same pattern as [`crate::docker_client::DockerClient`].
 #[async_trait]
 pub(crate) trait RegistryClientOps: Send + Sync {
-    /// Get manifest info (digest + optional `created_at`) for a tag with no
-    /// platform configured.
+    /// Get manifest info (digest + optional `created_at`) with no platform configured.
+    ///
+    /// `reference` is a tag or a `sha256:` digest. The OCI endpoint
+    /// `/v2/<repository>/manifests/<reference>` serves both forms.
     async fn get_manifest_info(
         &self,
         registry: &str,
         repository: &str,
-        tag: &str,
+        reference: &str,
     ) -> Result<ManifestInfo>;
 
     /// Get the platform-specific manifest digest and optional `created_at` for
     /// the given platform string (e.g. `"linux/amd64"`).
+    ///
+    /// `reference` is a tag or a `sha256:` digest. Pass the local image's
+    /// index digest to resolve the installed manifest, and the tag to resolve
+    /// the latest upstream manifest.
     ///
     /// Returns `Ok(None)` when the platform is not present in the manifest
     /// index (definitive — not a transient error), or `Err` on any I/O or
@@ -72,7 +78,7 @@ pub(crate) trait RegistryClientOps: Send + Sync {
         &self,
         registry: &str,
         repository: &str,
-        tag: &str,
+        reference: &str,
         platform: &str,
     ) -> Result<Option<ManifestInfo>>;
 }
@@ -170,21 +176,30 @@ impl RegistryClient {
         }
     }
 
-    /// Get manifest info (digest + optional created_at) for a tag with no platform configured.
+    /// Get manifest info (digest + optional created_at) for a reference (a tag or a
+    /// `sha256:` digest) with no platform configured.
     ///
     /// Issues a GET to obtain the body for `created_at` extraction. When the
     /// response is a multi-arch image index, `created_at` is `None` because a
     /// single image-level timestamp cannot represent all platforms. When the
     /// response is a single-arch manifest, `created_at` is extracted from
     /// annotations or the config blob.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the registry request fails, the registry answers
+    /// with a non-success status (`DockerError::ApiError`, for example 404 for an
+    /// unknown reference, or `DockerError::RateLimited` for 429), or the
+    /// response body cannot be read.
     pub async fn get_manifest_info(
         &self,
         registry: &str,
         repository: &str,
-        tag: &str,
+        reference: &str,
     ) -> Result<ManifestInfo> {
-        let (digest, content_type, body) =
-            self.fetch_manifest_body(registry, repository, tag).await?;
+        let (digest, content_type, body) = self
+            .fetch_manifest_body(registry, repository, reference)
+            .await?;
 
         let is_index =
             content_type.contains("image.index") || content_type.contains("manifest.list");
@@ -372,22 +387,32 @@ impl RegistryClient {
 
     /// Resolve the digest and creation timestamp for a specific platform within a multi-arch image.
     ///
-    /// If `tag` refers to an OCI Image Index or Docker Manifest List, parses
+    /// If `reference` (a tag or a `sha256:` digest) names an OCI Image Index or
+    /// Docker Manifest List, parses
     /// the index and returns the `ManifestInfo` for the requested `platform` entry
     /// (including a `created_at` fetched from the platform-specific manifest).
     /// If the image is a single-arch manifest, returns its digest and extracted
     /// `created_at` directly.
     /// Returns `None` when the platform is not present in the manifest list
-    /// (the image tag exists but this platform was removed).
+    /// (the referenced index exists but does not list this platform).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the registry request fails, the registry answers
+    /// with a non-success status (`DockerError::ApiError`, for example 404 for an
+    /// unknown reference, or `DockerError::RateLimited` for 429), the response
+    /// body cannot be read, or the image index cannot be parsed
+    /// (`DockerError::ParseResponse`).
     pub async fn get_platform_manifest_digest(
         &self,
         registry: &str,
         repository: &str,
-        tag: &str,
+        reference: &str,
         platform: &str,
     ) -> Result<Option<ManifestInfo>> {
-        let (index_digest, content_type, body) =
-            self.fetch_manifest_body(registry, repository, tag).await?;
+        let (index_digest, content_type, body) = self
+            .fetch_manifest_body(registry, repository, reference)
+            .await?;
 
         let is_index =
             content_type.contains("image.index") || content_type.contains("manifest.list");
@@ -395,7 +420,7 @@ impl RegistryClient {
         if !is_index {
             // Single-arch manifest — extract created_at from the already-fetched body.
             tracing::debug!(
-                tag = %tag,
+                reference = %reference,
                 platform = %platform,
                 "manifest is single-arch; returning manifest digest"
             );
@@ -426,7 +451,7 @@ impl RegistryClient {
 
         let Some(platform_digest) = found else {
             tracing::debug!(
-                tag = %tag,
+                reference = %reference,
                 platform = %platform,
                 "platform not found in manifest index"
             );
@@ -564,19 +589,20 @@ impl RegistryClientOps for RegistryClient {
         &self,
         registry: &str,
         repository: &str,
-        tag: &str,
+        reference: &str,
     ) -> Result<ManifestInfo> {
-        self.get_manifest_info(registry, repository, tag).await
+        self.get_manifest_info(registry, repository, reference)
+            .await
     }
 
     async fn get_platform_manifest_digest(
         &self,
         registry: &str,
         repository: &str,
-        tag: &str,
+        reference: &str,
         platform: &str,
     ) -> Result<Option<ManifestInfo>> {
-        self.get_platform_manifest_digest(registry, repository, tag, platform)
+        self.get_platform_manifest_digest(registry, repository, reference, platform)
             .await
     }
 }
@@ -598,6 +624,20 @@ pub(crate) struct MockRegistryClient {
     pub manifest_info_should_fail: bool,
     /// Returned by `get_manifest_info` when `manifest_info_should_fail` is `false`.
     pub manifest_info_result: Option<ManifestInfo>,
+    /// Per-reference results for `get_platform_manifest_digest`, keyed by the
+    /// `reference` argument (a tag or a `sha256:` digest). When the map is not
+    /// empty it replaces `platform_digest_result`: a listed reference returns
+    /// `Ok(Some(info))`, and an unlisted reference returns an `Err` that names
+    /// it, so a test detects a lookup by the wrong reference.
+    pub platform_digest_by_reference: std::collections::HashMap<String, ManifestInfo>,
+    /// Per-reference results for `get_manifest_info`, with the same rules as
+    /// `platform_digest_by_reference`. When not empty it replaces `manifest_info_result`.
+    pub manifest_info_by_reference: std::collections::HashMap<String, ManifestInfo>,
+    /// References for which `get_platform_manifest_digest` returns a registry
+    /// 404 (`DockerError::ApiError` with status `NOT_FOUND`).
+    /// `platform_digest_should_fail` is checked first; this set is checked
+    /// before `platform_digest_by_reference`.
+    pub platform_digest_not_found_references: std::collections::HashSet<String>,
 }
 
 #[cfg(all(test, feature = "daemon"))]
@@ -607,12 +647,20 @@ impl RegistryClientOps for MockRegistryClient {
         &self,
         _registry: &str,
         _repository: &str,
-        _tag: &str,
+        reference: &str,
     ) -> Result<ManifestInfo> {
         if self.manifest_info_should_fail {
             bail!(DockerError::Request(
                 "mock registry: get_manifest_info failed".to_string()
             ));
+        }
+        if !self.manifest_info_by_reference.is_empty() {
+            let Some(info) = self.manifest_info_by_reference.get(reference) else {
+                bail!(DockerError::Request(format!(
+                    "mock registry: no manifest info for reference {reference}"
+                )));
+            };
+            return Ok(info.clone());
         }
         Ok(self.manifest_info_result.clone().unwrap_or(ManifestInfo {
             digest: "sha256:mockindex000000000000000000000000000000000000000000000000000000"
@@ -625,13 +673,30 @@ impl RegistryClientOps for MockRegistryClient {
         &self,
         _registry: &str,
         _repository: &str,
-        _tag: &str,
+        reference: &str,
         _platform: &str,
     ) -> Result<Option<ManifestInfo>> {
         if self.platform_digest_should_fail {
             bail!(DockerError::Request(
                 "mock registry: get_platform_manifest_digest failed".to_string()
             ));
+        }
+        if self
+            .platform_digest_not_found_references
+            .contains(reference)
+        {
+            bail!(DockerError::ApiError {
+                status: reqwest::StatusCode::NOT_FOUND,
+                message: format!("mock registry: manifest unknown for reference {reference}"),
+            });
+        }
+        if !self.platform_digest_by_reference.is_empty() {
+            let Some(info) = self.platform_digest_by_reference.get(reference) else {
+                bail!(DockerError::Request(format!(
+                    "mock registry: no platform manifest for reference {reference}"
+                )));
+            };
+            return Ok(Some(info.clone()));
         }
         Ok(self.platform_digest_result.clone())
     }
@@ -661,6 +726,18 @@ fn is_forbidden_response(err: &Report<DockerError>) -> bool {
     matches!(
         err.current_context(),
         DockerError::ApiError { status, .. } if *status == reqwest::StatusCode::FORBIDDEN
+    )
+}
+
+/// Returns `true` if the error represents a 404 Not Found API response.
+///
+/// For a manifest lookup by a `sha256:` digest, a 404 means the registry no
+/// longer stores that manifest (for example a cleanup policy deleted it).
+#[must_use]
+pub(crate) fn is_not_found_response(err: &Report<DockerError>) -> bool {
+    matches!(
+        err.current_context(),
+        DockerError::ApiError { status, .. } if *status == reqwest::StatusCode::NOT_FOUND
     )
 }
 
@@ -724,6 +801,39 @@ mod tests {
     fn is_forbidden_response_false_for_non_api_error() {
         let err = report!(DockerError::Request("connection failed".to_string()));
         assert!(!is_forbidden_response(&err));
+    }
+
+    #[test]
+    fn is_not_found_response_true_for_404() {
+        let err = report!(DockerError::ApiError {
+            status: reqwest::StatusCode::NOT_FOUND,
+            message: "manifest request returned 404 Not Found".to_string(),
+        });
+        assert!(is_not_found_response(&err));
+    }
+
+    #[test]
+    fn is_not_found_response_false_for_403() {
+        let err = report!(DockerError::ApiError {
+            status: reqwest::StatusCode::FORBIDDEN,
+            message: "manifest request returned 403 Forbidden".to_string(),
+        });
+        assert!(!is_not_found_response(&err));
+    }
+
+    #[test]
+    fn is_not_found_response_false_for_500() {
+        let err = report!(DockerError::ApiError {
+            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            message: "manifest request returned 500 Internal Server Error".to_string(),
+        });
+        assert!(!is_not_found_response(&err));
+    }
+
+    #[test]
+    fn is_not_found_response_false_for_non_api_error() {
+        let err = report!(DockerError::Request("connection failed".to_string()));
+        assert!(!is_not_found_response(&err));
     }
 
     #[test]

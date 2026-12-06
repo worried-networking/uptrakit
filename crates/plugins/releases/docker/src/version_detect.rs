@@ -10,30 +10,40 @@ use uptrakit_plugin_infrastructure_core::{
 /// The locally installed version and display version for a Docker image.
 #[derive(Clone, Debug)]
 pub(crate) struct ResolvedImageVersion {
-    /// Canonical version: platform manifest digest (when platform configured) or image-index digest.
+    /// Canonical version: the platform manifest digest of the installed image (when
+    /// platform configured), or its image-index digest (no platform configured, or a
+    /// registry 404 for the installed index; see `resolve_image_info`).
     pub version: String,
     /// Human-readable display version from the manifest's `created_at`, or `None`.
     pub display_version: Option<String>,
 }
 
 impl DockerPlugin {
-    /// Inspect the locally installed image and optionally resolve the
-    /// platform-specific manifest from the registry.
+    /// Inspect the locally installed image and resolve its version.
     ///
-    /// `platform` — when `Some`, fetches the platform manifest digest and
-    /// `created_at` to produce a human-readable display version. When `None`,
-    /// the local image's `os`/`architecture` metadata is used to make a
-    /// best-effort registry call for `created_at` **for display purposes only**.
-    /// The canonical `version` always remains the image-index digest in this
-    /// case so the update comparison is unaffected.
+    /// Every registry lookup here uses the local image's index digest
+    /// (`RepoDigests[0]`) as the manifest reference, never the tracked tag:
+    /// the tag can point at a newer upstream build than the one on the host.
+    ///
+    /// `platform` — when `Some`, resolves the platform manifest inside the
+    /// installed index and returns its digest and `created_at` (on a registry
+    /// 404 for the installed index, see "Return values" below). When `None`,
+    /// the local image's `os`/`architecture` metadata selects the platform for
+    /// a best-effort lookup of `created_at` **for display purposes only**; the
+    /// canonical `version` stays the image-index digest so the update
+    /// comparison with `fetch_releases` is unaffected.
     ///
     /// Return values:
     /// - `Ok(None)` — image not present locally.
     /// - `Ok(Some(resolved))` — installed; `display_version` is `None` when
     ///   the local image has no `os`/`arch` metadata or the registry call fails.
+    /// - `Ok(Some(resolved))` with the image-index digest and no display
+    ///   version — `platform` was `Some`, the registry answered 404 for the
+    ///   installed index digest (the registry no longer stores it) and the
+    ///   tracked tag still resolves.
     /// - `Err(PlatformNotAvailable)` — `platform` was `Some` but absent from
     ///   the manifest list (definitive; caller must surface this as an error).
-    /// - `Err(PluginInternal)` — Docker daemon error **or** transient registry
+    /// - `Err(PluginInternal)` — Docker daemon error **or** other registry
     ///   failure when `platform` is `Some`. The caller should treat this as
     ///   retryable: the last known `installed_version` stays in the DB until
     ///   the registry is reachable again, preventing a false-positive mismatch
@@ -65,7 +75,7 @@ impl DockerPlugin {
         if let Some(p) = platform {
             match self
                 .registry_client
-                .get_platform_manifest_digest(&ir.registry, &ir.repository, tag, p)
+                .get_platform_manifest_digest(&ir.registry, &ir.repository, &digest_info.digest, p)
                 .await
             {
                 Ok(Some(info)) => {
@@ -94,6 +104,40 @@ impl DockerPlugin {
                     .into());
                 }
                 Err(e) => {
+                    // A registry 404 for the installed index digest, while the
+                    // tracked tag still resolves, means the registry no longer
+                    // stores the installed index (for example the tag moved and a
+                    // cleanup policy deleted the old index). Report the local
+                    // index digest: it differs from the platform digest that
+                    // `fetch_releases` returns, so the item shows an update. A
+                    // RepoDigests entry of a foreign repository also gets a 404
+                    // here (tracked as a separate follow-up). When the tag lookup
+                    // does not return a manifest (for example GHCR answers 404 for
+                    // a deleted or renamed repository), keep the error below.
+                    if crate::registry::is_not_found_response(&e)
+                        && matches!(
+                            self.registry_client
+                                .get_platform_manifest_digest(&ir.registry, &ir.repository, tag, p)
+                                .await,
+                            Ok(Some(_))
+                        )
+                    {
+                        tracing::warn!(
+                            registry = %ir.registry,
+                            repository = %ir.repository,
+                            digest = %digest_info.digest,
+                            platform = %p,
+                            "registry has no manifest for the installed image index (404) \
+                             but the tracked tag resolves; reporting the local image-index digest"
+                        );
+                        return Ok(Some(ResolvedImageVersion {
+                            version: digest_info.digest.clone(),
+                            display_version: None,
+                        }));
+                    }
+                    // Every other registry error lands here, including a 404 for
+                    // the installed index when the tracked tag does not resolve.
+                    //
                     // When platform is configured, falling back to the image-index
                     // digest would create a permanent digest-namespace mismatch:
                     // `detect_installed_version` would return the index digest
@@ -136,7 +180,12 @@ impl DockerPlugin {
             if let Some(ref p) = detected {
                 match self
                     .registry_client
-                    .get_platform_manifest_digest(&ir.registry, &ir.repository, tag, p)
+                    .get_platform_manifest_digest(
+                        &ir.registry,
+                        &ir.repository,
+                        &digest_info.digest,
+                        p,
+                    )
                     .await
                 {
                     Ok(Some(info)) => info.created_at.map(crate::registry::format_display_version),
