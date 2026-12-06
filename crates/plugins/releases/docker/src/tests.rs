@@ -2212,6 +2212,98 @@ async fn discover_software_falls_back_to_index_digest_when_platform_registry_fai
     );
 }
 
+/// Software Discovery must write the installed platform
+/// manifest (resolved from the local index digest) and its created_at, not
+/// the manifest the moved tag points at.
+#[tokio::test]
+async fn digest_pinned_discovery_reports_installed_platform_digest_when_tag_moved() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        containers: vec![LocalContainerInfo {
+            image: "nodered/node-red:latest".to_string(),
+            names: vec!["nodered".to_string()],
+            labels: Default::default(),
+        }],
+        ..Default::default()
+    });
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        DockerConfig::default(),
+        mock_executor(),
+        mock_docker,
+        moved_tag_registry(),
+    )
+    .unwrap();
+
+    let discoveries = plugin.discover_software().await.unwrap();
+
+    assert_eq!(discoveries.len(), 1);
+    assert_eq!(discoveries[0].installed_version, pinned_platform_a());
+    assert_eq!(
+        discoveries[0].installed_display_version.as_deref(),
+        Some("2026-07-27T10:00:00Z")
+    );
+    assert_eq!(
+        discoveries[0].targets[0].config_override,
+        Some(serde_json::json!({"platform": "linux/amd64"}))
+    );
+}
+
+/// With no os/arch metadata (no platform), Software
+/// Discovery keeps the local index digest as installed_version and takes the display
+/// date from the installed manifest, not from the moved tag.
+#[tokio::test]
+async fn digest_pinned_discovery_display_follows_local_index_without_platform() {
+    use crate::registry::{ManifestInfo, MockRegistryClient};
+
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(
+        pinned_index_a(),
+        ManifestInfo {
+            digest: pinned_index_a(),
+            created_at: Some(time::macros::datetime!(2026-07-27 10:00:00 UTC)),
+        },
+    );
+    by_reference.insert(
+        "latest".to_string(),
+        ManifestInfo {
+            digest: format!("sha256:9f8e7d6c5b4a{}", "4".repeat(52)),
+            created_at: Some(time::macros::datetime!(2026-09-01 22:39:32 UTC)),
+        },
+    );
+    let mock_registry = Arc::new(MockRegistryClient {
+        manifest_info_by_reference: by_reference,
+        ..Default::default()
+    });
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        containers: vec![LocalContainerInfo {
+            image: "nodered/node-red:latest".to_string(),
+            names: vec!["nodered".to_string()],
+            labels: Default::default(),
+        }],
+        ..Default::default()
+    });
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        DockerConfig::default(),
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let discoveries = plugin.discover_software().await.unwrap();
+
+    assert_eq!(discoveries.len(), 1);
+    assert_eq!(discoveries[0].installed_version, pinned_index_a());
+    assert_eq!(
+        discoveries[0].installed_display_version.as_deref(),
+        Some("2026-07-27T10:00:00Z")
+    );
+    assert_eq!(discoveries[0].targets[0].config_override, None);
+}
+
 #[test]
 fn docker_interactions_are_all_plugin_handled() {
     use uptrakit_plugin_infrastructure_core::InteractionDeliveryKind;

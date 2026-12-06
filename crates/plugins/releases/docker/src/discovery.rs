@@ -44,16 +44,21 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
 
         // Cache for (resolved_installed_version, display_version) per unique image ref.
         //
+        // Every registry lookup uses the local image's index digest (`RepoDigests[0]`)
+        // as the manifest reference, never the tag: the tag can point at a newer
+        // upstream build than the one on the host.
+        //
         // When a platform is auto-detected from the local image's os/arch fields,
-        // `resolved_installed_version` is the platform-specific manifest digest returned
-        // by `get_platform_manifest_digest`.  This keeps `installed_version` in the same
-        // digest namespace as what `fetch_releases` and `detect_version` produce when
-        // `config_override = {"platform": "…"}` is set, preventing the perpetual
-        // false "update available" caused by comparing an image-index digest against a
-        // platform-specific digest.
+        // `resolved_installed_version` is the platform-specific manifest digest inside
+        // the installed index. This keeps `installed_version` in the same digest
+        // namespace as `fetch_releases` and `detect_version` with
+        // `config_override = {"platform": "…"}`.
         //
         // Falls back to the image-index digest from `RepoDigests` if the registry call
-        // fails; `detect_version` will correct it on the next scheduled run.
+        // fails. The next `detect_version` run that does not fail writes its own result
+        // (on a registry 404 that result is the same index digest). Software Discovery
+        // never overwrites a stored installed_version on an active link (ADR-0037), so
+        // the fallback affects only new, reactivated or NULL-version links.
         let mut per_image_cache: HashMap<String, (String, Option<String>)> = HashMap::new();
 
         let mut discoveries = Vec::new();
@@ -156,10 +161,11 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
             );
             let config_override = platform.as_deref().map(|p| json!({"platform": p}));
 
-            // Fetch from the registry (fault-tolerant: errors fall back to the
-            // image-index digest).  The cache key is `ir.full_ref`; all containers
-            // sharing the same image ref also share the same platform and therefore
-            // the same resolved installed_version and display_version.
+            // Resolve from the registry by the local index digest (fault-tolerant:
+            // errors fall back to the image-index digest). The cache key is
+            // `ir.full_ref`; all containers sharing the same image ref also share the
+            // same digest and platform, and therefore the same resolved
+            // installed_version and display_version.
             let (resolved_installed_version, display_version) = match per_image_cache
                 .entry(ir.full_ref.clone())
             {
@@ -168,7 +174,12 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
                     let (resolved_digest, dv) = if let Some(ref p) = platform {
                         match self
                             .registry_client
-                            .get_platform_manifest_digest(&ir.registry, &ir.repository, &ir.tag, p)
+                            .get_platform_manifest_digest(
+                                &ir.registry,
+                                &ir.repository,
+                                &digest_info.digest,
+                                p,
+                            )
                             .await
                         {
                             Ok(Some(info)) => (
@@ -188,7 +199,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
                     } else {
                         match self
                             .registry_client
-                            .get_manifest_info(&ir.registry, &ir.repository, &ir.tag)
+                            .get_manifest_info(&ir.registry, &ir.repository, &digest_info.digest)
                             .await
                         {
                             Ok(info) => (
