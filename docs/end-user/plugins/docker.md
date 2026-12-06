@@ -106,6 +106,7 @@ The installed display version is empty in these cases:
   local image has no operating system or architecture data.
 - The registry lookup of the installed manifest fails.
 - The registry no longer stores the installed manifest.
+- The installed manifest carries no creation date.
 
 Without `platform`, the available display version of a multi-arch image is
 empty, because an image index carries no creation date.

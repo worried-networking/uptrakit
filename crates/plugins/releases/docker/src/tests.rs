@@ -2296,6 +2296,107 @@ async fn discover_software_falls_back_to_index_digest_when_platform_registry_fai
     );
 }
 
+/// Software Discovery detects a platform, but the installed image index lists
+/// no manifest for it (the lookup answers `Ok(None)`): discovery reports the
+/// image-index digest with no display version. The plugin logs a warning that
+/// names the installed index digest.
+#[tracing_test::traced_test]
+#[tokio::test]
+async fn platform_fallback_discovery_reports_index_digest_when_index_lists_no_platform() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        containers: vec![LocalContainerInfo {
+            image: "nodered/node-red:latest".to_string(),
+            names: vec!["nodered".to_string()],
+            labels: Default::default(),
+        }],
+        ..Default::default()
+    });
+    // The platform lookup answers `Ok(None)` for every reference.
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_result: None,
+        ..Default::default()
+    });
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        DockerConfig::default(),
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let discoveries = plugin.discover_software().await.unwrap();
+
+    assert_eq!(discoveries.len(), 1);
+    assert_eq!(discoveries[0].installed_version, pinned_index_a());
+    assert!(discoveries[0].installed_display_version.is_none());
+    assert_eq!(
+        discoveries[0].targets[0].config_override,
+        Some(serde_json::json!({"platform": "linux/amd64"}))
+    );
+    let index_a = pinned_index_a();
+    logs_assert(|lines: &[&str]| {
+        if lines.iter().any(|line| {
+            line.contains("WARN")
+                && line.contains("lists no manifest for the platform")
+                && line.contains(&index_a)
+        }) {
+            Ok(())
+        } else {
+            Err("no WARN line names the index that lists no platform manifest".to_owned())
+        }
+    });
+}
+
+/// Software Discovery detects a platform, but the platform lookup fails:
+/// the plugin logs a warning with the installed index digest and the error.
+#[tracing_test::traced_test]
+#[tokio::test]
+async fn platform_fallback_discovery_logs_lookup_failure_with_index_digest() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        containers: vec![LocalContainerInfo {
+            image: "nodered/node-red:latest".to_string(),
+            names: vec!["nodered".to_string()],
+            labels: Default::default(),
+        }],
+        ..Default::default()
+    });
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_should_fail: true,
+        ..Default::default()
+    });
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        DockerConfig::default(),
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let discoveries = plugin.discover_software().await.unwrap();
+
+    assert_eq!(discoveries.len(), 1);
+    assert_eq!(discoveries[0].installed_version, pinned_index_a());
+    let index_a = pinned_index_a();
+    logs_assert(|lines: &[&str]| {
+        if lines.iter().any(|line| {
+            line.contains("WARN")
+                && line.contains("platform manifest lookup failed")
+                && line.contains(&index_a)
+                && line.contains("error=")
+        }) {
+            Ok(())
+        } else {
+            Err("no WARN line names the failed platform lookup and its error".to_owned())
+        }
+    });
+}
+
 /// Software Discovery must write the installed platform
 /// manifest (resolved from the local index digest) and its created_at, not
 /// the manifest the moved tag points at.

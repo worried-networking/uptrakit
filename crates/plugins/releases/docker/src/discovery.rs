@@ -193,7 +193,8 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
                                     digest = %digest_info.digest,
                                     platform = %p,
                                     "installed image index lists no manifest for the platform \
-                                     during discovery; falling back to the image-index digest"
+                                     during Software Discovery; falling back to the image-index \
+                                     digest"
                                 );
                                 (digest_info.digest.clone(), None)
                             }
@@ -203,7 +204,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
                                     digest = %digest_info.digest,
                                     platform = %p,
                                     error = %e,
-                                    "platform manifest lookup failed during discovery; \
+                                    "platform manifest lookup failed during Software Discovery; \
                                      falling back to the image-index digest"
                                 );
                                 (digest_info.digest.clone(), None)

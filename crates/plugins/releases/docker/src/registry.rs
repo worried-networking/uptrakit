@@ -849,12 +849,18 @@ mod tests {
 
     #[test]
     fn is_valid_manifest_reference_accepts_tags_and_digests() {
+        // A tag has at most 128 characters.
+        let max_tag = "a".repeat(128);
         for reference in [
             "latest",
             "1.25.3-alpine",
             "_internal",
+            max_tag.as_str(),
             "sha256:6cb1b27fa5a8e2b4c1d0f9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8",
             "sha512+b64u.v1:abc_DEF-123=",
+            // An algorithm component can also follow `_` or `-`.
+            "multi_hash:abc",
+            "sha-256:abc",
         ] {
             assert!(is_valid_manifest_reference(reference), "{reference}");
         }

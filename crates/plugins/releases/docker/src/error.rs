@@ -5,6 +5,7 @@ use uptrakit_shared_macros::impl_report_conversion;
 
 /// Errors specific to the Docker plugin.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum DockerError {
     #[error("HTTP request failed: {0}")]
     Request(String),
