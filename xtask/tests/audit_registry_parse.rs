@@ -12,7 +12,12 @@ fn registry_load_finds_known_actions() {
         .get("plugin_config.update")
         .expect("plugin_config.update");
     assert_eq!(pcu.kind, registry::Kind::Stateful);
-    // Total should be 148 actions (147 + 1 new variant: access.denied,
-    // added for the M1.6b deny-audit Event funnel).
-    assert_eq!(reg.actions.len(), 148);
+    let fill = reg
+        .actions
+        .get("host_software_item_plugin.config_fill")
+        .expect("host_software_item_plugin.config_fill");
+    assert_eq!(fill.kind, registry::Kind::Event);
+    // Total should be 149 actions (148 + 1 new variant:
+    // host_software_item_plugin.config_fill, the Software Discovery override-fill Event).
+    assert_eq!(reg.actions.len(), 149);
 }
