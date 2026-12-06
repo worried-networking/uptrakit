@@ -1,4 +1,4 @@
-# 48. Software Discovery never overwrites host software item plugin config
+# 0048 — Software Discovery never overwrites host software item plugin config
 
 Date: 2026-12-06
 
@@ -14,10 +14,11 @@ Accepted
   RouterOS `channel` and the Docker `platform`.
 - Operators edit it by hand.
 
-Software Discovery runs every 6 hours. Without a rule, each pass could overwrite manual tuning.
+Software Discovery runs every 6 hours and on events. Without a rule, each pass could overwrite manual tuning.
 
 [ADR-0037](0037-discovery-never-overwrites-detected-versions-of-active-items.md) already set one such contract. Software Discovery keeps a
-non-NULL `installed_version` on a `host_software_item` link. Role-row config needs the same kind of contract.
+non-NULL `installed_version` on an active `host_software_item` link.
+Link-level reactivation still writes. Role-row config needs the same kind of contract.
 
 Rows created before override synthesis existed hold a NULL config.
 
@@ -44,15 +45,16 @@ There is no backfill migration. Existing NULL rows are filled on the next Softwa
 
 ## Consequences
 
-Manual overrides and manual role-assignment deletions survive the 6-hour Software Discovery loop.
+Manual overrides and manual role-assignment deletions survive every Software Discovery pass, periodic or event-driven.
 
 Removing a key from a stored override opts that key out of Software Discovery proposals for good. This holds only while the stored override stays
 a non-NULL object. If the Operator clears the override, it is NULL again and the next pass fills it. The edit form saves an empty set of fields
 as NULL. To opt out of a single-key override, store `{}`, either in the edit form's JSON view or through
 `PUT /api/v1/software-items/{id}/hosts/{host_id}`.
 
-Conflict notifications fire again on every Software Discovery pass while the disagreement lasts. Each role row raises one per conflicting key. A
-`plugin_type` mismatch counts as one conflict. This is accepted. The notifications are fire-and-forget and keep no dedup state.
+Conflict notifications fire again on every Software Discovery pass, periodic or event-driven, while the
+disagreement lasts. Each role row raises one per conflicting key. A `plugin_type` mismatch
+counts as one conflict. This is accepted. The notifications are fire-and-forget and keep no dedup state.
 
 A value set by an earlier Software Discovery pass also wins. A stale value, for example a RouterOS `channel` after the host changed channel,
 raises a conflict on every pass until an Operator clears or updates it.
@@ -60,7 +62,7 @@ raises a conflict on every pass until an Operator clears or updates it.
 Fill and conflict detection run only when Software Discovery proposes a non-empty override object.
 
 The fill matches on `(host_software_item_id, role, ordinal, plugin_type)`, not on `plugin_config_id`. A role the Operator re-pointed to another
-profile of the same plugin type still receives a fill while its `config` is NULL. See section 4 of
+profile of the same plugin type still receives a fill while its `config` is NULL. See the fill WHERE clause in section 4 of
 `docs/superpowers/specs/2026-08-19-tag-series-version-handling-design.md`.
 
 The fill path and the insert path share one sensitive-key sanitizer, so notification and audit payloads stay non-sensitive.
