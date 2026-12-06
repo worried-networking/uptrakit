@@ -473,8 +473,10 @@ This applies to an already-tracked link, and to a Phase 2/3 role insert that col
 
    The per-key opt-out works only while the stored override stays a non-NULL object.
    Clearing the override stores NULL, and the next Software Discovery pass fills it again.
-   This includes removing the only key of an override in the edit form, because the form saves an empty override as NULL.
-   To opt out of a single-key override, store an empty object `{}` through `PUT /api/v1/software-items/{id}/hosts/{host_id}`.
+   This includes removing the only key of an override in the edit form's field mode, because that mode saves an empty override as NULL.
+   To opt out of a single-key override, store an empty object `{}`.
+   Enter `{}` in the JSON view of the edit form, or call `PUT /api/v1/software-items/{id}/hosts/{host_id}`.
+   Empty text in the JSON view still saves NULL.
 
 3. **Surfacing** — the queries return the conflicts to the web-api WebSocket handler.
    The handler logs a warning and dispatches one `discovery_override_conflict` notification event per conflict (fire-and-forget).
