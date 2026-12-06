@@ -1982,6 +1982,55 @@ async fn digest_pinned_detect_errors_when_digest_and_tag_return_404() {
     assert!(results[0].installed_version.is_none());
 }
 
+/// 4g. Platform configured, the registry answers 404 for the installed index
+/// digest, and the tracked tag resolves to an index that does not list the
+/// platform (`Ok(None)`): detect returns `Err` and batch_detect records an
+/// error, never the local index digest. Only a tag lookup that returns a
+/// platform manifest confirms the 404 rule.
+#[tokio::test]
+async fn digest_pinned_detect_errors_when_digest_404_and_tag_lacks_platform() {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let mut not_found = std::collections::HashSet::new();
+    not_found.insert(pinned_index_a());
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_not_found_references: not_found,
+        platform_digest_by_reference: std::collections::HashMap::new(),
+        // The tag lookup answers `Ok(None)`: the index lists no such platform.
+        platform_digest_result: None,
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    let plugin = DockerPlugin::new_for_test_with_registry(
+        config,
+        mock_executor(),
+        mock_docker,
+        mock_registry,
+    )
+    .unwrap();
+
+    let result = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await;
+    assert!(
+        result.is_err(),
+        "a 404 for the installed index with a tag lacking the platform must keep Err"
+    );
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_some());
+    assert!(results[0].installed_version.is_none());
+}
+
 /// 4f. Platform configured, the digest-pinned lookup fails with a non-404
 /// error while the tracked tag still resolves: detect returns `Err` and
 /// batch_detect records an error, never the local index digest. Only a 404
