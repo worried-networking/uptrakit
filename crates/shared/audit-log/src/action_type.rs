@@ -310,8 +310,8 @@ impl AuditActionType {
     // name mirroring the `Stateful` DEACTIVATE counterpart.
     pub const HOST_SOFTWARE_ITEM_REACTIVATE: RegisteredAuditAction =
         RegisteredAuditAction::new("host_software_item.reactivate", AuditActionKind::Event);
-    /// Autodiscovery filled a NULL `host_software_item_plugins.config` with
-    /// a discovery-proposed override on an existing role row.
+    /// Software Discovery filled a NULL `host_software_item_plugins.config`
+    /// with its proposed override on an existing role row.
     ///
     /// Event (not Stateful): emitted from the discovery write path after a
     /// standalone conditional UPDATE; there is no surrounding transaction to

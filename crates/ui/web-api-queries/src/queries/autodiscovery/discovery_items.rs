@@ -21,12 +21,13 @@ use uuid::Uuid;
 
 use crate::queries::software_items::SoftwareItemView;
 
-/// One discovery-proposed override value that conflicted with a stored
+/// One Software Discovery override value that conflicted with a stored
 /// `host_software_item_plugins` row (config key or plugin type). The stored
-/// value can be operator-set or set by an earlier discovery pass (spec D8).
+/// value can be operator-set or set by an earlier Software Discovery pass
+/// (spec D8).
 ///
-/// The stored value always wins (never-overwrite, spec D8/ADR family of
-/// ADR-0037); conflicts are returned to the caller for logging and
+/// The stored value always wins (never-overwrite, spec D8 and ADR-0048);
+/// conflicts are returned to the caller for logging and
 /// notification. Values are non-sensitive by construction: proposed values
 /// pass through [`sanitize_config_override`] before comparison and stored
 /// values were sanitized at their own write time.
@@ -102,7 +103,7 @@ fn emit_discovery_audit_event<V: AuditView>(
         .build()
     {
         Ok(entry) => audit.emit_event(entry),
-        Err(err) => tracing::warn!(error = %err, "dropping invalid discovery audit entry"),
+        Err(err) => tracing::warn!(error = %err, "dropping invalid Software Discovery audit entry"),
     }
 }
 
@@ -3691,9 +3692,8 @@ mod tests {
     /// A fill-if-NULL write emits a `host_software_item_plugin.config_fill`
     /// Event that targets the filled row, and a no-op Software Discovery
     /// re-run (stored value already equal, UPDATE affects 0 rows) emits none.
-    /// (The view has
-    /// no config field and `emit_discovery_audit_event` attaches only the
-    /// target, so config values cannot reach the row by construction.)
+    /// The view has no config field and `emit_discovery_audit_event` attaches
+    /// only the target, so config values cannot reach the audit row.
     #[tokio::test]
     async fn fill_emits_config_fill_audit_targeting_filled_row() {
         let db = setup_db().await;

@@ -81,7 +81,7 @@ fn log_override_conflicts(conflicts: &[DiscoveryOverrideConflict]) {
             key = %conflict.key,
             proposed = %conflict.proposed_value,
             stored = %conflict.stored_value,
-            "discovery override conflicts with stored plugin config; keeping stored value"
+            "Software Discovery override conflicts with stored plugin config; keeping stored value"
         );
     }
 }

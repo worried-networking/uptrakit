@@ -1274,6 +1274,195 @@ mod tests {
         }
     }
 
+    /// Fill and conflict detection key on the link (`host_software_item_id`),
+    /// never on role and plugin type alone: a second host tracking the same
+    /// software item keeps its own role-row configs, and its stored value
+    /// never reads as a conflict for the first host.
+    #[tokio::test]
+    async fn fill_and_conflict_stay_scoped_to_their_link() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_a = Uuid::now_v7();
+        let host_b = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_a, tenant_id).await;
+        insert_host(&db, host_b, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let run =
+            |host_id: Uuid, fetch: Option<serde_json::Value>, shell: Option<serde_json::Value>| {
+                let db = &db;
+                let ops = &ops;
+                async move {
+                    let payload = DiscoveryResultsPayload {
+                        host_machine_id: host_id.to_string(),
+                        results: vec![phs_result_with_two_targets_and_overrides(
+                            "myapp", "MyApp", "1.2.3", "owner", "repo", fetch, shell,
+                        )],
+                    };
+                    process_discovery_results(
+                        db,
+                        &test_emitter(),
+                        agent_id,
+                        tenant_id,
+                        host_id,
+                        ops,
+                        payload,
+                    )
+                    .await
+                    .expect("discovery pass must succeed")
+                }
+            };
+
+        // Host B first, so its rows precede host A's rows in the table.
+        // Host B: fetch row stores "b-v", both shell rows stay NULL.
+        run(host_b, Some(serde_json::json!({"tag_prefix": "b-v"})), None).await;
+        // Host A: every role row NULL.
+        run(host_a, None, None).await;
+
+        // Host A fills its own NULL rows only.
+        let conflicts = run(
+            host_a,
+            Some(serde_json::json!({"tag_prefix": "a-v"})),
+            Some(serde_json::json!({"version_strip_prefix": "a-v"})),
+        )
+        .await;
+        assert!(conflicts.is_empty(), "fill pass: {conflicts:?}");
+
+        // Same proposal again: host A's rows hold equal values, so there is
+        // no conflict, whatever host B stores.
+        let conflicts = run(
+            host_a,
+            Some(serde_json::json!({"tag_prefix": "a-v"})),
+            Some(serde_json::json!({"version_strip_prefix": "a-v"})),
+        )
+        .await;
+        assert!(conflicts.is_empty(), "no-op pass: {conflicts:?}");
+
+        let rows_of = |host_id: Uuid| {
+            HostSoftwareItemPlugin::find()
+                .filter(host_software_item_plugin::Column::HostId.eq(host_id))
+                .all(&db)
+        };
+        let a_rows = rows_of(host_a).await.expect("load host A rows");
+        assert_eq!(a_rows.len(), 3);
+        for row in &a_rows {
+            let expected = if row.role == "fetch_releases" {
+                serde_json::json!({"tag_prefix": "a-v"})
+            } else {
+                serde_json::json!({"version_strip_prefix": "a-v"})
+            };
+            assert_eq!(row.config, Some(expected), "host A role {}", row.role);
+        }
+        let b_rows = rows_of(host_b).await.expect("load host B rows");
+        assert_eq!(b_rows.len(), 3);
+        for row in &b_rows {
+            let expected =
+                (row.role == "fetch_releases").then(|| serde_json::json!({"tag_prefix": "b-v"}));
+            assert_eq!(row.config, expected, "host B role {}", row.role);
+        }
+    }
+
+    /// The fill targets the discovery-owned `ordinal = 0` row only: an
+    /// operator-added `ordinal = 1` row with the same role and plugin type
+    /// keeps its NULL config.
+    #[tokio::test]
+    async fn fill_leaves_higher_ordinal_role_row_untouched() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        let fetch_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("fetch_releases"))
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        let extra_id = Uuid::now_v7();
+        host_software_item_plugin::ActiveModel {
+            id: Set(extra_id),
+            host_id: Set(fetch_row.host_id),
+            software_item_id: Set(fetch_row.software_item_id),
+            host_software_item_id: Set(fetch_row.host_software_item_id),
+            plugin_config_id: Set(fetch_row.plugin_config_id),
+            plugin_type: Set(fetch_row.plugin_type.clone()),
+            role: Set(fetch_row.role.clone()),
+            ordinal: Set(1),
+            package_identifier: Set(fetch_row.package_identifier.clone()),
+            config: Set(None),
+            execution_site: Set(fetch_row.execution_site.clone()),
+            created_at: Set(fetch_row.created_at),
+            updated_at: Set(fetch_row.updated_at),
+        }
+        .insert(&db)
+        .await
+        .expect("insert ordinal 1 row");
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "fill-v"})),
+                None,
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+
+        let filled = HostSoftwareItemPlugin::find_by_id(fetch_row.id)
+            .one(&db)
+            .await
+            .expect("reload ordinal 0 row")
+            .expect("ordinal 0 row must exist");
+        assert_eq!(
+            filled.config,
+            Some(serde_json::json!({"tag_prefix": "fill-v"}))
+        );
+        let extra = HostSoftwareItemPlugin::find_by_id(extra_id)
+            .one(&db)
+            .await
+            .expect("reload ordinal 1 row")
+            .expect("ordinal 1 row must exist");
+        assert_eq!(extra.config, None, "ordinal 1 row must stay NULL");
+    }
+
     /// Equal stored values and proposed keys missing from the stored object
     /// are both silent (opt-out), and an empty proposed object neither
     /// fills nor conflicts.

@@ -70,9 +70,9 @@ pub enum NotificationEventDetails {
         update_history_id: Uuid,
         hint: Option<String>,
     },
-    /// Discovery proposed a config override that conflicts with a stored
-    /// `host_software_item_plugins` value (operator-set or set by an earlier
-    /// discovery pass); the stored value was kept.
+    /// Software Discovery proposed a config override that conflicts with a
+    /// stored `host_software_item_plugins` value (operator-set or set by an
+    /// earlier Software Discovery pass); the stored value was kept.
     DiscoveryOverrideConflict {
         /// Plugin role of the conflicting row (e.g. `fetch_releases`).
         role: String,
