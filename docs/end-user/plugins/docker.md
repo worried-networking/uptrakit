@@ -44,14 +44,48 @@ only letters, digits, `_`, `.`, and `-`. Maximum 253 characters.
 
 ## How Version Tracking Works
 
-The plugin fetches the `Docker-Content-Digest` manifest header from the OCI registry using an
-authenticated `HEAD` request. This digest (`sha256:…`) is used as the "version" — so an update
-is available whenever the remote digest differs from the locally installed image digest, even if
-the tag name (e.g. `latest`) has not changed.
+The plugin reads image manifests from the OCI registry (`GET /v2/<repository>/manifests/<reference>`) and uses the
+`Docker-Content-Digest` response header (`sha256:…`) as the version. An update is available when the latest digest
+differs from the installed digest, even if the tag name (e.g. `latest`) has not changed.
 
-- **Installed version** — read from the local Docker daemon via `inspect_image` → `RepoDigests`.
-  If the image is not present locally, no installed version is reported.
-- **Available version** — the manifest digest fetched from the registry.
+- **Available version** — the manifest digest that the tracked tag points to in the registry now.
+- **Installed version** — the digest of the image on the host. The plugin reads it from the local Docker daemon via
+  `inspect_image` → `RepoDigests`. If the image is not present locally, no installed version is reported.
+
+### Platform-specific digests
+
+When `platform` is set (e.g. `linux/amd64`), both versions are the digest of the platform-specific manifest inside a
+multi-arch image index. An update published only for a different architecture is therefore not reported for this
+host.
+
+- **Available version** — the registry resolves the tracked tag to its image index, and the plugin selects the
+  manifest for the configured platform.
+- **Installed version** — the plugin resolves the image index by the digest from the local `RepoDigests`, not by the
+  tag, and selects the manifest for the configured platform. A digest reference never changes, so the installed
+  version names the image that the local tag points to on the host, even after the registry tag has moved to a
+  newer build.
+
+Autodiscovery sets `platform` automatically from the operating system and architecture of the local image.
+
+If the registry no longer stores the installed image index while `platform` is set (the registry
+answers 404 for the installed digest and the tag still resolves, for example after a cleanup policy deleted old
+images), version detection reports the image-index digest. That digest differs from the available version, so the item shows an update. On any
+other registry failure while `platform` is set (for example, the registry is unreachable), version detection
+fails and keeps the last known installed version. The plugin logs a warning on the host that runs the detection.
+
+Autodiscovery reports the image-index digest on any registry failure. Autodiscovery does not overwrite the installed
+version of a container that is already tracked, so this affects only a container that autodiscovery adds or adds again.
+The next successful version detection then sets the installed version.
+
+### Display version
+
+Each version also has a display version: the creation date (`created_at`) of its manifest, in the form
+`YYYY-MM-DDTHH:MM:SSZ`. The installed display version comes from the manifest that the local image digest names, so
+it is the build date of the image on the host, not the publish date of the newest build. The installed display
+version can be empty when the plugin cannot select a platform manifest (no `platform` set and no operating system or
+architecture data on the local image), when the registry lookup of the installed manifest fails, or when the registry
+no longer stores it. Without `platform`, the available display version of a multi-arch image is empty, because an
+image index carries no creation date.
 
 ## After Pulling: Container Recreation
 
@@ -73,6 +107,7 @@ is **skipped** in favour of those mechanisms.
 ```json
 {
   "tracked_tag": "latest",
+  "platform": null,
   "auth": null,
   "docker_host": null,
   "container_runtime": "auto",
@@ -85,18 +120,19 @@ is **skipped** in favour of those mechanisms.
 }
 ```
 
-| Field                    | Type                                 | Required | Default                       | Description                                                                           |
-| ------------------------ | ------------------------------------ | -------- | ----------------------------- | ------------------------------------------------------------------------------------- |
-| `tracked_tag`            | String \| `null`                     | No       | tag from `package_identifier` | Override the tag to track (e.g. `"stable"`)                                           |
-| `auth`                   | `DockerAuth` \| `null`               | No       | `null`                        | Registry authentication credentials                                                   |
-| `docker_host`            | String \| `null`                     | No       | `null`                        | Docker daemon endpoint override (see [Remote Docker via SSH](#remote-docker-via-ssh)) |
-| `container_runtime`      | `"auto"` \| `"docker"` \| `"podman"` | No       | `"auto"`                      | Runtime for SSH `dial-stdio` tunnelling; `auto` probes Docker then Podman             |
-| `tls`                    | `DockerTlsConfig` \| `null`          | No       | `null`                        | TLS certificates for encrypted TCP daemon connections                                 |
-| `include_labels`         | `{String: String}`                   | No       | `{}`                          | Include only containers with ALL specified labels                                     |
-| `exclude_labels`         | `{String: String}`                   | No       | `{}`                          | Exclude containers matching ANY specified label                                       |
-| `use_system_credentials` | Boolean                              | No       | `false`                       | Read registry credentials from `~/.docker/config.json`                                |
-| `compose_restart`        | `ComposeRestartConfig` \| `null`     | No       | `null`                        | Run `docker compose up` after pulling instead of auto-recreating containers           |
-| `post_pull_command`      | String \| `null`                     | No       | `null`                        | Custom shell command to run after pulling (disables auto-recreate)                    |
+| Field                    | Type                                 | Required | Default                       | Description                                                                                                                                                        |
+| ------------------------ | ------------------------------------ | -------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tracked_tag`            | String \| `null`                     | No       | tag from `package_identifier` | Override the tag to track (e.g. `"stable"`)                                                                                                                        |
+| `platform`               | String \| `null`                     | No       | `null` (set by autodiscovery) | Platform manifest to track in a multi-arch image (`os/arch` or `os/arch/variant`, e.g. `linux/amd64`); see [Platform-specific digests](#platform-specific-digests) |
+| `auth`                   | `DockerAuth` \| `null`               | No       | `null`                        | Registry authentication credentials                                                                                                                                |
+| `docker_host`            | String \| `null`                     | No       | `null`                        | Docker daemon endpoint override (see [Remote Docker via SSH](#remote-docker-via-ssh))                                                                              |
+| `container_runtime`      | `"auto"` \| `"docker"` \| `"podman"` | No       | `"auto"`                      | Runtime for SSH `dial-stdio` tunnelling; `auto` probes Docker then Podman                                                                                          |
+| `tls`                    | `DockerTlsConfig` \| `null`          | No       | `null`                        | TLS certificates for encrypted TCP daemon connections                                                                                                              |
+| `include_labels`         | `{String: String}`                   | No       | `{}`                          | Include only containers with ALL specified labels                                                                                                                  |
+| `exclude_labels`         | `{String: String}`                   | No       | `{}`                          | Exclude containers matching ANY specified label                                                                                                                    |
+| `use_system_credentials` | Boolean                              | No       | `false`                       | Read registry credentials from `~/.docker/config.json`                                                                                                             |
+| `compose_restart`        | `ComposeRestartConfig` \| `null`     | No       | `null`                        | Run `docker compose up` after pulling instead of auto-recreating containers                                                                                        |
+| `post_pull_command`      | String \| `null`                     | No       | `null`                        | Custom shell command to run after pulling (disables auto-recreate)                                                                                                 |
 
 An empty config object `{}` is valid. No field is required.
 
@@ -325,6 +361,9 @@ qualifier in the `host_software_item.qualifier` field, not in the plugin config.
 `installed_version` is set to the SHA-256 digest of the locally installed image. The same digest
 is reported for all containers that share an image — version differences only appear when one
 container has been updated (and thus holds a different image locally) while another has not.
+
+When the local image carries operating system and architecture data, autodiscovery sets `platform`, and
+`installed_version` is the platform-specific manifest digest; see [Platform-specific digests](#platform-specific-digests).
 
 Version check results and fetch-releases updates apply to **all** `host_software_item` rows for
 a given `(host_id, software_item_id)` pair — i.e. all containers using the same image on the
