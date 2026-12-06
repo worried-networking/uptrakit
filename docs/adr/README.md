@@ -48,3 +48,4 @@
 - [0045 — Explicit MCP OAuth opt-in and canonical OIDC redirect pinning](0045-explicit-mcp-oauth-opt-in-and-canonical-oidc-redirect-pinning.md)
 - [0046 — Agent-side guard for fire-and-forget operation overlap](0046-agent-side-guard-for-fire-and-forget-operation-overlap.md)
 - [0047 — Typed redirect policy for outbound HTTP clients](0047-typed-redirect-policy-for-outbound-http-clients.md)
+- [48. Software Discovery never overwrites host software item plugin config](0048-software-discovery-never-overwrites-host-software-item-plugin-config.md)
