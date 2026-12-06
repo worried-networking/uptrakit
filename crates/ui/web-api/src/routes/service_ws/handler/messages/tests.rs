@@ -2856,6 +2856,11 @@ async fn discovery_override_conflict_reaches_dispatcher_once_per_conflict() {
         .expect("discovery must create the host_software_item link");
     assert_eq!(event.tenant_id, tenant_id);
     assert_eq!(event.host_id, Some(host.id));
+    assert!(
+        host.hostname.starts_with("host-") && host.hostname.len() > "host-".len(),
+        "fixture hostname must be a known non-empty value"
+    );
+    assert_eq!(event.host_name.as_deref(), Some(host.hostname.as_str()));
     assert_eq!(event.software_item_id, Some(link.software_item_id));
     match &event.details {
         NotificationEventDetails::DiscoveryOverrideConflict {
@@ -2870,6 +2875,75 @@ async fn discovery_override_conflict_reaches_dispatcher_once_per_conflict() {
             assert_eq!(stored_value, "\"manual-v\"");
         }
         other => panic!("unexpected details: {other:?}"),
+    }
+}
+
+/// The conflicting pass arrives paginated with the conflict on a NON-final
+/// page: the event is dispatched once, at that page, not deferred or
+/// repeated at the final page.
+#[tokio::test]
+async fn discovery_override_conflict_on_non_final_page_dispatches_once() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_override_payload(&host.machine_id, "manual-v"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+
+    let report_id = Uuid::now_v7();
+    let p1 = ReportPagination {
+        report_id,
+        page: 1,
+        total_pages: 2,
+    };
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_override_payload(&host.machine_id, "auto-v"),
+        Some(&p1),
+        &mut report_tracker,
+    )
+    .await;
+
+    let mut conflicts = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if event.event_type() == NotificationEventType::DiscoveryOverrideConflict {
+            conflicts.push(event);
+        }
+    }
+    assert_eq!(
+        conflicts.len(),
+        1,
+        "conflict on a non-final page is dispatched at that page"
+    );
+
+    let p2 = ReportPagination {
+        report_id,
+        page: 2,
+        total_pages: 2,
+    };
+    let page2 = DiscoveryResultsPayload {
+        host_machine_id: host.machine_id.clone(),
+        results: vec![],
+    };
+    handle_discovery_results(&state, svc.id, page2, Some(&p2), &mut report_tracker).await;
+    while let Ok(event) = rx.try_recv() {
+        assert_ne!(
+            event.event_type(),
+            NotificationEventType::DiscoveryOverrideConflict,
+            "final page must not re-dispatch the conflict"
+        );
     }
 }
 

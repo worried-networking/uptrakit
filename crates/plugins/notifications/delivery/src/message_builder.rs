@@ -246,27 +246,52 @@ mod tests {
         let mut event = NotificationEvent::new(
             Uuid::nil(),
             NotificationEventDetails::DiscoveryOverrideConflict {
-                role: "fetch_releases".to_string(),
-                key: "tag_prefix".to_string(),
+                role: "fetch<i>releases".to_string(),
+                key: "tag<u>prefix".to_string(),
                 proposed_value: "\"<script>alert(1)</script>\"".to_string(),
-                stored_value: "\"safe-v\"".to_string(),
+                stored_value: "\"<b>kept</b>\"".to_string(),
             },
         );
-        event.host_name = Some("pve-1".to_string());
-        event.software_item_name = Some("MyApp".to_string());
+        event.host_name = Some("pve<em>1".to_string());
+        event.software_item_name = Some("My<s>App".to_string());
         let (title, body, body_html) = build_content(&event);
+
         assert!(title.contains("Discovery Override Conflict"));
-        assert!(body.contains("tag_prefix"));
-        assert!(
-            body.contains("<script>alert(1)</script>"),
-            "plain body stays raw"
-        );
-        assert!(
-            !body_html.contains("<script>"),
-            "body_html must escape values"
-        );
-        assert!(body_html.contains("&lt;script&gt;"));
-        assert!(body_html.contains("MyApp"));
+        assert!(title.contains("pve<em>1"), "title keeps the raw host label");
+
+        for raw in [
+            "fetch<i>releases",
+            "tag<u>prefix",
+            "\"<script>alert(1)</script>\"",
+            "\"<b>kept</b>\"",
+            "My<s>App",
+            "pve<em>1",
+        ] {
+            assert!(body.contains(raw), "plain body must keep {raw} raw");
+        }
+        assert!(body.contains("for My<s>App (role fetch<i>releases) on pve<em>1"));
+        assert!(body.contains("tag<u>prefix=\"<script>alert(1)</script>\""));
+        assert!(body.contains("tag<u>prefix=\"<b>kept</b>\""));
+
+        for escaped in [
+            "fetch&lt;i&gt;releases",
+            "tag&lt;u&gt;prefix",
+            "&lt;script&gt;alert(1)&lt;/script&gt;",
+            "&lt;b&gt;kept&lt;/b&gt;",
+            "My&lt;s&gt;App",
+            "pve&lt;em&gt;1",
+        ] {
+            assert!(
+                body_html.contains(escaped),
+                "body_html must contain {escaped}, got: {body_html}"
+            );
+        }
+        for raw_tag in ["<i>", "<u>", "<script>", "<s>", "<em>", "kept</b>"] {
+            assert!(
+                !body_html.contains(raw_tag),
+                "body_html must not contain raw {raw_tag}, got: {body_html}"
+            );
+        }
     }
 
     #[test]

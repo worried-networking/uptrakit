@@ -78,9 +78,11 @@ pub enum NotificationEventDetails {
         role: String,
         /// Conflicting config key, or the literal `plugin_type`.
         key: String,
-        /// JSON-encoded proposed value.
+        /// JSON-encoded proposed value; when `key` is the literal
+        /// `plugin_type`, the bare proposed plugin-type id instead.
         proposed_value: String,
-        /// JSON-encoded stored value that won.
+        /// JSON-encoded stored value that won; when `key` is the literal
+        /// `plugin_type`, the bare stored plugin-type id instead.
         stored_value: String,
     },
 }
