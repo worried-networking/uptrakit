@@ -39,7 +39,8 @@
 		ca_rotated: 'CA Rotated',
 		batch_update_completed: 'Batch Update Completed',
 		batch_update_partially_completed: 'Batch Update Partially Completed',
-		stdin_attention: 'Input Attention Required'
+		stdin_attention: 'Input Attention Required',
+		discovery_override_conflict: 'Discovery Override Conflict'
 	};
 
 	let rules: NotificationRuleResponse[] = $state([]);

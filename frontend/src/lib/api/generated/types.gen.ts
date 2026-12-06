@@ -1297,7 +1297,8 @@ export const NotificationEventType = {
     CA_ROTATED: 'ca_rotated',
     BATCH_UPDATE_COMPLETED: 'batch_update_completed',
     BATCH_UPDATE_PARTIALLY_COMPLETED: 'batch_update_partially_completed',
-    STDIN_ATTENTION: 'stdin_attention'
+    STDIN_ATTENTION: 'stdin_attention',
+    DISCOVERY_OVERRIDE_CONFLICT: 'discovery_override_conflict'
 } as const;
 
 export type NotificationEventType = typeof NotificationEventType[keyof typeof NotificationEventType];

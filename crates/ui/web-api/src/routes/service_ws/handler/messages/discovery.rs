@@ -39,6 +39,38 @@ async fn find_linked_host_by_machine_id(
     None
 }
 
+/// Build one `DiscoveryOverrideConflict` notification event per conflict.
+/// `host_name` is `None` when the host-name lookup failed or found no row;
+/// the events are still produced.
+#[must_use]
+pub(super) fn conflict_notification_events(
+    tenant_id: uuid::Uuid,
+    host_id: uuid::Uuid,
+    host_name: Option<String>,
+    conflicts: Vec<DiscoveryOverrideConflict>,
+) -> Vec<NotificationEvent> {
+    conflicts
+        .into_iter()
+        .map(|conflict| {
+            let mut event = NotificationEvent::new(
+                tenant_id,
+                NotificationEventDetails::DiscoveryOverrideConflict {
+                    role: conflict.role,
+                    key: conflict.key,
+                    proposed_value: conflict.proposed_value,
+                    stored_value: conflict.stored_value,
+                },
+            );
+            event.host_id = Some(host_id);
+            event.host_name = host_name.clone();
+            event.software_item_id = Some(conflict.software_item_id);
+            event.software_item_name = Some(conflict.software_item_name);
+            event.plugin_type = Some(conflict.plugin_type);
+            event
+        })
+        .collect()
+}
+
 /// Log one `warn!` per discovery override conflict (stored value wins).
 fn log_override_conflicts(conflicts: &[DiscoveryOverrideConflict]) {
     for conflict in conflicts {
@@ -124,6 +156,25 @@ async fn process_discovery_page_for_host(
     };
 
     log_override_conflicts(&conflicts);
+
+    if !conflicts.is_empty() {
+        let host_name = host::Entity::find_by_id(host_id)
+            .one(state.db())
+            .await
+            .inspect_err(|e| {
+                tracing::warn!(
+                    error = %e,
+                    %host_id,
+                    "host name lookup for conflict notifications failed"
+                );
+            })
+            .ok()
+            .flatten()
+            .map(|h| h.hostname.clone());
+        for event in conflict_notification_events(svc.tenant_id, host_id, host_name, conflicts) {
+            state.notification.notification_dispatcher.dispatch(event);
+        }
+    }
 
     // Fire software-item lifecycle plugins on newly discovered items that may
     // benefit from enrichment (e.g. icon assignment from Dashboard Icons).

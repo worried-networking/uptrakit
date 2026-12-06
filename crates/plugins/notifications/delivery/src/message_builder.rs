@@ -210,12 +210,64 @@ fn build_content(event: &NotificationEvent) -> (String, String, String) {
             );
             (title, body, body_html)
         }
+        NotificationEventDetails::DiscoveryOverrideConflict {
+            role,
+            key,
+            proposed_value,
+            stored_value,
+        } => {
+            let title = format!("Discovery Override Conflict on {host_label}");
+            let body = format!(
+                "Software Discovery proposed {key}={proposed_value} for {software_label} \
+                 (role {role}) on {host_label}, but the stored override holds \
+                 {key}={stored_value}. The stored value was kept."
+            );
+            let role_html = escape_html(role);
+            let key_html = escape_html(key);
+            let proposed_html = escape_html(proposed_value);
+            let stored_html = escape_html(stored_value);
+            let body_html = format!(
+                "Software Discovery proposed <code>{key_html}={proposed_html}</code> for \
+                 <b>{software_html}</b> (role {role_html}) on <b>{host_html}</b>, \
+                 but the stored override holds <code>{key_html}={stored_html}</code>. \
+                 The stored value was kept."
+            );
+            (title, body, body_html)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_override_conflict_content_escapes_values() {
+        let mut event = NotificationEvent::new(
+            Uuid::nil(),
+            NotificationEventDetails::DiscoveryOverrideConflict {
+                role: "fetch_releases".to_string(),
+                key: "tag_prefix".to_string(),
+                proposed_value: "\"<script>alert(1)</script>\"".to_string(),
+                stored_value: "\"safe-v\"".to_string(),
+            },
+        );
+        event.host_name = Some("pve-1".to_string());
+        event.software_item_name = Some("MyApp".to_string());
+        let (title, body, body_html) = build_content(&event);
+        assert!(title.contains("Discovery Override Conflict"));
+        assert!(body.contains("tag_prefix"));
+        assert!(
+            body.contains("<script>alert(1)</script>"),
+            "plain body stays raw"
+        );
+        assert!(
+            !body_html.contains("<script>"),
+            "body_html must escape values"
+        );
+        assert!(body_html.contains("&lt;script&gt;"));
+        assert!(body_html.contains("MyApp"));
+    }
 
     #[test]
     fn build_update_available_escapes_html_in_body_html() {

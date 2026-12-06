@@ -70,6 +70,19 @@ pub enum NotificationEventDetails {
         update_history_id: Uuid,
         hint: Option<String>,
     },
+    /// Discovery proposed a config override that conflicts with a stored
+    /// `host_software_item_plugins` value (operator-set or set by an earlier
+    /// discovery pass); the stored value was kept.
+    DiscoveryOverrideConflict {
+        /// Plugin role of the conflicting row (e.g. `fetch_releases`).
+        role: String,
+        /// Conflicting config key, or the literal `plugin_type`.
+        key: String,
+        /// JSON-encoded proposed value.
+        proposed_value: String,
+        /// JSON-encoded stored value that won.
+        stored_value: String,
+    },
 }
 
 /// Parameters for actionable notifications (only `UpdateAvailable`).
@@ -133,6 +146,9 @@ impl NotificationEvent {
             NotificationEventDetails::StdinAttention { .. } => {
                 NotificationEventType::StdinAttention
             }
+            NotificationEventDetails::DiscoveryOverrideConflict { .. } => {
+                NotificationEventType::DiscoveryOverrideConflict
+            }
         }
     }
 
@@ -157,6 +173,24 @@ impl NotificationEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_type_discovery_override_conflict() {
+        let event = NotificationEvent::new(
+            Uuid::nil(),
+            NotificationEventDetails::DiscoveryOverrideConflict {
+                role: "fetch_releases".to_string(),
+                key: "tag_prefix".to_string(),
+                proposed_value: "\"a\"".to_string(),
+                stored_value: "\"b\"".to_string(),
+            },
+        );
+        assert_eq!(
+            event.event_type(),
+            NotificationEventType::DiscoveryOverrideConflict
+        );
+        assert!(event.action_params().is_none());
+    }
 
     #[test]
     fn event_type_update_available() {

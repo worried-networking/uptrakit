@@ -5,7 +5,7 @@
 )]
 
 use super::CertIdentity;
-use super::discovery::enrich_discovered_items;
+use super::discovery::{conflict_notification_events, enrich_discovered_items};
 use super::version_check::{DisplayOverride, apply_version_update_to_db};
 use super::*;
 use crate::AppState;
@@ -2665,6 +2665,211 @@ async fn discovery_failed_within_page_precedence_emits_from_cold_success_last() 
     {
         let episodes = state.notification.discovery_failure_episodes.read();
         assert!(episodes.contains_key(&key2), "second episode must be open");
+    }
+}
+
+#[test]
+fn conflict_notification_events_maps_each_conflict_with_context() {
+    let tenant_id = Uuid::now_v7();
+    let host_id = Uuid::now_v7();
+    let item_a = Uuid::now_v7();
+    let item_b = Uuid::now_v7();
+    let conflict = |item: Uuid, name: &str, key: &str| {
+        crate::queries::autodiscovery::DiscoveryOverrideConflict {
+            software_item_id: item,
+            software_item_name: name.to_string(),
+            plugin_type: "github".to_string(),
+            role: "fetch_releases".to_string(),
+            key: key.to_string(),
+            proposed_value: "\"auto-v\"".to_string(),
+            stored_value: "\"manual-v\"".to_string(),
+        }
+    };
+    let events = conflict_notification_events(
+        tenant_id,
+        host_id,
+        Some("pve-01".to_string()),
+        vec![
+            conflict(item_a, "App A", "tag_prefix"),
+            conflict(item_b, "App B", "plugin_type"),
+        ],
+    );
+    assert_eq!(events.len(), 2, "one event per conflict");
+    for (event, item) in events.iter().zip([item_a, item_b]) {
+        assert_eq!(event.tenant_id, tenant_id);
+        assert_eq!(event.host_id, Some(host_id));
+        assert_eq!(event.host_name.as_deref(), Some("pve-01"));
+        assert_eq!(event.software_item_id, Some(item));
+        assert_eq!(event.plugin_type.as_deref(), Some("github"));
+        assert_eq!(
+            event.event_type(),
+            NotificationEventType::DiscoveryOverrideConflict
+        );
+    }
+    assert_eq!(events[1].software_item_name.as_deref(), Some("App B"));
+    match &events[1].details {
+        NotificationEventDetails::DiscoveryOverrideConflict {
+            role,
+            key,
+            proposed_value,
+            stored_value,
+        } => {
+            assert_eq!(role, "fetch_releases");
+            assert_eq!(key, "plugin_type");
+            assert_eq!(proposed_value, "\"auto-v\"");
+            assert_eq!(stored_value, "\"manual-v\"");
+        }
+        other => panic!("unexpected details: {other:?}"),
+    }
+}
+
+#[test]
+fn conflict_notification_events_without_host_name_still_emits() {
+    let events = conflict_notification_events(Uuid::now_v7(), Uuid::now_v7(), None, Vec::new());
+    assert!(events.is_empty(), "no conflicts, no events");
+    let events = conflict_notification_events(
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        None,
+        vec![crate::queries::autodiscovery::DiscoveryOverrideConflict {
+            software_item_id: Uuid::now_v7(),
+            software_item_name: "App".to_string(),
+            plugin_type: "github".to_string(),
+            role: "fetch_releases".to_string(),
+            key: "tag_prefix".to_string(),
+            proposed_value: "\"a\"".to_string(),
+            stored_value: "\"b\"".to_string(),
+        }],
+    );
+    assert_eq!(
+        events.len(),
+        1,
+        "a failed host-name lookup does not drop the event"
+    );
+    assert_eq!(events[0].host_name, None);
+}
+
+fn phs_override_payload(machine_id: &str, tag_prefix: &str) -> DiscoveryResultsPayload {
+    DiscoveryResultsPayload {
+        host_machine_id: machine_id.to_string(),
+        results: vec![DiscoveryPluginResult {
+            plugin_config_id: None,
+            plugin_type: uptrakit_shared_types::plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS
+                .clone(),
+            discoveries: vec![DiscoveredSoftware {
+                package_identifier: "myapp".to_string(),
+                name: "MyApp".to_string(),
+                installed_version: "1.2.3".to_string(),
+                targets: vec![
+                    uptrakit_wire::DiscoveryTarget {
+                        plugin_type: uptrakit_shared_types::plugin_ids::RELEASES_GITHUB.clone(),
+                        plugin_config: serde_json::json!({
+                            "tag_strip_prefix": "v",
+                            "include_prereleases": false,
+                            "asset_patterns": [],
+                        }),
+                        plugin_config_name: "GitHub Releases".to_string(),
+                        roles: vec![uptrakit_wire::PluginRole::FetchReleases],
+                        package_identifier: Some("owner/repo".to_string()),
+                        config_override: Some(serde_json::json!({ "tag_prefix": tag_prefix })),
+                        execution_site: None,
+                    },
+                    uptrakit_wire::DiscoveryTarget {
+                        plugin_type: uptrakit_shared_types::plugin_ids::GENERIC_SHELL.clone(),
+                        plugin_config: serde_json::json!({
+                            "version_command": "phs-app --version",
+                            "update_command": "phs-update",
+                        }),
+                        plugin_config_name: "PHS Shell".to_string(),
+                        roles: vec![
+                            uptrakit_wire::PluginRole::DetectVersion,
+                            uptrakit_wire::PluginRole::ExecuteUpdate,
+                        ],
+                        package_identifier: None,
+                        config_override: None,
+                        execution_site: None,
+                    },
+                ],
+                extra: None,
+                featured: false,
+                qualifier: None,
+                plugin_package_identifier: None,
+                installed_display_version: None,
+            }],
+            error: None,
+        }],
+    }
+}
+
+/// Two discovery passes through the real WS handler: pass 1 stores the
+/// `tag_prefix` override, pass 2 proposes a different value for the same
+/// key. Exactly one `DiscoveryOverrideConflict` event reaches the
+/// notification dispatcher, with the full conflict context.
+#[tokio::test]
+async fn discovery_override_conflict_reaches_dispatcher_once_per_conflict() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt, mut rx) =
+        build_test_state_with_notification_probe(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let mut report_tracker = ReportTracker::new();
+
+    // Pass 1: the stored override becomes {"tag_prefix": "manual-v"}.
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_override_payload(&host.machine_id, "manual-v"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+    // Pass 2: discovery proposes a different value for the same key.
+    handle_discovery_results(
+        &state,
+        svc.id,
+        phs_override_payload(&host.machine_id, "auto-v"),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+
+    let mut conflicts = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if event.event_type() == NotificationEventType::DiscoveryOverrideConflict {
+            conflicts.push(event);
+        }
+    }
+    assert_eq!(
+        conflicts.len(),
+        1,
+        "exactly one conflict event over two passes"
+    );
+    let event = &conflicts[0];
+
+    let link = host_software_item::Entity::find()
+        .filter(host_software_item::Column::HostId.eq(host.id))
+        .one(&db)
+        .await
+        .expect("query host_software_item")
+        .expect("discovery must create the host_software_item link");
+    assert_eq!(event.tenant_id, tenant_id);
+    assert_eq!(event.host_id, Some(host.id));
+    assert_eq!(event.software_item_id, Some(link.software_item_id));
+    match &event.details {
+        NotificationEventDetails::DiscoveryOverrideConflict {
+            role,
+            key,
+            proposed_value,
+            stored_value,
+        } => {
+            assert_eq!(role, "fetch_releases");
+            assert_eq!(key, "tag_prefix");
+            assert_eq!(proposed_value, "\"auto-v\"");
+            assert_eq!(stored_value, "\"manual-v\"");
+        }
+        other => panic!("unexpected details: {other:?}"),
     }
 }
 

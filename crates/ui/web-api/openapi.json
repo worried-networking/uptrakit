@@ -13608,7 +13608,8 @@
           "ca_rotated",
           "batch_update_completed",
           "batch_update_partially_completed",
-          "stdin_attention"
+          "stdin_attention",
+          "discovery_override_conflict"
         ]
       },
       "NotificationLogResponse": {

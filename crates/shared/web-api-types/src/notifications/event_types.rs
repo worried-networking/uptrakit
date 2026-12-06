@@ -29,6 +29,7 @@ wire_safe_enum! {
         BatchUpdateCompleted => "batch_update_completed",
         BatchUpdatePartiallyCompleted => "batch_update_partially_completed",
         StdinAttention => "stdin_attention",
+        DiscoveryOverrideConflict => "discovery_override_conflict",
     }
     parse_error = ParseNotificationEventTypeError("invalid notification event type");
 }
@@ -70,6 +71,7 @@ mod tests {
         NotificationEventType::BatchUpdateCompleted,
         NotificationEventType::BatchUpdatePartiallyCompleted,
         NotificationEventType::StdinAttention,
+        NotificationEventType::DiscoveryOverrideConflict,
     ];
 
     /// All known (non-Other) `NotificationDeliveryStatus` variants for iteration in tests.

@@ -321,7 +321,7 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
             let event_type: uptrakit_openapi_client::types::notifications::NotificationEventType =
                 event_type.parse().map_err(|_| {
                     report!(CliError::Other(format!(
-                        "unknown event type: {event_type} (expected update_available, update_completed, update_failed, new_software_discovered, new_service_enrolled, or ca_rotated)"
+                        "unknown event type: {event_type} (expected update_available, update_completed, update_failed, new_software_discovered, discovery_failed, new_service_enrolled, ca_rotated, batch_update_completed, batch_update_partially_completed, stdin_attention, or discovery_override_conflict)"
                     )))
                 })?;
             let resp = rule_create(RuleCreateParams {
@@ -350,7 +350,7 @@ async fn dispatch_rules(command: RulesCommands, ctx: &CliContext) -> Result<()> 
                 match event_type {
                     Some(s) => Some(s.parse().map_err(|_| {
                         report!(CliError::Other(format!(
-                            "unknown event type: {s} (expected update_available, update_completed, update_failed, new_software_discovered, new_service_enrolled, or ca_rotated)"
+                            "unknown event type: {s} (expected update_available, update_completed, update_failed, new_software_discovered, discovery_failed, new_service_enrolled, ca_rotated, batch_update_completed, batch_update_partially_completed, stdin_attention, or discovery_override_conflict)"
                         )))
                     })?),
                     None => None,
