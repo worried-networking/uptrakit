@@ -310,6 +310,17 @@ impl AuditActionType {
     // name mirroring the `Stateful` DEACTIVATE counterpart.
     pub const HOST_SOFTWARE_ITEM_REACTIVATE: RegisteredAuditAction =
         RegisteredAuditAction::new("host_software_item.reactivate", AuditActionKind::Event);
+    /// Autodiscovery filled a NULL `host_software_item_plugins.config` with
+    /// a discovery-proposed override on an existing role row.
+    ///
+    /// Event (not Stateful): emitted from the discovery write path after a
+    /// standalone conditional UPDATE; there is no surrounding transaction to
+    /// stage a before/after snapshot in.
+    pub const HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL: RegisteredAuditAction =
+        RegisteredAuditAction::new(
+            "host_software_item_plugin.config_fill",
+            AuditActionKind::Event,
+        );
     pub const SOFTWARE_ITEM_DEACTIVATE: RegisteredAuditAction =
         RegisteredAuditAction::new("software_item.deactivate", AuditActionKind::Stateful);
     // See HOST_SOFTWARE_ITEM_REACTIVATE: emitted via `emit_event`, no transaction.
@@ -565,6 +576,7 @@ const V1_ACTIONS: &[RegisteredAuditAction] = &[
     AuditActionType::SOFTWARE_ITEM_DELETE_PLUGIN_ASSIGNMENT,
     AuditActionType::HOST_SOFTWARE_ITEM_DEACTIVATE,
     AuditActionType::HOST_SOFTWARE_ITEM_REACTIVATE,
+    AuditActionType::HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL,
     AuditActionType::SOFTWARE_ITEM_DEACTIVATE,
     AuditActionType::SOFTWARE_ITEM_REACTIVATE,
     AuditActionType::UPDATE_TERMINATE_UNINSTALLED,

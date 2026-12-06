@@ -85,7 +85,7 @@ async fn process_discovery_page_for_host(
         })
         .collect();
 
-    if let Err(e) = crate::queries::autodiscovery::process_discovery_results(
+    let conflicts = match crate::queries::autodiscovery::process_discovery_results(
         state.db(),
         &state.audit_emitter,
         svc.id,
@@ -96,12 +96,27 @@ async fn process_discovery_page_for_host(
     )
     .await
     {
+        Ok(conflicts) => conflicts,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                service_id = %svc.id,
+                "failed to process discovery results"
+            );
+            return false;
+        }
+    };
+
+    for conflict in &conflicts {
         tracing::warn!(
-            error = %e,
-            service_id = %svc.id,
-            "failed to process discovery results"
+            software_item_id = %conflict.software_item_id,
+            plugin_type = %conflict.plugin_type,
+            role = %conflict.role,
+            key = %conflict.key,
+            proposed = %conflict.proposed_value,
+            stored = %conflict.stored_value,
+            "discovery override conflicts with stored plugin config; keeping stored value"
         );
-        return false;
     }
 
     // Fire software-item lifecycle plugins on newly discovered items that may

@@ -21,13 +21,70 @@ use uuid::Uuid;
 
 use crate::queries::software_items::SoftwareItemView;
 
+/// One discovery-proposed override value that conflicted with a stored
+/// `host_software_item_plugins` row (config key or plugin type). The stored
+/// value can be operator-set or set by an earlier discovery pass (spec D8).
+///
+/// The stored value always wins (never-overwrite, spec D8/ADR family of
+/// ADR-0037); conflicts are returned to the caller for logging and
+/// notification. Values are non-sensitive by construction: proposed values
+/// pass through [`sanitize_config_override`] before comparison and stored
+/// values were sanitized at their own write time.
+#[derive(Debug, Clone)]
+pub struct DiscoveryOverrideConflict {
+    /// Software item the conflicting role row belongs to.
+    pub software_item_id: Uuid,
+    /// Display name of that software item.
+    pub software_item_name: String,
+    /// Plugin type of the proposed assignment.
+    pub plugin_type: String,
+    /// Plugin role of the conflicting row.
+    pub role: String,
+    /// Conflicting config key, or the literal `"plugin_type"` when the
+    /// stored row's plugin type differs from the proposed one.
+    pub key: String,
+    /// JSON-encoded proposed value (`serde_json::Value::to_string`), or the
+    /// bare plugin-type id when `key == "plugin_type"`.
+    pub proposed_value: String,
+    /// JSON-encoded stored value, or the stored plugin-type id when
+    /// `key == "plugin_type"`.
+    pub stored_value: String,
+}
+
+/// Snapshot target for the config-fill audit event. Linkage columns only --
+/// never config values.
+#[derive(uptrakit_audit_log::AuditView)]
+#[audit(target_type = "host_software_item_plugin")]
+struct HostSoftwareItemPluginFillView {
+    id: Uuid,
+    host_id: Uuid,
+    software_item_id: Uuid,
+    role: String,
+    plugin_type: String,
+    package_identifier: String,
+}
+
+impl From<&host_software_item_plugin::Model> for HostSoftwareItemPluginFillView {
+    fn from(m: &host_software_item_plugin::Model) -> Self {
+        Self {
+            id: m.id,
+            host_id: m.host_id,
+            software_item_id: m.software_item_id,
+            role: m.role.clone(),
+            plugin_type: m.plugin_type.clone(),
+            package_identifier: m.package_identifier.clone(),
+        }
+    }
+}
+
 /// Builds and fires one `Event`-kind audit entry (system actor, tenant scope,
-/// `Success` outcome) for a reactivation site. Fire-and-forget: `discovery_items`
+/// `Success` outcome) for any discovery-path audit Event (reactivation and
+/// config-fill sites). Fire-and-forget: `discovery_items`
 /// write paths run against a plain `DatabaseConnection` with no wrapping
 /// transaction, so there is no in-tx `emit_stateful` write available -- see the
 /// module-scope note on `HOST_SOFTWARE_ITEM_REACTIVATE`/`SOFTWARE_ITEM_REACTIVATE`
 /// in `action_type.rs`.
-fn emit_reactivation_event<V: AuditView>(
+fn emit_discovery_audit_event<V: AuditView>(
     audit: &AuditEmitter,
     tenant_id: Uuid,
     action: impl Into<AuditActionType>,
@@ -45,7 +102,7 @@ fn emit_reactivation_event<V: AuditView>(
         .build()
     {
         Ok(entry) => audit.emit_event(entry),
-        Err(err) => tracing::warn!(error = %err, "dropping invalid reactivation audit entry"),
+        Err(err) => tracing::warn!(error = %err, "dropping invalid discovery audit entry"),
     }
 }
 
@@ -126,7 +183,8 @@ pub(super) async fn process_plugin_result(
     now: OffsetDateTime,
     result: &DiscoveryPluginResult,
     ignore_set: &HashSet<String>,
-) -> Result<()> {
+) -> Result<Vec<DiscoveryOverrideConflict>> {
+    let mut conflicts = Vec::new();
     for item in &result.discoveries {
         // Check the tenant-wide name-based ignore list before any processing.
         if ignore_set.contains(&item.name) {
@@ -157,7 +215,7 @@ pub(super) async fn process_plugin_result(
             ops: deps.ops,
         };
         if !item.targets.is_empty() {
-            process_targets_discovery(db, &ctx, &item_info, &item.targets).await?;
+            conflicts.extend(process_targets_discovery(db, &ctx, &item_info, &item.targets).await?);
         } else if let Some(existing_pc_id) = result.plugin_config_id {
             process_one_discovery(
                 db,
@@ -176,7 +234,7 @@ pub(super) async fn process_plugin_result(
         }
     }
 
-    Ok(())
+    Ok(conflicts)
 }
 
 /// Pre-load the tenant-wide autodiscovery ignore set.
@@ -254,7 +312,8 @@ async fn process_targets_discovery(
     ctx: &DiscoveryContext<'_>,
     item: &DiscoveredItemInfo<'_>,
     targets: &[DiscoveryTarget],
-) -> Result<()> {
+) -> Result<Vec<DiscoveryOverrideConflict>> {
+    let mut conflicts = Vec::new();
     for target in targets {
         let target_plugin_type_str = target.plugin_type.to_string();
 
@@ -314,7 +373,7 @@ async fn process_targets_discovery(
         };
 
         // Find-or-create the software item and host link.
-        let Some((software_item_id, hsi_id)) =
+        let Some((software_item_id, hsi_id, role_mode)) =
             find_or_create_software_item(db, ctx, pc_id, &target_plugin_type_str, &target_item)
                 .await?
         else {
@@ -323,31 +382,181 @@ async fn process_targets_discovery(
 
         let config_override = sanitize_config_override(ctx.ops, target);
 
-        // Create role assignments from the target's role list.
+        // Write role assignments from the target's role list. Phase 2/3
+        // links upsert (an existing row routes into fill-if-NULL / conflict
+        // detection); an already-tracked Phase 1 link only fills / detects
+        // and never re-inserts a deleted role row (spec §4 case c).
         for role in &target.roles {
-            let plugin_link = host_software_item_plugin::ActiveModel {
-                id: Set(Uuid::now_v7()),
-                host_id: Set(ctx.host_id),
-                software_item_id: Set(software_item_id),
-                host_software_item_id: Set(hsi_id),
-                plugin_config_id: Set(pc_id),
-                plugin_type: Set(target_plugin_type_str.clone()),
-                role: Set(role.as_str().to_string()),
-                ordinal: Set(0),
-                package_identifier: Set(target_item.effective_plugin_pkg_id().to_string()),
-                config: Set(config_override.clone()),
-                execution_site: Set(execution_site.to_owned()),
-                created_at: Set(ctx.now),
-                updated_at: Set(ctx.now),
+            let params = RoleAssignmentArgs {
+                software_item_id,
+                hsi_id,
+                plugin_config_id: pc_id,
+                plugin_type: &target_plugin_type_str,
+                role: role.as_str(),
+                package_identifier: target_item.effective_plugin_pkg_id(),
+                execution_site,
+                config_override: config_override.as_ref(),
+                software_item_name: target_item.name,
             };
-            if let Err(e) = HostSoftwareItemPlugin::insert(plugin_link).exec(db).await
-                && !is_unique_constraint_violation(&e)
-            {
-                return Err(report!(AutodiscoveryError::Db(e)));
+            match role_mode {
+                RoleWriteMode::Upsert => {
+                    upsert_role_assignment(db, ctx, &params, &mut conflicts).await?;
+                }
+                RoleWriteMode::FillOnly => {
+                    fill_or_detect_conflict(db, ctx, &params, &mut conflicts).await?;
+                }
             }
         }
     }
 
+    Ok(conflicts)
+}
+
+/// Arguments for one role-assignment upsert, grouped to keep
+/// [`upsert_role_assignment`] under the argument-count lint.
+struct RoleAssignmentArgs<'a> {
+    software_item_id: Uuid,
+    hsi_id: Uuid,
+    plugin_config_id: Option<Uuid>,
+    plugin_type: &'a str,
+    role: &'a str,
+    package_identifier: &'a str,
+    execution_site: &'a str,
+    config_override: Option<&'a serde_json::Value>,
+    software_item_name: &'a str,
+}
+
+/// Insert one role assignment ([`RoleWriteMode::Upsert`] links only); on a
+/// unique violation of `uq_hsip_hsi_role_ordinal` the row already exists, so
+/// route into fill-if-NULL / conflict detection instead of silently skipping.
+async fn upsert_role_assignment(
+    db: &sea_orm::DatabaseConnection,
+    ctx: &DiscoveryContext<'_>,
+    params: &RoleAssignmentArgs<'_>,
+    conflicts: &mut Vec<DiscoveryOverrideConflict>,
+) -> Result<()> {
+    let plugin_link = host_software_item_plugin::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        host_id: Set(ctx.host_id),
+        software_item_id: Set(params.software_item_id),
+        host_software_item_id: Set(params.hsi_id),
+        plugin_config_id: Set(params.plugin_config_id),
+        plugin_type: Set(params.plugin_type.to_string()),
+        role: Set(params.role.to_string()),
+        ordinal: Set(0),
+        package_identifier: Set(params.package_identifier.to_string()),
+        config: Set(params.config_override.cloned()),
+        execution_site: Set(params.execution_site.to_string()),
+        created_at: Set(ctx.now),
+        updated_at: Set(ctx.now),
+    };
+    match HostSoftwareItemPlugin::insert(plugin_link).exec(db).await {
+        Ok(_) => Ok(()),
+        Err(e) if is_unique_constraint_violation(&e) => {
+            fill_or_detect_conflict(db, ctx, params, conflicts).await
+        }
+        Err(e) => Err(report!(AutodiscoveryError::Db(e))),
+    }
+}
+
+/// The row for `(hsi_id, role, ordinal = 0)` may exist ([`RoleWriteMode::FillOnly`]
+/// link, or an Upsert insert that hit the unique index). Fill its
+/// `config` iff it is NULL and the plugin type matches (one atomic
+/// conditional UPDATE); otherwise discriminate: differing plugin type or a
+/// differing stored config key becomes a [`DiscoveryOverrideConflict`]
+/// (stored value wins), a missing stored key is a deliberate opt-out.
+async fn fill_or_detect_conflict(
+    db: &sea_orm::DatabaseConnection,
+    ctx: &DiscoveryContext<'_>,
+    params: &RoleAssignmentArgs<'_>,
+    conflicts: &mut Vec<DiscoveryOverrideConflict>,
+) -> Result<()> {
+    let Some(proposed) = params.config_override else {
+        return Ok(());
+    };
+    let Some(proposed_obj) = proposed.as_object() else {
+        return Ok(());
+    };
+    if proposed_obj.is_empty() {
+        return Ok(());
+    }
+
+    let updated = HostSoftwareItemPlugin::update_many()
+        .col_expr(
+            host_software_item_plugin::Column::Config,
+            Expr::value(proposed.clone()),
+        )
+        .col_expr(
+            host_software_item_plugin::Column::UpdatedAt,
+            Expr::value(ctx.now),
+        )
+        .filter(host_software_item_plugin::Column::HostSoftwareItemId.eq(params.hsi_id))
+        .filter(host_software_item_plugin::Column::Role.eq(params.role))
+        .filter(host_software_item_plugin::Column::Ordinal.eq(0))
+        .filter(host_software_item_plugin::Column::PluginType.eq(params.plugin_type))
+        .filter(host_software_item_plugin::Column::Config.is_null())
+        .exec(db)
+        .await
+        .context_to()?;
+
+    // One read after the write serves both outcomes: the audit target of a
+    // fill, or the discriminating row of a miss (spec D8: read after write).
+    let existing = HostSoftwareItemPlugin::find()
+        .filter(host_software_item_plugin::Column::HostSoftwareItemId.eq(params.hsi_id))
+        .filter(host_software_item_plugin::Column::Role.eq(params.role))
+        .filter(host_software_item_plugin::Column::Ordinal.eq(0))
+        .one(db)
+        .await
+        .context_to()?;
+    let Some(existing) = existing else {
+        // Row absent: the operator deleted this assignment on an
+        // already-tracked link (FillOnly, spec §4 case c), or a concurrent
+        // delete raced the write. No conflict and no audit event: if the
+        // UPDATE had filled the row first, that row no longer exists to audit.
+        return Ok(());
+    };
+    if updated.rows_affected > 0 {
+        emit_discovery_audit_event(
+            ctx.audit,
+            ctx.tenant_id,
+            AuditActionType::HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL,
+            &HostSoftwareItemPluginFillView::from(&existing),
+        );
+        return Ok(());
+    }
+    if existing.plugin_type != params.plugin_type {
+        conflicts.push(DiscoveryOverrideConflict {
+            software_item_id: params.software_item_id,
+            software_item_name: params.software_item_name.to_string(),
+            plugin_type: params.plugin_type.to_string(),
+            role: params.role.to_string(),
+            key: "plugin_type".to_string(),
+            proposed_value: params.plugin_type.to_string(),
+            stored_value: existing.plugin_type.clone(),
+        });
+        return Ok(());
+    }
+    let Some(stored) = existing.config.as_ref().and_then(|v| v.as_object()) else {
+        // NULL here means a concurrent fill raced us; a non-object stored
+        // root is not per-key comparable. Either way the stored row wins.
+        return Ok(());
+    };
+    for (key, proposed_value) in proposed_obj {
+        match stored.get(key) {
+            // Key absent from the stored override: deliberate opt-out.
+            None => {}
+            Some(stored_value) if stored_value == proposed_value => {}
+            Some(stored_value) => conflicts.push(DiscoveryOverrideConflict {
+                software_item_id: params.software_item_id,
+                software_item_name: params.software_item_name.to_string(),
+                plugin_type: params.plugin_type.to_string(),
+                role: params.role.to_string(),
+                key: key.clone(),
+                proposed_value: proposed_value.to_string(),
+                stored_value: stored_value.to_string(),
+            }),
+        }
+    }
     Ok(())
 }
 
@@ -375,10 +584,35 @@ fn apply_discovery_link_write(
     active.deactivated_at = Set(None);
 }
 
+/// How the caller writes role assignments for the link that
+/// [`find_or_create_software_item`] resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoleWriteMode {
+    /// Phase 2/3 link (new, or an existing `host_software_item` row reached
+    /// through the cross-host or name lookup): insert each role row; an
+    /// insert that hits `uq_hsip_hsi_role_ordinal` routes into fill-if-NULL /
+    /// conflict detection. This is the existing insert path, unchanged.
+    Upsert,
+    /// Phase 1 matched a link this host already tracks: never insert a role
+    /// row. Run fill-if-NULL / conflict detection only; a role row that is
+    /// absent (the operator deleted that assignment) gets no write and no
+    /// conflict (spec §4 case c). Scope: Phase 1 matches only while at least
+    /// one role row of the target survives; when every row of a target is
+    /// gone, Phase 3 resolves the link as `Upsert` and re-creates the rows
+    /// (the unchanged base insert path, which also adds roles for a target
+    /// that is new on an existing item).
+    FillOnly,
+}
+
 /// Find-or-create a software item + host link.
 ///
-/// Returns `Some((software_item_id, hsi_id))` when a new link was created (caller must then
-/// create role assignments), or `None` if the existing link was updated in-place.
+/// Returns `Some((software_item_id, hsi_id, mode))` for every resolved link.
+/// `mode` is [`RoleWriteMode::FillOnly`] when Phase 1 matched a link this host
+/// already tracks (updated in place: never insert role rows, only fill NULL
+/// configs and detect conflicts) and [`RoleWriteMode::Upsert`] when Phase 2/3
+/// resolved the link (insert role rows as before). Returns `None` only when a
+/// matched row disappeared mid-flight (concurrent delete); the caller skips
+/// the target.
 ///
 /// `plugin_config_id` is `None` for package manager types (which use
 /// `plugin_type_settings` instead of per-config rows). In that case, Phase 1/2
@@ -414,7 +648,7 @@ async fn find_or_create_software_item(
     plugin_config_id: Option<Uuid>,
     plugin_type_str: &str,
     item: &DiscoveredItemInfo<'_>,
-) -> Result<Option<(Uuid, Uuid)>> {
+) -> Result<Option<(Uuid, Uuid, RoleWriteMode)>> {
     let tenant_id = ctx.tenant_id;
     let host_id = ctx.host_id;
     let now = ctx.now;
@@ -498,7 +732,7 @@ async fn find_or_create_software_item(
                 let mut active: software_item::ActiveModel = linked_item.into();
                 active.deactivated_at = Set(None);
                 let reactivated = active.update(db).await.context_to()?;
-                emit_reactivation_event(
+                emit_discovery_audit_event(
                     ctx.audit,
                     tenant_id,
                     AuditActionType::SOFTWARE_ITEM_REACTIVATE,
@@ -562,7 +796,7 @@ async fn find_or_create_software_item(
             apply_discovery_link_write(&mut active, preserve_version, item, now, discovery_source);
             let updated_hsi = active.update(db).await.context_to()?;
             if was_deactivated {
-                emit_reactivation_event(
+                emit_discovery_audit_event(
                     ctx.audit,
                     tenant_id,
                     AuditActionType::HOST_SOFTWARE_ITEM_REACTIVATE,
@@ -589,6 +823,11 @@ async fn find_or_create_software_item(
                 )
                 .await?;
             }
+            return Ok(Some((
+                effective_item.id,
+                target_hsi_id,
+                RoleWriteMode::FillOnly,
+            )));
         }
         return Ok(None);
     }
@@ -651,7 +890,7 @@ async fn find_or_create_software_item(
             let mut active: software_item::ActiveModel = dormant.into();
             active.deactivated_at = Set(None);
             let reactivated = active.update(db).await.context_to()?;
-            emit_reactivation_event(
+            emit_discovery_audit_event(
                 ctx.audit,
                 tenant_id,
                 AuditActionType::SOFTWARE_ITEM_REACTIVATE,
@@ -737,14 +976,14 @@ async fn find_or_create_software_item(
         apply_discovery_link_write(&mut active, preserve_version, item, now, discovery_source);
         let updated_hsi = active.update(db).await.context_to()?;
         if was_deactivated {
-            emit_reactivation_event(
+            emit_discovery_audit_event(
                 ctx.audit,
                 tenant_id,
                 AuditActionType::HOST_SOFTWARE_ITEM_REACTIVATE,
                 &HostSoftwareItemLinkView::from(&updated_hsi),
             );
         }
-        return Ok(Some((software_item_id, existing_id)));
+        return Ok(Some((software_item_id, existing_id, RoleWriteMode::Upsert)));
     }
 
     // Insert host_software_item link.
@@ -785,7 +1024,7 @@ async fn find_or_create_software_item(
             };
             let existing_hsi_id = existing_query.one(db).await.context_to()?.map(|hsi| hsi.id);
             if let Some(existing_id) = existing_hsi_id {
-                return Ok(Some((software_item_id, existing_id)));
+                return Ok(Some((software_item_id, existing_id, RoleWriteMode::Upsert)));
             }
             // Row disappeared between insert failure and lookup -- return None to skip.
             return Ok(None);
@@ -793,7 +1032,7 @@ async fn find_or_create_software_item(
         Err(e) => return Err(report!(AutodiscoveryError::Db(e))),
     }
 
-    Ok(Some((software_item_id, hsi_id)))
+    Ok(Some((software_item_id, hsi_id, RoleWriteMode::Upsert)))
 }
 
 /// Repoint every `host_software_item_plugin` role row still keyed to
@@ -898,12 +1137,19 @@ async fn process_one_discovery(
     plugin_type_str: &str,
     args: DiscoveredItemInfo<'_>,
 ) -> Result<()> {
-    let Some((software_item_id, hsi_id)) =
+    let Some((software_item_id, hsi_id, mode)) =
         find_or_create_software_item(db, ctx, Some(plugin_config_id), plugin_type_str, &args)
             .await?
     else {
         return Ok(());
     };
+    // An already-tracked link keeps its role rows as they are: this path has
+    // no config override to fill, and it must never re-insert a role row the
+    // operator deleted (same rule as `RoleWriteMode::FillOnly` on the
+    // targets path).
+    if mode == RoleWriteMode::FillOnly {
+        return Ok(());
+    }
 
     // Create role plugin assignments for all three standard roles.
     for role in ["detect_version", "fetch_releases", "execute_update"] {

@@ -19,6 +19,7 @@ pub mod default_configs;
 
 // Re-export all public items so callers see the same API as before.
 pub use default_configs::find_or_create_default_plugin_config;
+pub use discovery_items::DiscoveryOverrideConflict;
 pub use ignore_rules::{
     SoftwareIgnoreView, batch_delete_ignore_rules, create_or_ignore_ignore_rule,
     create_or_ignore_ignore_rule_in_tx, delete_ignore_rule, delete_ignore_rule_in_tx,
@@ -106,6 +107,14 @@ fn effective_identifier_set(result: &DiscoveryPluginResult) -> HashSet<(String, 
 ///    find-or-create and role-assignment creation.
 /// 2. **Config-ID-based**: Items with empty `targets` use the pre-existing
 ///    `plugin_config_id` from the result for all three standard roles.
+///
+/// Returns override conflicts detected while upserting role assignments (the
+/// stored values win); the caller decides how to surface them.
+///
+/// # Errors
+///
+/// Returns an [`AutodiscoveryError`] report when a database read or write
+/// fails; conflicts collected before the failure are dropped.
 #[tracing::instrument(skip_all, fields(%tenant_id, %host_id))]
 pub async fn process_discovery_results(
     db: &sea_orm::DatabaseConnection,
@@ -115,7 +124,7 @@ pub async fn process_discovery_results(
     host_id: Uuid,
     ops: &dyn uptrakit_plugin_infrastructure_registry::PluginConfigOps,
     payload: DiscoveryResultsPayload,
-) -> Result<()> {
+) -> Result<Vec<DiscoveryOverrideConflict>> {
     let now = OffsetDateTime::now_utc();
 
     // Load the tenant-wide ignore set once for the entire discovery run.
@@ -124,6 +133,7 @@ pub async fn process_discovery_results(
     // Bundles `audit` + `ops` once for every write site reachable from the
     // per-target loop (see `DiscoveryDeps` for why).
     let deps = discovery_items::DiscoveryDeps::new(audit, ops);
+    let mut conflicts = Vec::new();
 
     for result in payload.results {
         if let Some(ref err) = result.error {
@@ -142,16 +152,18 @@ pub async fn process_discovery_results(
         let ids = effective_identifier_set(&result);
 
         if !result.discoveries.is_empty() {
-            discovery_items::process_plugin_result(
-                db,
-                &deps,
-                tenant_id,
-                host_id,
-                now,
-                &result,
-                &ignore_set,
-            )
-            .await?;
+            conflicts.extend(
+                discovery_items::process_plugin_result(
+                    db,
+                    &deps,
+                    tenant_id,
+                    host_id,
+                    now,
+                    &result,
+                    &ignore_set,
+                )
+                .await?,
+            );
         } else {
             tracing::debug!(
                 %agent_id,
@@ -164,7 +176,7 @@ pub async fn process_discovery_results(
             .await?;
     }
 
-    Ok(())
+    Ok(conflicts)
 }
 
 // -- Shared test helpers --
@@ -619,16 +631,44 @@ pub(crate) mod tests_common {
             }],
         }
     }
+
+    /// [`phs_result_with_two_targets`] with per-target `config_override`s,
+    /// for the fill-if-NULL / conflict-detection tests.
+    pub fn phs_result_with_two_targets_and_overrides(
+        pkg_id: &str,
+        name: &str,
+        version: &str,
+        owner: &str,
+        repo: &str,
+        fetch_override: Option<serde_json::Value>,
+        shell_override: Option<serde_json::Value>,
+    ) -> DiscoveryPluginResult {
+        let mut result = phs_result_with_two_targets(pkg_id, name, version, owner, repo);
+        // The base helper always emits one item with the github target
+        // first and the shell target second.
+        if let Some(discovery) = result.discoveries.first_mut() {
+            let mut targets = discovery.targets.iter_mut();
+            if let Some(fetch_target) = targets.next() {
+                fetch_target.config_override = fetch_override;
+            }
+            if let Some(shell_target) = targets.next() {
+                shell_target.config_override = shell_override;
+            }
+        }
+        result
+    }
 }
 
 #[cfg(all(test, feature = "db-sqlite"))]
 mod tests {
     use super::*;
     use tests_common::*;
-    use uptrakit_shared_db::entity::{host_software_item, plugin_config, prelude::*};
+    use uptrakit_shared_db::entity::{
+        host_software_item, host_software_item_plugin, plugin_config, prelude::*,
+    };
     use uptrakit_wire::plugin_ids;
 
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 
     /// `effective_identifier_set` must key on `(effective_package_identifier, qualifier)`,
     /// reusing the same resolution rules as `discovery_items`:
@@ -934,5 +974,296 @@ mod tests {
             Some("1.24.4"),
             "the first-run version must be preserved on the second run"
         );
+    }
+
+    /// Re-discovery must fill NULL `host_software_item_plugins.config` on
+    /// every existing role row (including shell ExecuteUpdate) without
+    /// touching a non-NULL `installed_version` (ADR-0037), and report zero
+    /// conflicts.
+    #[tokio::test]
+    async fn rediscovery_fills_null_config_on_all_role_rows() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        // Pass 1: targets without overrides -> role rows with NULL config.
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+        assert!(conflicts.is_empty());
+        let links = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("load links");
+        assert_eq!(links.len(), 3);
+        assert!(links.iter().all(|l| l.config.is_none()));
+
+        // Simulate a later version-check write that re-discovery must not
+        // clobber (ADR-0037).
+        let hsi = HostSoftwareItem::find()
+            .one(&db)
+            .await
+            .expect("query hsi")
+            .expect("hsi row must exist");
+        let mut active: host_software_item::ActiveModel = hsi.into();
+        active.installed_version = Set(Some("9.9.9".to_string()));
+        active.update(&db).await.expect("update hsi");
+
+        // Pass 2: same targets, now carrying per-target overrides.
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "myapp-v"})),
+                Some(serde_json::json!({"version_strip_prefix": "myapp-v"})),
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(conflicts.is_empty(), "fill path must not report conflicts");
+
+        let links = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("reload links");
+        assert_eq!(links.len(), 3, "no duplicate role rows");
+        for link in &links {
+            match link.plugin_type.as_str() {
+                "releases.github" => assert_eq!(
+                    link.config,
+                    Some(serde_json::json!({"tag_prefix": "myapp-v"}))
+                ),
+                "generic.shell" => assert_eq!(
+                    link.config,
+                    Some(serde_json::json!({"version_strip_prefix": "myapp-v"}))
+                ),
+                other => panic!("unexpected plugin type {other}"),
+            }
+        }
+        let hsi = HostSoftwareItem::find()
+            .one(&db)
+            .await
+            .expect("query hsi")
+            .expect("hsi row must exist");
+        assert_eq!(
+            hsi.installed_version.as_deref(),
+            Some("9.9.9"),
+            "re-discovery must preserve a non-NULL installed_version (ADR-0037)"
+        );
+    }
+
+    /// A stored override never gets overwritten: the differing key surfaces
+    /// as a conflict (stored value wins) while a still-NULL sibling row
+    /// fills normally in the same pass.
+    #[tokio::test]
+    async fn rediscovery_reports_conflicts_and_keeps_stored_override() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        // Pass 1: only the github fetch target carries an override.
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "manual-v"})),
+                None,
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+        assert!(conflicts.is_empty());
+
+        // Pass 2: differing github value + a fresh shell override.
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "auto-v"})),
+                Some(serde_json::json!({"version_strip_prefix": "auto-v"})),
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert_eq!(conflicts.len(), 1);
+        let c = &conflicts[0];
+        assert_eq!(c.software_item_name, "MyApp");
+        assert_eq!(c.plugin_type, "releases.github");
+        assert_eq!(c.role, "fetch_releases");
+        assert_eq!(c.key, "tag_prefix");
+        assert_eq!(c.proposed_value, "\"auto-v\"");
+        assert_eq!(c.stored_value, "\"manual-v\"");
+
+        let links = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("reload links");
+        for link in &links {
+            match link.plugin_type.as_str() {
+                "releases.github" => assert_eq!(
+                    link.config,
+                    Some(serde_json::json!({"tag_prefix": "manual-v"})),
+                    "stored override must win"
+                ),
+                "generic.shell" => assert_eq!(
+                    link.config,
+                    Some(serde_json::json!({"version_strip_prefix": "auto-v"}))
+                ),
+                other => panic!("unexpected plugin type {other}"),
+            }
+        }
+    }
+
+    /// On a link this host already tracks, a role row the operator deleted
+    /// stays deleted: re-discovery fills the surviving rows, never re-inserts
+    /// the missing one, and reports no conflict (spec §4 case c).
+    #[tokio::test]
+    async fn rediscovery_never_recreates_deleted_role_row() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        // The operator removes the shell ExecuteUpdate assignment.
+        let execute_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("execute_update"))
+            .one(&db)
+            .await
+            .expect("query execute row")
+            .expect("execute row must exist");
+        HostSoftwareItemPlugin::delete_by_id(execute_row.id)
+            .exec(&db)
+            .await
+            .expect("delete execute row");
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "myapp-v"})),
+                Some(serde_json::json!({"version_strip_prefix": "myapp-v"})),
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(conflicts.is_empty(), "a deleted role row is not a conflict");
+
+        let links = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("reload links");
+        assert_eq!(
+            links.len(),
+            2,
+            "re-discovery must not re-insert the deleted role row"
+        );
+        for link in &links {
+            match link.role.as_str() {
+                "fetch_releases" => assert_eq!(
+                    link.config,
+                    Some(serde_json::json!({"tag_prefix": "myapp-v"}))
+                ),
+                "detect_version" => assert_eq!(
+                    link.config,
+                    Some(serde_json::json!({"version_strip_prefix": "myapp-v"}))
+                ),
+                other => panic!("unexpected role {other}"),
+            }
+        }
     }
 }
