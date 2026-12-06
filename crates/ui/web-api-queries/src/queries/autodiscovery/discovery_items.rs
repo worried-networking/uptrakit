@@ -195,6 +195,51 @@ pub(super) async fn load_ignore_set(
     Ok(rules.into_iter().map(|r| r.name).collect())
 }
 
+/// Strip sensitive keys from an agent-reported config override before it
+/// ever reaches `host_software_item_plugin.config` -- an unencrypted JSON
+/// column (unlike `plugin_configs.config`). Agents are untrusted input for
+/// this purpose: they must never be able to smuggle a credential into
+/// layer-3 storage. When the plugin type has no live descriptor, the
+/// sensitive-path set is unknowable, so the whole override is dropped
+/// (fail-closed) rather than assumed safe.
+fn sanitize_config_override(
+    ops: &dyn PluginConfigOps,
+    target: &DiscoveryTarget,
+) -> Option<serde_json::Value> {
+    match ops.get(&target.plugin_type) {
+        None => {
+            if target.config_override.is_some() {
+                tracing::warn!(
+                    plugin_type = %target.plugin_type,
+                    "dropping discovery config_override wholesale: plugin type has no live \
+                     descriptor, sensitive-path set unknowable (fail-closed)"
+                );
+            }
+            None
+        }
+        Some(_) => target.config_override.clone().and_then(|mut value| {
+            if !value.is_object() {
+                tracing::warn!(
+                    plugin_type = %target.plugin_type,
+                    "dropping non-object discovery config_override wholesale (fail-closed): \
+                     the sensitive-path walker cannot strip a non-object root"
+                );
+                return None;
+            }
+            let removed = ops.strip_sensitive_paths_from(&target.plugin_type, &mut value);
+            if !removed.is_empty() {
+                tracing::warn!(
+                    plugin_type = %target.plugin_type,
+                    dropped_keys = ?removed,
+                    "stripped sensitive keys from discovery config_override; agents must \
+                     never report credentials"
+                );
+            }
+            Some(value)
+        }),
+    }
+}
+
 /// Process a discovered item that carries explicit `DiscoveryTarget` values.
 ///
 /// For each target:
@@ -276,47 +321,7 @@ async fn process_targets_discovery(
             continue;
         };
 
-        // Strip sensitive keys from the agent-reported config override before
-        // it ever reaches `host_software_item_plugin.config` -- an unencrypted
-        // JSON column (unlike `plugin_configs.config`). Agents are untrusted
-        // input for this purpose: they must never be able to smuggle a
-        // credential into layer-3 storage. When the plugin type has no live
-        // descriptor, the sensitive-path set is unknowable, so the whole
-        // override is dropped (fail-closed) rather than assumed safe.
-        let config_override = match ctx.ops.get(&target.plugin_type) {
-            None => {
-                if target.config_override.is_some() {
-                    tracing::warn!(
-                        plugin_type = %target.plugin_type,
-                        "dropping discovery config_override wholesale: plugin type has no live \
-                         descriptor, sensitive-path set unknowable (fail-closed)"
-                    );
-                }
-                None
-            }
-            Some(_) => target.config_override.clone().and_then(|mut value| {
-                if !value.is_object() {
-                    tracing::warn!(
-                        plugin_type = %target.plugin_type,
-                        "dropping non-object discovery config_override wholesale (fail-closed): \
-                         the sensitive-path walker cannot strip a non-object root"
-                    );
-                    return None;
-                }
-                let removed = ctx
-                    .ops
-                    .strip_sensitive_paths_from(&target.plugin_type, &mut value);
-                if !removed.is_empty() {
-                    tracing::warn!(
-                        plugin_type = %target.plugin_type,
-                        dropped_keys = ?removed,
-                        "stripped sensitive keys from discovery config_override; agents must \
-                         never report credentials"
-                    );
-                }
-                Some(value)
-            }),
-        };
+        let config_override = sanitize_config_override(ctx.ops, target);
 
         // Create role assignments from the target's role list.
         for role in &target.roles {
