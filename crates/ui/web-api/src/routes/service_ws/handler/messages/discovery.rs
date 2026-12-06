@@ -535,7 +535,7 @@ mod tests {
 
     fn conflict(key: &str) -> DiscoveryOverrideConflict {
         DiscoveryOverrideConflict {
-            software_item_id: uuid::Uuid::now_v7(),
+            software_item_id: uuid::uuid!("0190a000-0000-7000-8000-00000000abcd"),
             software_item_name: "MyApp".to_string(),
             plugin_type: "releases.github".to_string(),
             role: "fetch_releases".to_string(),
@@ -558,6 +558,18 @@ mod tests {
         assert_eq!(events.len(), 2, "one event per conflict, none for empty");
         for (event, key) in events.iter().zip(["tag_prefix", "asset_pattern"]) {
             assert_eq!(event.0, "WARN");
+            assert_eq!(
+                event.1.get("software_item_id").map(String::as_str),
+                Some("0190a000-0000-7000-8000-00000000abcd")
+            );
+            assert_eq!(
+                event.1.get("plugin_type").map(String::as_str),
+                Some("releases.github")
+            );
+            assert_eq!(
+                event.1.get("role").map(String::as_str),
+                Some("fetch_releases")
+            );
             assert_eq!(event.1.get("key").map(String::as_str), Some(key));
             assert_eq!(
                 event.1.get("proposed").map(String::as_str),
