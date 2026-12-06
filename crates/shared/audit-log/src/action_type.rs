@@ -974,6 +974,24 @@ mod tests {
     }
 
     #[test]
+    fn config_fill_action_is_registered_as_event() {
+        let name = "host_software_item_plugin.config_fill";
+        assert_eq!(
+            AuditActionType::HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL.as_str(),
+            name
+        );
+        assert_eq!(
+            AuditActionType::HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL.kind(),
+            AuditActionKind::Event
+        );
+        let parsed = name
+            .parse::<AuditActionType>()
+            .expect("config_fill must be a registered action");
+        assert_eq!(parsed.as_str(), name);
+        assert_eq!(parsed.kind(), Some(AuditActionKind::Event));
+    }
+
+    #[test]
     fn audit_action_type_registry_includes_auth_token_refresh() {
         assert!(AuditActionType::is_registered(
             AuditActionType::AUTH_TOKEN_REFRESH.as_str()

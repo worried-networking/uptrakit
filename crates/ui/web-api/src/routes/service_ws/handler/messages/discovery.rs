@@ -12,6 +12,7 @@ use uptrakit_wire::{DiscoveryResultsPayload, ReportPagination};
 
 use crate::AppState;
 use crate::notifications::events::{NotificationEvent, NotificationEventDetails};
+use crate::queries::autodiscovery::DiscoveryOverrideConflict;
 
 use super::ProcessorResponse;
 use super::emit_service_inventory_audit;
@@ -36,6 +37,21 @@ async fn find_linked_host_by_machine_id(
         }
     }
     None
+}
+
+/// Log one `warn!` per discovery override conflict (stored value wins).
+fn log_override_conflicts(conflicts: &[DiscoveryOverrideConflict]) {
+    for conflict in conflicts {
+        tracing::warn!(
+            software_item_id = %conflict.software_item_id,
+            plugin_type = %conflict.plugin_type,
+            role = %conflict.role,
+            key = %conflict.key,
+            proposed = %conflict.proposed_value,
+            stored = %conflict.stored_value,
+            "discovery override conflicts with stored plugin config; keeping stored value"
+        );
+    }
 }
 
 /// Process a single discovery page for a known host.
@@ -107,17 +123,7 @@ async fn process_discovery_page_for_host(
         }
     };
 
-    for conflict in &conflicts {
-        tracing::warn!(
-            software_item_id = %conflict.software_item_id,
-            plugin_type = %conflict.plugin_type,
-            role = %conflict.role,
-            key = %conflict.key,
-            proposed = %conflict.proposed_value,
-            stored = %conflict.stored_value,
-            "discovery override conflicts with stored plugin config; keeping stored value"
-        );
-    }
+    log_override_conflicts(&conflicts);
 
     // Fire software-item lifecycle plugins on newly discovered items that may
     // benefit from enrichment (e.g. icon assignment from Dashboard Icons).
@@ -484,5 +490,83 @@ pub(super) async fn enrich_discovered_items(state: &AppState, service_model: &se
                 "patch_failed_count": patch_failed_count,
             }),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    use super::{DiscoveryOverrideConflict, log_override_conflicts};
+
+    #[derive(Default)]
+    struct FieldCapture(HashMap<String, String>);
+
+    impl Visit for FieldCapture {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+    }
+
+    /// One captured event: level plus its recorded fields.
+    type CapturedEvent = (String, HashMap<String, String>);
+
+    struct CaptureLayer(Arc<Mutex<Vec<CapturedEvent>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for CaptureLayer {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut visitor = FieldCapture::default();
+            event.record(&mut visitor);
+            self.0
+                .lock()
+                .push((event.metadata().level().to_string(), visitor.0));
+        }
+    }
+
+    fn conflict(key: &str) -> DiscoveryOverrideConflict {
+        DiscoveryOverrideConflict {
+            software_item_id: uuid::Uuid::now_v7(),
+            software_item_name: "MyApp".to_string(),
+            plugin_type: "releases.github".to_string(),
+            role: "fetch_releases".to_string(),
+            key: key.to_string(),
+            proposed_value: format!("\"proposed-{key}\""),
+            stored_value: format!("\"stored-{key}\""),
+        }
+    }
+
+    #[test]
+    fn logs_exactly_one_warn_per_conflict_with_key_proposed_and_stored() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(CaptureLayer(Arc::clone(&events)));
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        log_override_conflicts(&[conflict("tag_prefix"), conflict("asset_pattern")]);
+        log_override_conflicts(&[]);
+
+        let events = events.lock();
+        assert_eq!(events.len(), 2, "one event per conflict, none for empty");
+        for (event, key) in events.iter().zip(["tag_prefix", "asset_pattern"]) {
+            assert_eq!(event.0, "WARN");
+            assert_eq!(event.1.get("key").map(String::as_str), Some(key));
+            assert_eq!(
+                event.1.get("proposed").map(String::as_str),
+                Some(format!("\"proposed-{key}\"").as_str())
+            );
+            assert_eq!(
+                event.1.get("stored").map(String::as_str),
+                Some(format!("\"stored-{key}\"").as_str())
+            );
+        }
     }
 }

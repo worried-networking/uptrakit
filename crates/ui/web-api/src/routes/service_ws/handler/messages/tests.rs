@@ -2315,6 +2315,92 @@ async fn discovery_failed_notification_emitted_on_first_failure() {
     assert_eq!(stored, Some("boom".to_string()));
 }
 
+/// A `process_discovery_results` failure must surface as a Failed
+/// `host.discover` audit row (the handler's `processed == false` branch).
+#[tokio::test]
+async fn discovery_results_processing_error_reports_failed_outcome() {
+    let db = setup_migrated_db().await;
+    let tenant_id = insert_default_tenant(&db).await;
+    let (state, _jwt) = build_test_state(db.clone(), tenant_id).await;
+    let svc = insert_service(&db, tenant_id).await;
+    let host = insert_host(&db, tenant_id).await;
+    link_service_host(&db, svc.id, host.id).await;
+    let plugin_config = insert_plugin_config(
+        &db,
+        tenant_id,
+        uptrakit_shared_types::plugin_ids::PACKAGE_MANAGER_HOMEBREW.as_str(),
+    )
+    .await;
+    let mut report_tracker = ReportTracker::new();
+
+    let payload_for = |plugin_config_id: Uuid| DiscoveryResultsPayload {
+        host_machine_id: host.machine_id.clone(),
+        results: vec![DiscoveryPluginResult {
+            plugin_config_id: Some(plugin_config_id),
+            plugin_type: uptrakit_shared_types::plugin_ids::PACKAGE_MANAGER_HOMEBREW.clone(),
+            discoveries: vec![DiscoveredSoftware {
+                package_identifier: "wget".to_string(),
+                name: "Wget".to_string(),
+                installed_version: "1.0.0".to_string(),
+                targets: vec![],
+                extra: None,
+                qualifier: None,
+                plugin_package_identifier: None,
+                featured: false,
+                installed_display_version: None,
+            }],
+            error: None,
+        }],
+    };
+
+    handle_discovery_results(
+        &state,
+        svc.id,
+        payload_for(plugin_config.id),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+    wait_for_tenant_audit_row_for_action(&db, uptrakit_audit_log::AuditActionType::HOST_DISCOVER)
+        .await;
+
+    // Remove the role rows, then report the same item under a profile that
+    // does not exist: every role insert violates a foreign key.
+    host_software_item_plugin::Entity::delete_many()
+        .exec(&db)
+        .await
+        .expect("delete role rows");
+    handle_discovery_results(
+        &state,
+        svc.id,
+        payload_for(Uuid::now_v7()),
+        None,
+        &mut report_tracker,
+    )
+    .await;
+
+    let failed = uptrakit_audit_log::AuditOutcome::Failed.as_str();
+    let mut failed_row = None;
+    for _ in 0..50 {
+        failed_row = audit_log::Entity::find()
+            .filter(
+                audit_log::Column::ActionType
+                    .eq(uptrakit_audit_log::AuditActionType::HOST_DISCOVER),
+            )
+            .filter(audit_log::Column::Outcome.eq(failed))
+            .one(&db)
+            .await
+            .expect("query audit rows");
+        if failed_row.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let row = failed_row.expect("a Failed host.discover row must be written");
+    let details = row.details_json.expect("host.discover details");
+    assert_eq!(details["reason_code"], "process_discovery_results_failed");
+}
+
 #[tokio::test]
 async fn discovery_failed_notification_suppressed_while_episode_continues() {
     let db = setup_migrated_db().await;

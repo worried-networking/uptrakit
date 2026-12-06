@@ -1190,8 +1190,8 @@ mod tests {
     use crate::queries::autodiscovery::tests_common::{
         NoopOps, all_roles, insert_host, insert_host_link, insert_plugin_config,
         insert_software_item, insert_tenant, phs_result_no_targets, phs_result_with_apt_target,
-        phs_result_with_github_target, phs_result_with_two_targets, real_plugin_ops, setup_db,
-        test_emitter,
+        phs_result_with_github_target, phs_result_with_two_targets,
+        phs_result_with_two_targets_and_overrides, real_plugin_ops, setup_db, test_emitter,
     };
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
     use std::sync::Arc;
@@ -3686,5 +3686,238 @@ mod tests {
         assert!(roles.contains("detect_version"));
         assert!(roles.contains("fetch_releases"));
         assert!(roles.contains("execute_update"));
+    }
+
+    /// A fill-if-NULL write emits a `host_software_item_plugin.config_fill`
+    /// Event that targets the filled row, and a no-op Software Discovery
+    /// re-run (stored value already equal, UPDATE affects 0 rows) emits none.
+    /// (The view has
+    /// no config field and `emit_discovery_audit_event` attaches only the
+    /// target, so config values cannot reach the row by construction.)
+    #[tokio::test]
+    async fn fill_emits_config_fill_audit_targeting_filled_row() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+        let audit = real_emitter(&db);
+
+        let payload = uptrakit_wire::DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        crate::queries::autodiscovery::process_discovery_results(
+            &db, &audit, agent_id, tenant_id, host_id, &ops, payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        // Pass 2 fills only the NULL github fetch row.
+        let payload = uptrakit_wire::DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "fill-v"})),
+                None,
+            )],
+        };
+        crate::queries::autodiscovery::process_discovery_results(
+            &db, &audit, agent_id, tenant_id, host_id, &ops, payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+
+        let fetch_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("fetch_releases"))
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        let row = latest_audit_row_for_action(
+            &db,
+            AuditActionType::HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL,
+        )
+        .await;
+        assert_eq!(row.action_type, "host_software_item_plugin.config_fill");
+        assert_eq!(
+            row.action_kind,
+            uptrakit_audit_log::AuditActionKind::Event.as_str()
+        );
+        assert_eq!(row.tenant_id, tenant_id);
+        assert_eq!(
+            row.target_type.as_deref(),
+            Some("host_software_item_plugin")
+        );
+        assert_eq!(
+            row.target_id.as_deref(),
+            Some(fetch_row.id.to_string().as_str())
+        );
+
+        // Pass 3 repeats the github override: the stored value is now equal,
+        // so the conditional UPDATE affects 0 rows and must emit nothing.
+        let payload = uptrakit_wire::DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "fill-v"})),
+                None,
+            )],
+        };
+        crate::queries::autodiscovery::process_discovery_results(
+            &db, &audit, agent_id, tenant_id, host_id, &ops, payload,
+        )
+        .await
+        .expect("pass 3 must succeed");
+
+        // Pass 4 fills both NULL shell rows. It is the barrier: the audit
+        // dispatcher writes entries in FIFO order (one sequential loop in
+        // `crates/shared/audit-log/src/dispatcher.rs`), so once both pass-4
+        // fill rows are visible, every pass-3 emission has landed too.
+        let payload = uptrakit_wire::DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                None,
+                Some(serde_json::json!({"version_strip_prefix": "fill-v"})),
+            )],
+        };
+        crate::queries::autodiscovery::process_discovery_results(
+            &db, &audit, agent_id, tenant_id, host_id, &ops, payload,
+        )
+        .await
+        .expect("pass 4 must succeed");
+
+        use uptrakit_shared_db::entity::audit_log;
+        let shell_ids: Vec<String> = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::PluginType.eq("generic.shell"))
+            .all(&db)
+            .await
+            .expect("query shell rows")
+            .into_iter()
+            .map(|m| m.id.to_string())
+            .collect();
+        assert_eq!(
+            shell_ids.len(),
+            2,
+            "detect_version + execute_update shell rows"
+        );
+        let mut fill_rows = Vec::new();
+        for _ in 0..50 {
+            fill_rows = audit_log::Entity::find()
+                .filter(
+                    audit_log::Column::ActionType
+                        .eq(AuditActionType::HOST_SOFTWARE_ITEM_PLUGIN_CONFIG_FILL),
+                )
+                .all(&db)
+                .await
+                .expect("query config_fill audit rows");
+            let barrier_landed = shell_ids.iter().all(|id| {
+                fill_rows
+                    .iter()
+                    .any(|r| r.target_id.as_deref() == Some(id.as_str()))
+            });
+            if barrier_landed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            fill_rows.len(),
+            3,
+            "one config_fill per real fill (pass-2 github + two pass-4 shell rows); the pass-3 no-op emits none"
+        );
+    }
+
+    /// A config-id discovery (no targets) on a link this host already tracks
+    /// never re-creates a role row the operator deleted.
+    #[tokio::test]
+    async fn config_id_rediscovery_never_recreates_deleted_role_row() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let pc_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        insert_plugin_config(&db, pc_id, tenant_id).await;
+
+        let result = DiscoveryPluginResult {
+            plugin_type: plugin_ids::PACKAGE_MANAGER_HOMEBREW.clone(),
+            plugin_config_id: Some(pc_id),
+            error: None,
+            discoveries: vec![WireDiscoveredSoftware {
+                package_identifier: "wget".to_string(),
+                name: "Wget".to_string(),
+                installed_version: "1.21.4".to_string(),
+                targets: vec![],
+                extra: None,
+                featured: false,
+                qualifier: None,
+                plugin_package_identifier: None,
+                installed_display_version: None,
+            }],
+        };
+        let audit = test_emitter();
+        let deps = DiscoveryDeps::new(&audit, &NoopOps);
+        process_plugin_result(
+            &db,
+            &deps,
+            tenant_id,
+            host_id,
+            time::OffsetDateTime::now_utc(),
+            &result,
+            &HashSet::new(),
+        )
+        .await
+        .expect("pass 1");
+        assert_eq!(
+            HostSoftwareItemPlugin::find()
+                .count(&db)
+                .await
+                .expect("count links"),
+            3
+        );
+
+        // The operator deletes one role row; the link keeps the other two.
+        HostSoftwareItemPlugin::delete_many()
+            .filter(host_software_item_plugin::Column::Role.eq("execute_update"))
+            .exec(&db)
+            .await
+            .expect("delete execute row");
+
+        process_plugin_result(
+            &db,
+            &deps,
+            tenant_id,
+            host_id,
+            time::OffsetDateTime::now_utc(),
+            &result,
+            &HashSet::new(),
+        )
+        .await
+        .expect("pass 2");
+
+        let links = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("query links");
+        assert_eq!(links.len(), 2, "deleted role row must stay deleted");
+        assert!(links.iter().all(|l| l.role != "execute_update"));
     }
 }

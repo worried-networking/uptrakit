@@ -1148,6 +1148,12 @@ mod tests {
         .expect("pass 2 must succeed");
         assert_eq!(conflicts.len(), 1);
         let c = &conflicts[0];
+        let item = SoftwareItem::find()
+            .one(&db)
+            .await
+            .expect("query software item")
+            .expect("software item must exist");
+        assert_eq!(c.software_item_id, item.id);
         assert_eq!(c.software_item_name, "MyApp");
         assert_eq!(c.plugin_type, "releases.github");
         assert_eq!(c.role, "fetch_releases");
@@ -1159,6 +1165,7 @@ mod tests {
             .all(&db)
             .await
             .expect("reload links");
+        assert_eq!(links.len(), 3);
         for link in &links {
             match link.plugin_type.as_str() {
                 "releases.github" => assert_eq!(
@@ -1265,5 +1272,448 @@ mod tests {
                 other => panic!("unexpected role {other}"),
             }
         }
+    }
+
+    /// Equal stored values and proposed keys missing from the stored object
+    /// are both silent (opt-out), and an empty proposed object neither
+    /// fills nor conflicts.
+    #[tokio::test]
+    async fn per_key_conflict_matrix_silent_cases() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        // Pass 1: github stores {"tag_prefix": "v"}; shell stays NULL.
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "v"})),
+                None,
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+        assert!(conflicts.is_empty());
+
+        // Pass 2: equal key + extra proposed key (missing from stored =
+        // opt-out) on github; empty object on shell.
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "v", "include_prereleases": true})),
+                Some(serde_json::json!({})),
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(
+            conflicts.is_empty(),
+            "equal / missing / empty are all silent"
+        );
+
+        let links = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("reload links");
+        assert_eq!(links.len(), 3);
+        for link in &links {
+            match link.plugin_type.as_str() {
+                // Opt-out means no per-key merge: the stored object is
+                // untouched, the extra proposed key is NOT added.
+                "releases.github" => {
+                    assert_eq!(link.config, Some(serde_json::json!({"tag_prefix": "v"})))
+                }
+                // Empty proposed object never fills.
+                "generic.shell" => assert!(link.config.is_none()),
+                other => panic!("unexpected plugin type {other}"),
+            }
+        }
+    }
+
+    /// A stored row whose plugin type was manually reassigned conflicts on
+    /// the literal "plugin_type" key and stays untouched.
+    #[tokio::test]
+    async fn plugin_type_mismatch_reports_conflict() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        // Simulate a real manual reassignment of the fetch role to homebrew:
+        // package managers carry no plugin_config_id. With the github
+        // plugin_config_id gone, Phase 1 misses, Phase 3 reuses the existing
+        // host_software_item (RoleWriteMode::Upsert), the fetch_releases
+        // insert hits uq_hsip_hsi_role_ordinal, and the collision routes into
+        // fill_or_detect_conflict. This is the only test of that route.
+        let fetch_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("fetch_releases"))
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        let fetch_row_id = fetch_row.id;
+        let mut active: host_software_item_plugin::ActiveModel = fetch_row.into();
+        active.plugin_type = Set("package-manager.homebrew".to_string());
+        active.plugin_config_id = Set(None);
+        active.update(&db).await.expect("reassign plugin type");
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "v"})),
+                None,
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert_eq!(conflicts.len(), 1);
+        let c = &conflicts[0];
+        let item = SoftwareItem::find()
+            .one(&db)
+            .await
+            .expect("query software item")
+            .expect("software item must exist");
+        assert_eq!(c.software_item_id, item.id);
+        assert_eq!(c.software_item_name, "MyApp");
+        assert_eq!(c.plugin_type, "releases.github");
+        assert_eq!(c.key, "plugin_type");
+        assert_eq!(c.proposed_value, "releases.github");
+        assert_eq!(c.stored_value, "package-manager.homebrew");
+        assert_eq!(c.role, "fetch_releases");
+
+        let row = HostSoftwareItemPlugin::find_by_id(fetch_row_id)
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        assert_eq!(row.plugin_type, "package-manager.homebrew");
+        assert!(row.config.is_none(), "conflicting row must stay untouched");
+        assert!(
+            row.plugin_config_id.is_none(),
+            "reassigned row keeps its NULL profile"
+        );
+    }
+
+    /// Inserted role rows carry the link's `host_software_item_id`, the
+    /// target's `execution_site` and a fresh `created_at == updated_at`; a
+    /// later fill bumps `updated_at` to the fill time.
+    #[tokio::test]
+    async fn role_rows_carry_link_id_execution_site_and_timestamps() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let with_sites = |mut result: DiscoveryPluginResult| {
+            if let Some(discovery) = result.discoveries.first_mut() {
+                let mut targets = discovery.targets.iter_mut();
+                if let Some(t) = targets.next() {
+                    t.execution_site = Some("agent".to_string());
+                }
+                if let Some(t) = targets.next() {
+                    t.execution_site = Some("controller".to_string());
+                }
+            }
+            result
+        };
+
+        let before1 = time::OffsetDateTime::now_utc();
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![with_sites(phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            ))],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+        let after1 = time::OffsetDateTime::now_utc();
+
+        let hsi = HostSoftwareItem::find().all(&db).await.expect("query hsi");
+        assert_eq!(hsi.len(), 1);
+        let hsi_id = hsi[0].id;
+        let links1 = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("load links");
+        assert_eq!(links1.len(), 3);
+        for link in &links1 {
+            assert_eq!(link.host_software_item_id, hsi_id);
+            let expected_site = match link.plugin_type.as_str() {
+                "releases.github" => "agent",
+                "generic.shell" => "controller",
+                other => panic!("unexpected plugin type {other}"),
+            };
+            assert_eq!(link.execution_site, expected_site);
+            assert_eq!(link.created_at, link.updated_at);
+            assert!(link.created_at >= before1 && link.created_at <= after1);
+        }
+
+        let before2 = time::OffsetDateTime::now_utc();
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![with_sites(phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "v"})),
+                Some(serde_json::json!({"version_strip_prefix": "v"})),
+            ))],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+
+        let links2 = HostSoftwareItemPlugin::find()
+            .all(&db)
+            .await
+            .expect("reload links");
+        assert_eq!(links2.len(), 3);
+        for link in &links2 {
+            let first = links1
+                .iter()
+                .find(|l| l.id == link.id)
+                .expect("same row as pass 1");
+            assert!(link.config.is_some(), "every row must be filled");
+            assert!(link.updated_at >= first.updated_at);
+            assert!(link.updated_at >= before2, "fill must stamp the fill time");
+            assert_eq!(link.created_at, first.created_at);
+            assert_eq!(link.execution_site, first.execution_site);
+        }
+    }
+
+    /// A stored config whose root is not an object is not per-key
+    /// comparable: the stored row wins silently.
+    #[tokio::test]
+    async fn non_object_stored_config_is_left_alone_without_conflict() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        let fetch_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("fetch_releases"))
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        let fetch_row_id = fetch_row.id;
+        let mut active: host_software_item_plugin::ActiveModel = fetch_row.into();
+        active.config = Set(Some(serde_json::json!("legacy-string")));
+        active.update(&db).await.expect("seed non-object config");
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "v"})),
+                None,
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(conflicts.is_empty());
+
+        let row = HostSoftwareItemPlugin::find_by_id(fetch_row_id)
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        assert_eq!(row.config, Some(serde_json::json!("legacy-string")));
+    }
+
+    /// A role insert failing with a non-unique database error must fail the
+    /// whole discovery pass instead of being swallowed like a unique
+    /// collision.
+    #[tokio::test]
+    async fn config_id_role_insert_fk_error_fails_discovery() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        let pc_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        insert_plugin_config(&db, pc_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let result_for = |plugin_config_id: Uuid| DiscoveryPluginResult {
+            plugin_type: plugin_ids::PACKAGE_MANAGER_HOMEBREW.clone(),
+            plugin_config_id: Some(plugin_config_id),
+            error: None,
+            discoveries: vec![uptrakit_wire::DiscoveredSoftware {
+                package_identifier: "wget".to_string(),
+                name: "Wget".to_string(),
+                installed_version: "1.21.4".to_string(),
+                targets: vec![],
+                extra: None,
+                featured: false,
+                qualifier: None,
+                plugin_package_identifier: None,
+                installed_display_version: None,
+            }],
+        };
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![result_for(pc_id)],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        // The operator removes every role row; the link survives, so the
+        // next pass re-inserts them. Report the same item under a profile
+        // that does not exist: the link write is unaffected, but each role
+        // insert violates the plugin_config_id foreign key (a database
+        // error that is not a unique violation).
+        HostSoftwareItemPlugin::delete_many()
+            .exec(&db)
+            .await
+            .expect("delete role rows");
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![result_for(Uuid::now_v7())],
+        };
+        let result = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await;
+        assert!(result.is_err(), "non-unique insert error must propagate");
     }
 }
