@@ -189,8 +189,10 @@ impl RegistryClient {
     ///
     /// Returns an error when the registry request fails, the registry answers
     /// with a non-success status (`DockerError::ApiError`, for example 404 for an
-    /// unknown reference, or `DockerError::RateLimited` for 429), or the
-    /// response body cannot be read.
+    /// unknown reference, or `DockerError::RateLimited` for 429), the response
+    /// carries no `Docker-Content-Digest` header or its body cannot be read
+    /// (`DockerError::ParseResponse`), or `reference` is not a valid tag or
+    /// digest (`DockerError::InvalidReference`).
     pub async fn get_manifest_info(
         &self,
         registry: &str,
@@ -284,6 +286,12 @@ impl RegistryClient {
         repository: &str,
         reference: &str,
     ) -> Result<(String, String, Vec<u8>)> {
+        // The reference can come from the local Docker daemon (`RepoDigests`)
+        // or from a registry response, so check its form before it goes into
+        // the URL path.
+        if !is_valid_manifest_reference(reference) {
+            bail!(DockerError::InvalidReference(reference.to_string()));
+        }
         let url = format!("https://{registry}/v2/{repository}/manifests/{reference}");
         tracing::debug!(url = %url, "fetching manifest body");
         self.authenticated_request_with_body(reqwest::Method::GET, &url)
@@ -388,9 +396,9 @@ impl RegistryClient {
     /// Resolve the digest and creation timestamp for a specific platform within a multi-arch image.
     ///
     /// If `reference` (a tag or a `sha256:` digest) names an OCI Image Index or
-    /// Docker Manifest List, parses
-    /// the index and returns the `ManifestInfo` for the requested `platform` entry
-    /// (including a `created_at` fetched from the platform-specific manifest).
+    /// Docker Manifest List, parses the index and returns the `ManifestInfo` for
+    /// the requested `platform` entry (including a `created_at` fetched from the
+    /// platform-specific manifest).
     /// If the image is a single-arch manifest, returns its digest and extracted
     /// `created_at` directly.
     /// Returns `None` when the platform is not present in the manifest list
@@ -401,8 +409,10 @@ impl RegistryClient {
     /// Returns an error when the registry request fails, the registry answers
     /// with a non-success status (`DockerError::ApiError`, for example 404 for an
     /// unknown reference, or `DockerError::RateLimited` for 429), the response
-    /// body cannot be read, or the image index cannot be parsed
-    /// (`DockerError::ParseResponse`).
+    /// carries no `Docker-Content-Digest` header, its body cannot be read or the
+    /// image index cannot be parsed (`DockerError::ParseResponse`), or a
+    /// manifest reference is not a valid tag or digest
+    /// (`DockerError::InvalidReference`).
     pub async fn get_platform_manifest_digest(
         &self,
         registry: &str,
@@ -729,6 +739,40 @@ fn is_forbidden_response(err: &Report<DockerError>) -> bool {
     )
 }
 
+/// Returns `true` if `reference` is a tag or a digest in the form that the OCI
+/// distribution spec allows in `/v2/<name>/manifests/<reference>`.
+///
+/// A tag matches `[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}`. A digest matches
+/// `<algorithm>:<encoded>`, where the algorithm is lowercase alphanumeric
+/// components joined by `+`, `.`, `_` or `-`, and the encoded part is
+/// `[a-zA-Z0-9=_-]+`. Any other text (for example a `/`, `?` or `#`) is refused.
+#[must_use]
+pub(crate) fn is_valid_manifest_reference(reference: &str) -> bool {
+    match reference.split_once(':') {
+        Some((algorithm, encoded)) => {
+            !algorithm.is_empty()
+                && algorithm.split(['+', '.', '_', '-']).all(|component| {
+                    !component.is_empty()
+                        && component
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                })
+                && !encoded.is_empty()
+                && encoded
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '=' | '_' | '-'))
+        }
+        None => {
+            let mut chars = reference.chars();
+            reference.len() <= 128
+                && chars
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        }
+    }
+}
+
 /// Returns `true` if the error represents a 404 Not Found API response.
 ///
 /// For a manifest lookup by a `sha256:` digest, a 404 means the registry no
@@ -801,6 +845,76 @@ mod tests {
     fn is_forbidden_response_false_for_non_api_error() {
         let err = report!(DockerError::Request("connection failed".to_string()));
         assert!(!is_forbidden_response(&err));
+    }
+
+    #[test]
+    fn is_valid_manifest_reference_accepts_tags_and_digests() {
+        for reference in [
+            "latest",
+            "1.25.3-alpine",
+            "_internal",
+            "sha256:6cb1b27fa5a8e2b4c1d0f9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8",
+            "sha512+b64u.v1:abc_DEF-123=",
+        ] {
+            assert!(is_valid_manifest_reference(reference), "{reference}");
+        }
+    }
+
+    #[test]
+    fn is_valid_manifest_reference_refuses_path_and_query_text() {
+        let long_tag = "a".repeat(129);
+        for reference in [
+            "",
+            ".hidden",
+            "-dash",
+            "../other/manifests/latest",
+            "sha256:abc/../../x",
+            "sha256:abc?x=1",
+            "sha256:abc#frag",
+            "SHA256:abc",
+            "sha256:",
+            ":abc",
+            "sha256..x:abc",
+            "tag with space",
+            long_tag.as_str(),
+        ] {
+            assert!(!is_valid_manifest_reference(reference), "{reference}");
+        }
+    }
+
+    #[tokio::test]
+    async fn get_manifest_info_refuses_invalid_reference_before_any_request() {
+        let client = RegistryClient::new(None).unwrap();
+        let result = client
+            .get_manifest_info("registry.invalid", "library/nginx", "sha256:abc/../x")
+            .await;
+        let Err(err) = result else {
+            panic!("expected an InvalidReference error");
+        };
+        assert!(matches!(
+            err.current_context(),
+            DockerError::InvalidReference(r) if r == "sha256:abc/../x"
+        ));
+    }
+
+    #[tokio::test]
+    async fn get_platform_manifest_digest_refuses_invalid_reference_before_any_request() {
+        let client = RegistryClient::new(None).unwrap();
+        let result = client
+            .get_platform_manifest_digest(
+                "registry.invalid",
+                "library/nginx",
+                "latest?x=1",
+                "linux/amd64",
+            )
+            .await;
+        let Err(err) = result else {
+            panic!("expected an InvalidReference error");
+        };
+        assert!(matches!(
+            err.current_context(),
+            DockerError::InvalidReference(r) if r == "latest?x=1"
+        ));
     }
 
     #[test]

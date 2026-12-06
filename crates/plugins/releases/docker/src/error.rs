@@ -30,6 +30,9 @@ pub enum DockerError {
     #[error("invalid tag pattern: {0}")]
     InvalidPattern(String),
 
+    #[error("invalid manifest reference: {0}")]
+    InvalidReference(String),
+
     #[error("registry rate limit exceeded")]
     RateLimited,
 

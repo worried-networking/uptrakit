@@ -86,8 +86,9 @@ fails and keeps the last known installed version.
 The plugin logs a warning on the host that runs the detection.
 
 Autodiscovery reports the image-index digest on any registry failure.
-Autodiscovery does not overwrite a stored installed version of a container that
-is already tracked. So this
+It does the same when the installed image index lists no manifest for the
+platform. Autodiscovery does not overwrite a stored installed version of a
+container that is already tracked. So this
 affects only a container that autodiscovery adds or adds again, or a tracked
 container that has no installed version yet. The next successful version
 detection then sets the installed version.

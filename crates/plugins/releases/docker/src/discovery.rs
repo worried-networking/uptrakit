@@ -56,7 +56,8 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
         //
         // Falls back to the image-index digest from `RepoDigests` if the registry call
         // fails. The next `detect_version` run that does not fail writes its own result
-        // (on a registry 404 that result is the same index digest). Software Discovery
+        // (after a registry 404 for the installed index, that result is the same index
+        // digest when the tracked tag still resolves). Software Discovery
         // never overwrites a stored installed_version on an active link (ADR-0037), so
         // the fallback affects only new, reactivated or NULL-version links.
         let mut per_image_cache: HashMap<String, (String, Option<String>)> = HashMap::new();
@@ -186,12 +187,24 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for DockerPlugin {
                                 info.digest.clone(),
                                 info.created_at.map(crate::registry::format_display_version),
                             ),
-                            Ok(None) | Err(_) => {
+                            Ok(None) => {
                                 tracing::warn!(
                                     image = %ir.full_ref,
+                                    digest = %digest_info.digest,
                                     platform = %p,
+                                    "installed image index lists no manifest for the platform \
+                                     during discovery; falling back to the image-index digest"
+                                );
+                                (digest_info.digest.clone(), None)
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    image = %ir.full_ref,
+                                    digest = %digest_info.digest,
+                                    platform = %p,
+                                    error = %e,
                                     "platform manifest lookup failed during discovery; \
-                                     falling back to image-index digest (will self-correct)"
+                                     falling back to the image-index digest"
                                 );
                                 (digest_info.digest.clone(), None)
                             }

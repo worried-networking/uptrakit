@@ -37,9 +37,9 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+tracing-test = { workspace = true }
 uptrakit-command = { workspace = true }
 uptrakit-shared-db = { workspace = true, features = ["migration", "db-sqlite"] }
-tracing-test = { workspace = true }
 
 [lints]
 workspace = true
