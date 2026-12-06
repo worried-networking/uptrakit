@@ -438,10 +438,12 @@ means at the query level, and the idempotency/validation contract for the write 
 `software_items` uses a partial unique index `(tenant_id, name) WHERE deactivated_at IS NULL` —
 prevents duplicate item names within a tenant while allowing re-creation after soft-delete.
 
-`host_software_item_plugins` uses the unique index `uq_hsip_hsi_role_ordinal` on
-`(host_software_item_id, role, ordinal)` — prevents duplicate role assignments for the same host-software-item link.
+`host_software_item_plugins` uses the unique index `uq_hsip_hsi_role_ordinal`
+on `(host_software_item_id, role, ordinal)`. It prevents duplicate role
+assignments for the same host-software-item link.
 The Phase 2/3 role insert path of Software Discovery relies on this collision.
-It routes existing rows into fill-if-NULL and conflict detection (see section 11).
+It routes existing rows into fill-if-NULL and conflict detection (see section
+11).
 
 Keep these in mind when writing migrations or queries that touch either table: a plain unique
 index (without the partial `WHERE` clause) on `software_items` would incorrectly block
@@ -449,50 +451,83 @@ re-creating a previously soft-deleted item under the same name.
 
 ## 11. Override fill and conflict detection
 
-A repeat Software Discovery pass never overwrites a non-NULL `host_software_item_plugins.config`.
-For a link that the host already tracks (Phase 1 match), Software Discovery never inserts role rows.
-A role assignment that the operator deleted stays deleted (no write, no notification) while another role row of that target survives.
-When every role row of a target is gone, the unchanged base insert path re-creates them.
+A repeat Software Discovery pass never overwrites a non-NULL
+`host_software_item_plugins.config`.
+For a link that the host already tracks (Phase 1 match), Software Discovery
+never inserts role rows.
+A role assignment that the operator deleted stays deleted (no write, no
+notification) while another role row of that target survives.
+When every role row of a target is gone, the unchanged base insert path
+re-creates them.
 For an existing role row, Software Discovery does the steps below.
-This applies to an already-tracked link, and to a Phase 2/3 role insert that collides with `uq_hsip_hsi_role_ordinal`.
+This applies to an already-tracked link, and to a Phase 2/3 role insert that
+collides with `uq_hsip_hsi_role_ordinal`.
 
-1. **Fill-if-NULL** — one atomic conditional
-   `UPDATE … SET config = <proposed> WHERE host_software_item_id = ? AND role = ? AND ordinal = 0 AND plugin_type = ? AND config IS NULL`
-   (SeaORM `update_many`, no select-then-write, no transaction, safe under concurrency).
-   A successful fill emits the `host_software_item_plugin.config_fill` audit event.
+1. **Fill-if-NULL** — one atomic conditional UPDATE (SeaORM `update_many`, no
+   select-then-write, no transaction, safe under concurrency):
+
+   ```sql
+   UPDATE … SET config = <proposed>
+   WHERE host_software_item_id = ? AND role = ? AND ordinal = 0
+     AND plugin_type = ? AND config IS NULL
+   ```
+
+   A successful fill emits the `host_software_item_plugin.config_fill` audit
+   event.
    The event holds linkage columns only, never config values.
-2. **Conflict detection** — if the UPDATE hits 0 rows, a follow-up read finds the cause:
-   - The stored `plugin_type` differs: one conflict with the literal key `plugin_type`.
-     For this key, the proposed and stored values are bare plugin-type ids. For other keys, values are JSON-encoded.
-   - Otherwise, each proposed key is checked:
-     an equal stored value is silent;
-     a key that is **missing** from the stored object is silent (deliberate opt-out);
-     a differing value is a conflict.
+2. **Conflict detection** — if the UPDATE hits 0 rows, a follow-up read finds
+   the cause:
+   - The stored `plugin_type` differs: one conflict with the literal key
+     `plugin_type`.
+     For this key, the proposed and stored values are bare plugin-type ids.
+     For other keys, values are JSON-encoded.
+   - Otherwise, each proposed key is checked.
+     An equal stored value is silent.
+     A key that is **missing** from the stored object is silent (deliberate
+     opt-out).
+     A differing value is a conflict.
    - The stored value always wins.
-     Removing a key from a manual override opts that key out of Software Discovery proposals for good.
+     Removing a key from a manual override opts that key out of Software
+     Discovery proposals for good.
 
-   The per-key opt-out works only while the stored override stays a non-NULL object.
-   Clearing the override stores NULL, and the next Software Discovery pass fills it again.
-   This includes removing the only key of an override in the edit form's field mode, because that mode saves an empty override as NULL.
+   The per-key opt-out works only while the stored override stays a non-NULL
+   object.
+   Clearing the override stores NULL, and the next Software Discovery pass
+   fills it again.
+   This includes removing the only key of an override in the edit form's field
+   mode, because that mode saves an empty override as NULL.
    To opt out of a single-key override, store an empty object `{}`.
-   Enter `{}` in the JSON view of the edit form, or call `PUT /api/v1/software-items/{id}/hosts/{host_id}`.
+   Enter `{}` in the JSON view of the edit form, or call
+   `PUT /api/v1/software-items/{id}/hosts/{host_id}`.
    Empty text in the JSON view still saves NULL.
 
-3. **Surfacing** — the queries return the conflicts to the web-api WebSocket handler.
-   The handler logs a warning and dispatches one `discovery_override_conflict` notification event per conflict (fire-and-forget).
-   A conflict is one conflicting key of a role row. A `plugin_type` mismatch is one conflict.
-   The handler dispatches the conflicts of each report page on that page, in `process_discovery_page_for_host()`.
-   The event fires again on every Software Discovery pass (periodic 6-hour and event-driven) while the disagreement persists.
-   Proposed values pass the same sensitive-path sanitizer as the insert path before comparison.
+3. **Surfacing** — the queries return the conflicts to the web-api WebSocket
+   handler.
+   The handler logs a warning and dispatches one `discovery_override_conflict`
+   notification event per conflict (fire-and-forget).
+   A conflict is one conflicting key of a role row. A `plugin_type` mismatch is
+   one conflict.
+   The handler dispatches the conflicts of each report page on that page, in
+   `process_discovery_page_for_host()`.
+   The event fires again on every Software Discovery pass (periodic 6-hour and
+   event-driven) while the disagreement persists.
+   Proposed values pass the same sensitive-path sanitizer as the insert path
+   before comparison.
    Conflict payloads are therefore non-sensitive by construction.
 
-The stored value always wins, whether an operator set it or an earlier Software Discovery pass did
-(decision D8 in `docs/superpowers/specs/2026-08-19-tag-series-version-handling-design.md`).
-Every Software Discovery target that reports a `config_override` takes this path, not only Proxmox helper-script targets.
-Other targets that propose an override today are Homebrew (`package_type`), RouterOS (`channel`) and Docker (`platform`).
-Fill and conflict detection run only when Software Discovery proposes a non-empty override object for the role row.
+The stored value always wins, whether an operator set it or an earlier
+Software Discovery pass did (decision D8 in
+`docs/superpowers/specs/2026-08-19-tag-series-version-handling-design.md`).
+Every Software Discovery target that reports a `config_override` takes this
+path, not only Proxmox helper-script targets.
+Other targets that propose an override today are Homebrew (`package_type`),
+RouterOS (`channel`) and Docker (`platform`).
+Fill and conflict detection run only when Software Discovery proposes a
+non-empty override object for the role row.
 A `plugin_type` conflict therefore surfaces only on such a pass.
-It stops when the operator reverts the reassignment or the target stops proposing an override.
+It stops when the operator reverts the reassignment or the target stops
+proposing an override.
 
 There is no backfill migration.
-Rows created before override synthesis heal on the next Software Discovery pass (fill-if-NULL).
+Rows created before override synthesis heal on the next Software Discovery
+pass (fill-if-NULL).

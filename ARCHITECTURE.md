@@ -355,7 +355,8 @@ Each notification crate exports a `static DESCRIPTOR: PluginDescriptor` generate
 6. Propagate the feature: `crates/ui/web-api/Cargo.toml` -> `crates/core/controller/Cargo.toml`.
 
 Supported event types: `update_available`, `update_completed`, `update_failed`, `new_software_discovered`, `new_service_enrolled`, `ca_rotated`,
-`batch_update_completed`, `batch_update_partially_completed`, `discovery_failed`, `stdin_attention`, `discovery_override_conflict`.
+`batch_update_completed`, `batch_update_partially_completed`,
+`discovery_failed`, `stdin_attention`, `discovery_override_conflict`.
 Rules can be scoped to a specific host, software item, and/or plugin type.
 `UpdateAvailable` events produce actionable notifications — on Telegram, an inline keyboard button triggers the update via a callback endpoint.
 

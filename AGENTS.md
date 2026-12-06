@@ -300,14 +300,29 @@ Each stub below states the load-bearing invariants; follow the link for mechanic
 
 ### Autodiscovery
 
-Autodiscovery detects installed software on agent hosts and surfaces it as pending software items. Invariants: discovery is event-driven + periodic
-(every 6h); **no approval workflow** — items are created immediately with `enabled: true`; re-discovery never overwrites a non-NULL
-`installed_version` on an active `host_software_item` link (creation, link-level reactivation, and NULL-fill still write) nor a non-NULL role-row
-`config` (NULL-fill still writes; a differing stored override wins and emits a `discovery_override_conflict` notification); the ignore list is
-separate from deletion (name-based `software_ignores`, only `?ignore=true` creates one); targets are structured `DiscoveryTarget` values (not opaque
-`extra`); discovery capability and `package_identifier` validation both derive from `PluginCatalog`;
-`tenant_discovery_allowlist`/`host_discovery_allowlist` tables gate which plugin types run (host overrides tenant; unconfigured = all). Full
-catalog, PHS emissions, sudo/batch detail: [docs/development/autodiscovery-internals.md](docs/development/autodiscovery-internals.md).
+Autodiscovery detects installed software on agent hosts and surfaces it as
+pending software items. Invariants:
+
+- Discovery is event-driven and periodic (every 6h).
+- There is **no approval workflow**. Items are created at once with
+  `enabled: true`.
+- Re-discovery never overwrites a non-NULL `installed_version` on an active
+  `host_software_item` link. Creation, link-level reactivation, and NULL-fill
+  still write.
+- Re-discovery never overwrites a non-NULL role-row `config`. NULL-fill still
+  writes. A differing stored override wins and emits a
+  `discovery_override_conflict` notification.
+- The ignore list is separate from deletion. It is name-based
+  (`software_ignores`), and only `?ignore=true` creates an entry.
+- Targets are structured `DiscoveryTarget` values, not opaque `extra`.
+- Discovery capability and `package_identifier` validation both derive from
+  `PluginCatalog`.
+- The `tenant_discovery_allowlist` and `host_discovery_allowlist` tables gate
+  which plugin types run. The host list overrides the tenant list, and an
+  unconfigured list means all plugin types.
+
+Full catalog, PHS emissions, sudo/batch detail:
+[autodiscovery-internals.md](docs/development/autodiscovery-internals.md).
 
 ### Plugin system
 
