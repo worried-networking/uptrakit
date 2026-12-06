@@ -503,7 +503,7 @@ mod tests {
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::SubscriberExt;
 
-    use super::{DiscoveryOverrideConflict, log_override_conflicts};
+    use super::{DiscoveryOverrideConflict, handle_discovery_results, log_override_conflicts};
 
     #[derive(Default)]
     struct FieldCapture(HashMap<String, String>);
@@ -568,5 +568,82 @@ mod tests {
                 Some(format!("\"stored-{key}\"").as_str())
             );
         }
+    }
+
+    /// The handler must forward the conflicts reported by
+    /// `process_discovery_results` to the warn log (stored value wins).
+    #[tokio::test]
+    async fn handler_logs_override_conflict_from_second_discovery_pass() {
+        use uptrakit_wire::report_tracker::ReportTracker;
+        use uptrakit_wire::{
+            DiscoveredSoftware, DiscoveryPluginResult, DiscoveryResultsPayload, DiscoveryTarget,
+            PluginRole, plugin_ids,
+        };
+
+        use crate::test_harness::fixtures::{insert_host, insert_service, link_service_host};
+        use crate::test_harness::{build_test_state, insert_default_tenant, setup_migrated_db};
+        use uptrakit_shared_db::entity::service::ServiceStatus;
+
+        let db = setup_migrated_db().await;
+        let tenant_id = insert_default_tenant(&db).await;
+        let (state, _jwt) = build_test_state(db.clone(), tenant_id).await;
+        let svc = insert_service(&db, tenant_id, ServiceStatus::Approved).await;
+        let host = insert_host(&db, tenant_id).await;
+        link_service_host(&db, svc.id, host.id).await;
+        let mut report_tracker = ReportTracker::new();
+
+        let payload_with = |tag_prefix: &str| DiscoveryResultsPayload {
+            host_machine_id: host.machine_id.clone(),
+            results: vec![DiscoveryPluginResult {
+                plugin_type: plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS.clone(),
+                plugin_config_id: None,
+                error: None,
+                discoveries: vec![DiscoveredSoftware {
+                    package_identifier: "myapp".to_string(),
+                    name: "MyApp".to_string(),
+                    installed_version: "1.2.3".to_string(),
+                    targets: vec![DiscoveryTarget {
+                        plugin_type: plugin_ids::RELEASES_GITHUB.clone(),
+                        plugin_config: serde_json::json!({}),
+                        plugin_config_name: "GitHub Releases".to_string(),
+                        roles: vec![PluginRole::FetchReleases],
+                        package_identifier: Some("owner/repo".to_string()),
+                        config_override: Some(serde_json::json!({"tag_prefix": tag_prefix})),
+                        execution_site: None,
+                    }],
+                    extra: None,
+                    featured: false,
+                    qualifier: None,
+                    plugin_package_identifier: None,
+                    installed_display_version: None,
+                }],
+            }],
+        };
+
+        // Pass 1 seeds the stored override; no capture installed.
+        handle_discovery_results(&state, svc.id, payload_with("v"), None, &mut report_tracker)
+            .await;
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(CaptureLayer(Arc::clone(&events)));
+        let _guard = tracing::subscriber::set_default(subscriber);
+        handle_discovery_results(&state, svc.id, payload_with("w"), None, &mut report_tracker)
+            .await;
+
+        let events = events.lock();
+        let conflict_events: Vec<_> = events
+            .iter()
+            .filter(|(level, fields)| {
+                level == "WARN"
+                    && fields
+                        .get("message")
+                        .is_some_and(|m| m.contains("override conflicts"))
+            })
+            .collect();
+        assert_eq!(conflict_events.len(), 1, "one conflict warn: {events:?}");
+        let fields = &conflict_events[0].1;
+        assert_eq!(fields.get("key").map(String::as_str), Some("tag_prefix"));
+        assert_eq!(fields.get("proposed").map(String::as_str), Some("\"w\""));
+        assert_eq!(fields.get("stored").map(String::as_str), Some("\"v\""));
     }
 }
