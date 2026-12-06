@@ -158,7 +158,8 @@ async fn process_discovery_page_for_host(
     log_override_conflicts(&conflicts);
 
     if !conflicts.is_empty() {
-        let host_name = host::Entity::find_by_id(host_id)
+        let host_name = uptrakit_web_api_queries::TenantDb::new(state.db().clone(), svc.tenant_id)
+            .find_by_id::<host::Entity, _>(host_id)
             .one(state.db())
             .await
             .inspect_err(|e| {

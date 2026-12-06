@@ -1463,6 +1463,158 @@ mod tests {
         assert_eq!(extra.config, None, "ordinal 1 row must stay NULL");
     }
 
+    /// A second, qualified link of the same software item on the same host
+    /// shares `(host_id, software_item_id)` with the discovered link. The fill
+    /// and the conflict read key on `host_software_item_id` (spec section 4),
+    /// so the discovered link never fills or compares the sibling's role rows.
+    #[tokio::test]
+    async fn fill_and_conflict_stay_scoped_to_their_qualifier_link() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        // The operator deletes the discovered link's execute_update row, and
+        // a sibling link with qualifier "sib" holds an execute_update row
+        // with a NULL config. Only the sibling row matches
+        // (host_id, software_item_id, execute_update, ordinal 0) now.
+        let execute_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("execute_update"))
+            .one(&db)
+            .await
+            .expect("query execute row")
+            .expect("execute row must exist");
+        HostSoftwareItemPlugin::delete_by_id(execute_row.id)
+            .exec(&db)
+            .await
+            .expect("delete execute row");
+        let now = time::OffsetDateTime::now_utc();
+        let sibling_hsi_id = Uuid::now_v7();
+        host_software_item::ActiveModel {
+            id: Set(sibling_hsi_id),
+            host_id: Set(host_id),
+            software_item_id: Set(execute_row.software_item_id),
+            qualifier: Set(Some("sib".to_string())),
+            plugin_config_id: Set(None),
+            package_identifier: Set(Some("sib".to_string())),
+            installed_version: Set(Some("1.0.0".to_string())),
+            installed_version_detected_at: Set(Some(now)),
+            installed_display_version: Set(None),
+            latest_version: Set(None),
+            latest_version_fetched_at: Set(None),
+            latest_release_metadata: Set(None),
+            last_updated_at: Set(None),
+            linked_at: Set(now),
+            update_category: Set("unknown".to_string()),
+            deactivated_at: Set(None),
+            last_discovered_at: Set(None),
+            discovery_source: Set(None),
+            missing_since: Set(None),
+        }
+        .insert(&db)
+        .await
+        .expect("insert sibling link");
+        let sibling_row_id = Uuid::now_v7();
+        host_software_item_plugin::ActiveModel {
+            id: Set(sibling_row_id),
+            host_id: Set(host_id),
+            software_item_id: Set(execute_row.software_item_id),
+            host_software_item_id: Set(sibling_hsi_id),
+            plugin_config_id: Set(execute_row.plugin_config_id),
+            plugin_type: Set(execute_row.plugin_type.clone()),
+            role: Set(execute_row.role.clone()),
+            ordinal: Set(0),
+            package_identifier: Set("sib".to_string()),
+            config: Set(None),
+            execution_site: Set(execute_row.execution_site.clone()),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(&db)
+        .await
+        .expect("insert sibling execute row");
+        let shell_pass = || DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                None,
+                Some(serde_json::json!({"version_strip_prefix": "a-v"})),
+            )],
+        };
+
+        // Pass 2: the NULL sibling row must not receive the fill.
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            shell_pass(),
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(conflicts.is_empty(), "pass 2: {conflicts:?}");
+        let sibling = HostSoftwareItemPlugin::find_by_id(sibling_row_id)
+            .one(&db)
+            .await
+            .expect("reload sibling row")
+            .expect("sibling row must exist");
+        assert_eq!(sibling.config, None, "sibling row must stay NULL");
+
+        // Pass 3: a differing sibling override must not read as a conflict
+        // of the discovered link.
+        let mut sibling: host_software_item_plugin::ActiveModel = sibling.into();
+        sibling.config = Set(Some(serde_json::json!({"version_strip_prefix": "sib-v"})));
+        sibling.update(&db).await.expect("set sibling override");
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            shell_pass(),
+        )
+        .await
+        .expect("pass 3 must succeed");
+        assert!(conflicts.is_empty(), "pass 3: {conflicts:?}");
+        let sibling = HostSoftwareItemPlugin::find_by_id(sibling_row_id)
+            .one(&db)
+            .await
+            .expect("reload sibling row")
+            .expect("sibling row must exist");
+        assert_eq!(
+            sibling.config,
+            Some(serde_json::json!({"version_strip_prefix": "sib-v"}))
+        );
+    }
+
     /// Equal stored values and proposed keys missing from the stored object
     /// are both silent (opt-out), and an empty proposed object neither
     /// fills nor conflicts.
