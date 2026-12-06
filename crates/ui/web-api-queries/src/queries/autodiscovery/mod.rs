@@ -1461,6 +1461,75 @@ mod tests {
         );
     }
 
+    /// The fill path runs the same sensitive-strip sanitizer as the insert
+    /// path: a proposed github override carrying auth_token fills only the
+    /// non-sensitive keys.
+    #[tokio::test]
+    async fn fill_path_strips_sensitive_keys() {
+        let db = setup_db().await;
+        let tenant_id = Uuid::now_v7();
+        let host_id = Uuid::now_v7();
+        let agent_id = Uuid::now_v7();
+        insert_tenant(&db, tenant_id).await;
+        insert_host(&db, host_id, tenant_id).await;
+        let ops = real_plugin_ops();
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets(
+                "myapp", "MyApp", "1.2.3", "owner", "repo",
+            )],
+        };
+        process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 1 must succeed");
+
+        let payload = DiscoveryResultsPayload {
+            host_machine_id: host_id.to_string(),
+            results: vec![phs_result_with_two_targets_and_overrides(
+                "myapp",
+                "MyApp",
+                "1.2.3",
+                "owner",
+                "repo",
+                Some(serde_json::json!({"tag_prefix": "v2", "auth_token": "hunter2"})),
+                None,
+            )],
+        };
+        let conflicts = process_discovery_results(
+            &db,
+            &test_emitter(),
+            agent_id,
+            tenant_id,
+            host_id,
+            &ops,
+            payload,
+        )
+        .await
+        .expect("pass 2 must succeed");
+        assert!(conflicts.is_empty());
+
+        let fetch_row = HostSoftwareItemPlugin::find()
+            .filter(host_software_item_plugin::Column::Role.eq("fetch_releases"))
+            .one(&db)
+            .await
+            .expect("query fetch row")
+            .expect("fetch row must exist");
+        assert_eq!(
+            fetch_row.config,
+            Some(serde_json::json!({"tag_prefix": "v2"})),
+            "auth_token must be stripped before the fill write"
+        );
+    }
+
     /// Inserted role rows carry the link's `host_software_item_id`, the
     /// target's `execution_site` and a fresh `created_at == updated_at`; a
     /// later fill bumps `updated_at` to the fill time.
