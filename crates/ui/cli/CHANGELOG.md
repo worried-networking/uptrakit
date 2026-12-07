@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/worried-networking/uptrakit/compare/uptrakit-cli-v0.0.6...uptrakit-cli-v0.0.7) - 2026-12-07
+
+### Added
+
+- discovery_override_conflict notification with per-conflict dispatch
+- *(cli)* warn on orphaned Controller token for every post-grant login abort
+- *(cli)* login write-on-success — /auth/me identity, naming, locked write
+- *(cli)* rework login pre-grant flow — capture gate, seeding, return-the-pin
+- *(cli)* auth status reports effective pin; token/status onto resolver seams
+- *(cli)* four-case profile resolution with GlobalOrigins bundle threading
+- *(cli)* add global --profile flag with ArgOrigin provenance
+- *(cli)* add profile-store mutations, directional write order, five-state classification
+- *(cli)* advisory locking for auth-profile store (bounded RMW + degraded read)
+- *(cli)* fail-closed unlocked read primitive for auth-profile store
+- *(cli)* keyed auth-profile store model + store-path seam
+- *(cli)* add auth-profile naming layer
+- ban direct reqwest client construction via clippy disallowed-methods
+
+### Fixed
+
+- *(cli)* route login in-lock CA-pin recheck through shared carve-out helper
+- *(cli)* guard explicit --profile pin-only upgrade against identity duplication
+- *(cli)* correct profile-store doc drift and test hygiene
+- *(shared)* explicit redirect policies and agent-core SSRF resolver
+
 ## [0.0.6](https://github.com/worried-networking/uptrakit/compare/uptrakit-cli-v0.0.5...uptrakit-cli-v0.0.6) - 2026-08-18
 
 ### Fixed
