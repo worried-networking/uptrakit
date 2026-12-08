@@ -648,6 +648,12 @@ pub(crate) struct MockRegistryClient {
     /// `platform_digest_should_fail` is checked first; this set is checked
     /// before `platform_digest_by_reference`.
     pub platform_digest_not_found_references: std::collections::HashSet<String>,
+    /// References for which `get_platform_manifest_digest` returns a registry
+    /// API error (`DockerError::ApiError`) with the mapped status, for example
+    /// 403 or 500. This map is checked after
+    /// `platform_digest_not_found_references`.
+    pub platform_digest_api_error_by_reference:
+        std::collections::HashMap<String, reqwest::StatusCode>,
 }
 
 #[cfg(all(test, feature = "daemon"))]
@@ -698,6 +704,12 @@ impl RegistryClientOps for MockRegistryClient {
             bail!(DockerError::ApiError {
                 status: reqwest::StatusCode::NOT_FOUND,
                 message: format!("mock registry: manifest unknown for reference {reference}"),
+            });
+        }
+        if let Some(status) = self.platform_digest_api_error_by_reference.get(reference) {
+            bail!(DockerError::ApiError {
+                status: *status,
+                message: format!("mock registry: status {status} for reference {reference}"),
             });
         }
         if !self.platform_digest_by_reference.is_empty() {

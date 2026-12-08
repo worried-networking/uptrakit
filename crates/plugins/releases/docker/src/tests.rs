@@ -2168,6 +2168,83 @@ async fn digest_pinned_detect_errors_on_non_404_digest_failure_when_tag_resolves
     assert!(results[0].installed_version.is_none());
 }
 
+/// Builds a plugin with platform `linux/amd64` whose registry answers the
+/// lookup by the installed index digest with an API error of `status`, while
+/// the tracked tag resolves. Only a 404 starts the tag lookup, so a 404 arm
+/// that matches any API error reports the local index digest for this plugin.
+fn plugin_with_digest_api_error(status: reqwest::StatusCode) -> crate::error::Result<DockerPlugin> {
+    let mock_docker = Arc::new(MockDockerClient {
+        inspect_result: Some(pinned_index_a()),
+        inspect_os: Some("linux".to_string()),
+        inspect_architecture: Some("amd64".to_string()),
+        ..Default::default()
+    });
+    let mut api_errors = std::collections::HashMap::new();
+    api_errors.insert(pinned_index_a(), status);
+    let mut by_reference = std::collections::HashMap::new();
+    by_reference.insert(
+        "latest".to_string(),
+        crate::registry::ManifestInfo {
+            digest: pinned_platform_b(),
+            created_at: None,
+        },
+    );
+    let mock_registry = Arc::new(crate::registry::MockRegistryClient {
+        platform_digest_api_error_by_reference: api_errors,
+        platform_digest_by_reference: by_reference,
+        ..Default::default()
+    });
+    let config = DockerConfig {
+        platform: Some("linux/amd64".to_string()),
+        ..Default::default()
+    };
+    DockerPlugin::new_for_test_with_registry(config, mock_executor(), mock_docker, mock_registry)
+}
+
+/// Platform configured, the registry answers 403 for the installed index
+/// digest and the tracked tag resolves: detect returns `Err`, and batch_detect
+/// records an error with no installed version.
+#[tokio::test]
+async fn digest_pinned_detect_errors_on_403_for_digest_when_tag_resolves() {
+    let plugin = plugin_with_digest_api_error(reqwest::StatusCode::FORBIDDEN).unwrap();
+
+    let result = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await;
+    assert!(
+        result.is_err(),
+        "a 403 for the installed index digest must keep Err"
+    );
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_some());
+    assert!(results[0].installed_version.is_none());
+}
+
+/// Platform configured, the registry answers 500 for the installed index
+/// digest and the tracked tag resolves: detect returns `Err`, and batch_detect
+/// records an error with no installed version.
+#[tokio::test]
+async fn digest_pinned_detect_errors_on_500_for_digest_when_tag_resolves() {
+    let plugin = plugin_with_digest_api_error(reqwest::StatusCode::INTERNAL_SERVER_ERROR).unwrap();
+
+    let result = plugin
+        .detect_installed_version("nodered/node-red:latest")
+        .await;
+    assert!(
+        result.is_err(),
+        "a 500 for the installed index digest must keep Err"
+    );
+
+    let items = vec![BatchDetectItem::new("nodered/node-red:latest".to_string())];
+    let results = plugin.batch_detect(&items).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].error.is_some());
+    assert!(results[0].installed_version.is_none());
+}
+
 // ── discover_software — platform-digest namespace fix ─────────────────────
 //
 // When auto-discovery inspects a multi-arch image and detects a platform from
