@@ -256,8 +256,10 @@ Uptrakit auto-creates a config named `"npm"` when the first agent with npm suppo
 and no matching plugin config exists.
 
 Upstream release versions are fetched from the npm registry (no local
-package index needed); [Release Fetching](npm-plugin.md#release-fetching) names the process that sends
-the request. Updates are executed on the agent via `npm install -g <pkg>@<version>` and require `sudo` access. See [npm Plugin](npm-plugin.md) for details.
+package index needed). [Release Fetching](npm-plugin.md#release-fetching)
+names the process that sends the request. Updates are executed on the agent
+via `npm install -g <pkg>@<version>` and require `sudo` access. See
+[npm Plugin](npm-plugin.md) for details.
 
 ### `package-manager.mas` configuration fields
 

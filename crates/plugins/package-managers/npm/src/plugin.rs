@@ -660,6 +660,38 @@ mod tests {
     }
 
     #[test]
+    fn parse_dist_tags_reads_alpha_rc_and_canary_tags() {
+        let config = NpmConfig {
+            include_prereleases: true,
+            registry_url: None,
+        };
+        let plugin = NpmPlugin::new(config, test_runtime()).expect("create");
+        // `foo` is not a pre-release dist-tag, so it must not be emitted.
+        let json = serde_json::json!({
+            "latest": "1.0.0",
+            "alpha": "1.1.0-alpha.1",
+            "rc": "1.1.0-rc.1",
+            "canary": "1.1.0-canary.1",
+            "foo": "9.9.9"
+        });
+        let mut tags: Vec<(String, bool)> = plugin
+            .parse_dist_tags(&json, "n8n")
+            .into_iter()
+            .map(|r| (r.tag, r.is_prerelease))
+            .collect();
+        tags.sort();
+        assert_eq!(
+            tags,
+            vec![
+                ("1.0.0".to_owned(), false),
+                ("1.1.0-alpha.1".to_owned(), true),
+                ("1.1.0-canary.1".to_owned(), true),
+                ("1.1.0-rc.1".to_owned(), true),
+            ]
+        );
+    }
+
+    #[test]
     fn parse_dist_tags_latest_with_prerelease_suffix() {
         let plugin = NpmPlugin::new(NpmConfig::default(), test_runtime()).expect("create");
         let json = serde_json::json!({ "latest": "2.0.0-next.1" });

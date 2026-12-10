@@ -81,34 +81,41 @@ absent.
 
 ### Release Fetching
 
-The plugin reads the dist-tags of the package from the npm registry. The request comes from the process
-that runs the release check for the host. With the default execution site (`auto`) or `agent`, that is the
-Agent on the host, or the Agent-SSH instance that tracks the host. With execution site `controller`, it is
-the controller, or the External Scheduler when one is deployed:
+The plugin reads the dist-tags of the package from the npm registry. The
+request comes from the process that runs the release check for the host. With
+the default execution site (`auto`) or `agent`, that is the Agent on the host,
+or the Agent-SSH instance that tracks the host. With execution site
+`controller`, it is the controller, or the External Scheduler when one is
+deployed:
 
 ```text
 GET https://registry.npmjs.org/-/package/<package>/dist-tags
 ```
 
 Scoped packages are URL-encoded: `@scope/name` →
-`https://registry.npmjs.org/-/package/@scope%2Fname/dist-tags`. This is the endpoint that
-`npm dist-tag ls` uses. The response maps each dist-tag to one version, so it stays small however
-many versions the package has.
+`https://registry.npmjs.org/-/package/@scope%2Fname/dist-tags`. This is the
+endpoint that `npm dist-tag ls` uses. The response maps each dist-tag to one
+version, so it stays small however many versions the package has.
 
 The plugin reads:
 
-- **`latest`** — always returned as the primary release (`is_prerelease: false`).
+- **`latest`** — always returned as the primary release
+  (`is_prerelease: false`).
 - **Pre-release dist-tags** (`next`, `beta`, `alpha`, `rc`, `canary`) — returned only when
   `include_prereleases: true`, deduplicated by version.
 
-The dist-tags endpoint has no publish times, so npm releases have no release date. The Dashboard and
-the Home Assistant `release_date` attribute show no date for npm packages.
+The dist-tags endpoint has no publish times, so npm releases have no release
+date. The Dashboard and the Home Assistant `release_date` attribute show no
+date for npm packages.
 
-A custom `registry_url` must serve the same endpoint: `<registry_url>/-/package/<package>/dist-tags`. The registry must be
-reachable from that process. If the registry answers HTTP 404, the plugin reports no
-releases for the package. For a custom `registry_url`, Uptrakit also logs a warning from the process that runs the release
-checks. The configuration test does not contact the registry. To check a custom registry, run
-`npm dist-tag ls <package> --registry <registry_url>`, which reads the same endpoint.
+A custom `registry_url` must serve the same endpoint:
+`<registry_url>/-/package/<package>/dist-tags`. The registry must be reachable
+from that process. If the registry answers HTTP 404, the plugin reports no
+releases for the package. For a custom `registry_url`, Uptrakit also logs a
+warning from the process that runs the release checks. The configuration test
+does not contact the registry. To check a custom registry, run
+`npm dist-tag ls <package> --registry <registry_url>`, which reads the same
+endpoint.
 
 ### Updates (agent-side, privileged)
 
