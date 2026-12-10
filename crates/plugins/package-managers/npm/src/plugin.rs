@@ -7,8 +7,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use uptrakit_plugin_infrastructure_core::command::CommandExecutor;
 use uptrakit_plugin_infrastructure_core::{
     ConfigModel, ConfigTestKind, HostRequirements, HostRuntime, PluginConfig,
@@ -162,22 +160,27 @@ pub fn validate_version(version: &str) -> std::result::Result<(), PluginConfigVa
 /// The default npm registry base URL.
 const DEFAULT_REGISTRY_BASE: &str = "https://registry.npmjs.org";
 
-/// Build the npm registry URL for a package identifier.
+/// Build the npm dist-tags URL for a package identifier.
+///
+/// Returns `<base>/-/package/<name>/dist-tags`, the endpoint that
+/// `npm dist-tag ls` reads. The response maps each dist-tag to one version,
+/// so its size does not grow with the version count of the package.
 ///
 /// Scoped packages (`@scope/name`) are URL-encoded: the `/` is encoded as `%2F`.
 ///
 /// The `registry_base` parameter overrides the default (`https://registry.npmjs.org`).
 /// Pass `None` to use the default.
-pub fn npm_registry_url(package_identifier: &str, registry_base: Option<&str>) -> String {
+#[must_use]
+pub(crate) fn npm_dist_tags_url(package_identifier: &str, registry_base: Option<&str>) -> String {
     let base = registry_base
         .unwrap_or(DEFAULT_REGISTRY_BASE)
         .trim_end_matches('/');
     if let Some(without_at) = package_identifier.strip_prefix('@') {
         // Encode `@scope/name` as `@scope%2Fname`.
         let encoded = without_at.replacen('/', "%2F", 1);
-        format!("{base}/@{encoded}")
+        format!("{base}/-/package/@{encoded}/dist-tags")
     } else {
-        format!("{base}/{package_identifier}")
+        format!("{base}/-/package/{package_identifier}/dist-tags")
     }
 }
 
@@ -293,22 +296,25 @@ impl NpmPlugin {
             .collect()
     }
 
-    /// Parse upstream releases from the npm registry API response.
+    /// Parse upstream releases from an npm dist-tags response.
     ///
-    /// Reads `dist-tags.latest` as the primary release. If `include_prereleases`
-    /// is enabled, also emits entries for dist-tags `next`, `beta`, `alpha`,
-    /// `rc`, `canary` — deduplicated against the `latest` version.
-    pub(crate) fn parse_registry_response(
+    /// The response of `GET <registry>/-/package/<name>/dist-tags` is a flat
+    /// object that maps each dist-tag to a version, for example
+    /// `{"latest":"2.50.9","next":"2.50.5"}`. Reads `latest` as the primary
+    /// release. If `include_prereleases` is enabled, also emits entries for the
+    /// dist-tags `next`, `beta`, `alpha`, `rc`, `canary`, deduplicated against
+    /// the `latest` version.
+    ///
+    /// The endpoint carries no publish time, so `published_at` stays `None`.
+    #[must_use]
+    pub(crate) fn parse_dist_tags(
         &self,
         json: &serde_json::Value,
         package_identifier: &str,
     ) -> Vec<UpstreamRelease> {
-        let dist_tags = match json.get("dist-tags").and_then(|d| d.as_object()) {
-            Some(t) => t,
-            None => return vec![],
+        let Some(dist_tags) = json.as_object() else {
+            return vec![];
         };
-
-        let time_map = json.get("time").and_then(|t| t.as_object());
 
         let mut releases = Vec::new();
         let mut seen_versions = HashSet::new();
@@ -316,32 +322,12 @@ impl NpmPlugin {
         // Always emit `latest`.
         if let Some(latest_version) = dist_tags.get("latest").and_then(|v| v.as_str()) {
             seen_versions.insert(latest_version.to_string());
-            let published_at = time_map
-                .and_then(|t| t.get(latest_version))
-                .and_then(|v| v.as_str())
-                .and_then(|s| {
-                    OffsetDateTime::parse(s, &Rfc3339)
-                        .inspect_err(|e| {
-                            tracing::warn!(
-                                package = %package_identifier,
-                                version = %latest_version,
-                                error = %e,
-                                "failed to parse published_at for latest"
-                            );
-                        })
-                        .ok()
-                });
-
-            releases.push({
-                let mut r = UpstreamRelease::new(
-                    Version::new(latest_version),
-                    latest_version.to_string(),
-                    false,
-                    npm_release_url(package_identifier, latest_version),
-                );
-                r.published_at = published_at;
-                r
-            });
+            releases.push(UpstreamRelease::new(
+                Version::new(latest_version),
+                latest_version.to_string(),
+                false,
+                npm_release_url(package_identifier, latest_version),
+            ));
         }
 
         // Emit pre-release dist-tags if configured.
@@ -354,34 +340,12 @@ impl NpmPlugin {
                     // Already emitted (matches `latest`).
                     continue;
                 }
-
-                let published_at = time_map
-                    .and_then(|t| t.get(version))
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| {
-                        OffsetDateTime::parse(s, &Rfc3339)
-                            .inspect_err(|e| {
-                                tracing::warn!(
-                                    package = %package_identifier,
-                                    version = %version,
-                                    tag = %tag,
-                                    error = %e,
-                                    "failed to parse published_at for pre-release"
-                                );
-                            })
-                            .ok()
-                    });
-
-                releases.push({
-                    let mut r = UpstreamRelease::new(
-                        Version::new(version),
-                        version.to_string(),
-                        true,
-                        npm_release_url(package_identifier, version),
-                    );
-                    r.published_at = published_at;
-                    r
-                });
+                releases.push(UpstreamRelease::new(
+                    Version::new(version),
+                    version.to_string(),
+                    true,
+                    npm_release_url(package_identifier, version),
+                ));
             }
         }
 
@@ -502,42 +466,54 @@ mod tests {
         assert!(validate_identifier(&long).is_err());
     }
 
-    // ── npm_registry_url ──────────────────────────────────────────────────────
+    // ── npm_dist_tags_url ─────────────────────────────────────────────────────
 
     #[test]
-    fn registry_url_plain_package() {
+    fn dist_tags_url_plain_package() {
         assert_eq!(
-            npm_registry_url("n8n", None),
-            "https://registry.npmjs.org/n8n"
+            npm_dist_tags_url("n8n", None),
+            "https://registry.npmjs.org/-/package/n8n/dist-tags"
         );
     }
 
     #[test]
-    fn registry_url_scoped_package() {
+    fn dist_tags_url_scoped_package() {
         assert_eq!(
-            npm_registry_url("@angular/cli", None),
-            "https://registry.npmjs.org/@angular%2Fcli"
+            npm_dist_tags_url("@angular/cli", None),
+            "https://registry.npmjs.org/-/package/@angular%2Fcli/dist-tags"
         );
     }
 
     #[test]
-    fn registry_url_scoped_nested_slash_only_encodes_first() {
+    fn dist_tags_url_scoped_nested_slash_only_encodes_first() {
         // Only the first `/` after the scope is encoded.
         assert_eq!(
-            npm_registry_url("@scope/name", None),
-            "https://registry.npmjs.org/@scope%2Fname"
+            npm_dist_tags_url("@scope/name/sub", None),
+            "https://registry.npmjs.org/-/package/@scope%2Fname/sub/dist-tags"
         );
     }
 
     #[test]
-    fn registry_url_custom_base() {
+    fn dist_tags_url_custom_base() {
         assert_eq!(
-            npm_registry_url("lodash", Some("https://my.registry.example.com")),
-            "https://my.registry.example.com/lodash"
+            npm_dist_tags_url("lodash", Some("https://my.registry.example.com")),
+            "https://my.registry.example.com/-/package/lodash/dist-tags"
         );
         assert_eq!(
-            npm_registry_url("@scope/pkg", Some("https://my.registry.example.com/")),
-            "https://my.registry.example.com/@scope%2Fpkg"
+            npm_dist_tags_url("@scope/pkg", Some("https://my.registry.example.com/")),
+            "https://my.registry.example.com/-/package/@scope%2Fpkg/dist-tags"
+        );
+    }
+
+    #[test]
+    fn dist_tags_url_custom_base_keeps_path_prefix() {
+        // Repository managers serve npm under a path prefix.
+        assert_eq!(
+            npm_dist_tags_url(
+                "lodash",
+                Some("https://nexus.example.com/repository/npm-proxy/")
+            ),
+            "https://nexus.example.com/repository/npm-proxy/-/package/lodash/dist-tags"
         );
     }
 
@@ -612,39 +588,32 @@ mod tests {
         assert!(NpmPlugin::parse_npm_list_all(json).is_empty());
     }
 
-    // ── parse_registry_response ───────────────────────────────────────────────
+    // ── parse_dist_tags ───────────────────────────────────────────────────────
 
     #[test]
-    fn parse_registry_response_latest_only() {
-        let config = NpmConfig::default();
-        let plugin = NpmPlugin::new(config, test_runtime()).expect("create");
-        let json = serde_json::json!({
-            "dist-tags": { "latest": "1.18.0" },
-            "time": { "1.18.0": "2024-01-15T10:00:00.000Z" }
-        });
-        let releases = plugin.parse_registry_response(&json, "n8n");
+    fn parse_dist_tags_latest_only() {
+        let plugin = NpmPlugin::new(NpmConfig::default(), test_runtime()).expect("create");
+        let json = serde_json::json!({ "latest": "1.18.0", "next": "1.19.0-beta.1" });
+        let releases = plugin.parse_dist_tags(&json, "n8n");
         assert_eq!(releases.len(), 1);
         assert_eq!(releases[0].tag, "1.18.0");
         assert!(!releases[0].is_prerelease);
-        assert!(releases[0].published_at.is_some());
+        assert!(releases[0].published_at.is_none());
     }
 
     #[test]
-    fn parse_registry_response_with_prereleases() {
+    fn parse_dist_tags_with_prereleases() {
         let config = NpmConfig {
             include_prereleases: true,
             registry_url: None,
         };
         let plugin = NpmPlugin::new(config, test_runtime()).expect("create");
         let json = serde_json::json!({
-            "dist-tags": {
-                "latest": "1.18.0",
-                "next": "1.19.0-beta.1",
-                "beta": "1.19.0-beta.1"
-            },
-            "time": {}
+            "latest": "1.18.0",
+            "next": "1.19.0-beta.1",
+            "beta": "1.19.0-beta.1"
         });
-        let releases = plugin.parse_registry_response(&json, "n8n");
+        let releases = plugin.parse_dist_tags(&json, "n8n");
         // latest + next (beta deduped against next's version)
         assert_eq!(releases.len(), 2);
         assert!(
@@ -657,35 +626,85 @@ mod tests {
                 .iter()
                 .any(|r| r.tag == "1.19.0-beta.1" && r.is_prerelease)
         );
+        for (tag, url) in [
+            ("1.18.0", "https://www.npmjs.com/package/n8n/v/1.18.0"),
+            (
+                "1.19.0-beta.1",
+                "https://www.npmjs.com/package/n8n/v/1.19.0-beta.1",
+            ),
+        ] {
+            let release = releases
+                .iter()
+                .find(|r| r.tag == tag)
+                .expect("release present");
+            assert_eq!(release.version.to_string(), tag);
+            assert_eq!(release.release_url, url);
+        }
     }
 
     #[test]
-    fn parse_registry_response_prerelease_same_as_latest_deduped() {
+    fn parse_dist_tags_reads_next_tag() {
         let config = NpmConfig {
             include_prereleases: true,
             registry_url: None,
         };
         let plugin = NpmPlugin::new(config, test_runtime()).expect("create");
-        let json = serde_json::json!({
-            "dist-tags": {
-                "latest": "1.18.0",
-                "next": "1.18.0"
-            },
-            "time": {}
-        });
-        let releases = plugin.parse_registry_response(&json, "n8n");
+        let json = serde_json::json!({ "latest": "1.18.0", "next": "1.19.0-next.1" });
+        let releases = plugin.parse_dist_tags(&json, "n8n");
+        assert_eq!(releases.len(), 2);
+        assert!(
+            releases
+                .iter()
+                .any(|r| r.tag == "1.19.0-next.1" && r.is_prerelease)
+        );
+    }
+
+    #[test]
+    fn parse_dist_tags_latest_with_prerelease_suffix() {
+        let plugin = NpmPlugin::new(NpmConfig::default(), test_runtime()).expect("create");
+        let json = serde_json::json!({ "latest": "2.0.0-next.1" });
+        let releases = plugin.parse_dist_tags(&json, "n8n");
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].tag, "2.0.0-next.1");
+        assert_eq!(releases[0].version.to_string(), "2.0.0-next.1");
+        assert!(!releases[0].is_prerelease);
+        assert_eq!(
+            releases[0].release_url,
+            "https://www.npmjs.com/package/n8n/v/2.0.0-next.1"
+        );
+    }
+
+    #[test]
+    fn parse_dist_tags_prerelease_same_as_latest_deduped() {
+        let config = NpmConfig {
+            include_prereleases: true,
+            registry_url: None,
+        };
+        let plugin = NpmPlugin::new(config, test_runtime()).expect("create");
+        let json = serde_json::json!({ "latest": "1.18.0", "next": "1.18.0" });
+        let releases = plugin.parse_dist_tags(&json, "n8n");
         // next version equals latest → deduplicated
         assert_eq!(releases.len(), 1);
         assert_eq!(releases[0].tag, "1.18.0");
     }
 
     #[test]
-    fn parse_registry_response_no_dist_tags() {
-        let config = NpmConfig::default();
-        let plugin = NpmPlugin::new(config, test_runtime()).expect("create");
+    fn parse_dist_tags_without_latest_is_empty() {
+        let plugin = NpmPlugin::new(NpmConfig::default(), test_runtime()).expect("create");
         let json = serde_json::json!({});
-        let releases = plugin.parse_registry_response(&json, "n8n");
-        assert!(releases.is_empty());
+        assert!(plugin.parse_dist_tags(&json, "n8n").is_empty());
+        // A non-object body (array) carries no dist-tags.
+        let array = serde_json::json!(["1.18.0"]);
+        assert!(plugin.parse_dist_tags(&array, "n8n").is_empty());
+    }
+
+    #[test]
+    fn parse_dist_tags_ignores_packument_shape() {
+        // The dist-tags endpoint returns a flat object. A nested `dist-tags`
+        // key is the packument shape and must not be read.
+        let plugin = NpmPlugin::new(NpmConfig::default(), test_runtime()).expect("create");
+        let json = serde_json::json!({ "dist-tags": { "latest": "1.18.0" } });
+        assert!(plugin.parse_dist_tags(&json, "n8n").is_empty());
     }
 
     // ── plugin_type_id ──────────────────────────────────────────────────────

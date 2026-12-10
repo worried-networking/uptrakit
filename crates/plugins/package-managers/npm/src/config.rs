@@ -20,6 +20,7 @@ pub struct NpmConfig {
     ///
     /// When `None` (default), uses `https://registry.npmjs.org`.
     /// Set this to use a private registry or a self-hosted mirror.
+    /// The registry must serve the dist-tags endpoint `<registry_url>/-/package/<name>/dist-tags`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_url: Option<String>,
 }
@@ -78,7 +79,7 @@ impl PluginConfig for NpmConfig {
                 .with_type(FormFieldType::Text)
                 .with_help_text(
                     "Override the npm registry. Defaults to https://registry.npmjs.org. \
-                     Must use https. Set for a private registry or self-hosted mirror.",
+                     Must use https and serve the npm dist-tags endpoint. Set for a private registry or self-hosted mirror.",
                 ),
         ]
     }
