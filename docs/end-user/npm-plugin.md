@@ -7,7 +7,7 @@ description: The npm plugin tracks globally installed Node.js packages managed v
 # npm Plugin (`package-manager.npm`)
 
 The npm plugin tracks globally installed Node.js packages that are managed via
-`npm install -g`. It supports version detection, controller-side release fetching from
+`npm install -g`. It supports version detection, release fetching from
 the npm registry, autodiscovery of globally installed packages, and privileged updates.
 
 ## When to Use
@@ -48,9 +48,10 @@ Examples: `@angular/cli`, `@nestjs/cli`, `@scope/my-tool`
 
 ## Configuration
 
-| Field                 | Required | Default | Description                                                                                                                                                |
-| --------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `include_prereleases` | No       | `false` | Include pre-release dist-tags (`next`, `beta`, `alpha`, `rc`, `canary`) in upstream release results. When `false`, only the `latest` dist-tag is returned. |
+| Field                 | Required | Default                      | Description                                                                                                                                                 |
+| --------------------- | -------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `include_prereleases` | No       | `false`                      | Include pre-release dist-tags (`next`, `beta`, `alpha`, `rc`, `canary`) in upstream release results. When `false`, only the `latest` dist-tag is returned.  |
+| `registry_url`        | No       | `https://registry.npmjs.org` | Base URL of a private npm registry or mirror. Must use `https`. The registry must serve the dist-tags endpoint (see [Release Fetching](#release-fetching)). |
 
 **Minimal configuration (all defaults):**
 
@@ -78,23 +79,36 @@ and parses the `dependencies.<package>.version` field from the JSON output. If t
 is not installed globally, the command exits non-zero and the agent reports the version as
 absent.
 
-### Release Fetching (controller-side)
+### Release Fetching
 
-The controller queries the npm registry directly:
+The plugin reads the dist-tags of the package from the npm registry. The request comes from the process
+that runs the release check for the host. With the default execution site (`auto`) or `agent`, that is the
+Agent on the host, or the Agent-SSH instance that tracks the host. With execution site `controller`, it is
+the controller, or the External Scheduler when one is deployed:
 
 ```text
-GET https://registry.npmjs.org/<package>
+GET https://registry.npmjs.org/-/package/<package>/dist-tags
 ```
 
-Scoped packages are URL-encoded: `@scope/name` → `https://registry.npmjs.org/@scope%2Fname`.
+Scoped packages are URL-encoded: `@scope/name` →
+`https://registry.npmjs.org/-/package/@scope%2Fname/dist-tags`. This is the endpoint that
+`npm dist-tag ls` uses. The response maps each dist-tag to one version, so it stays small however
+many versions the package has.
 
 The plugin reads:
 
-- **`dist-tags.latest`** — always returned as the primary release (`is_prerelease: false`).
+- **`latest`** — always returned as the primary release (`is_prerelease: false`).
 - **Pre-release dist-tags** (`next`, `beta`, `alpha`, `rc`, `canary`) — returned only when
-  `include_prereleases: true`, deduplicated against `latest`.
+  `include_prereleases: true`, deduplicated by version.
 
-Published timestamps are parsed from the `time` object in the registry response.
+The dist-tags endpoint has no publish times, so npm releases have no release date. The Dashboard and
+the Home Assistant `release_date` attribute show no date for npm packages.
+
+A custom `registry_url` must serve the same endpoint: `<registry_url>/-/package/<package>/dist-tags`. The registry must be
+reachable from that process. If the registry answers HTTP 404, the plugin reports no
+releases for the package. For a custom `registry_url`, Uptrakit also logs a warning from the process that runs the release
+checks. The configuration test does not contact the registry. To check a custom registry, run
+`npm dist-tag ls <package> --registry <registry_url>`, which reads the same endpoint.
 
 ### Updates (agent-side, privileged)
 

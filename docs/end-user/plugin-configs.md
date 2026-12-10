@@ -31,7 +31,7 @@ Uptrakit ships with seventeen built-in plugin types:
 | `discovery.proxmox-helper-scripts` | Discovery-only. Scans the container's update script, fetches each CT script, and synthesizes downstream plugin configs automatically. Does not perform version detection or updates directly.                                                     | Yes           |
 | `package-manager.apt`              | Tracks Debian/Ubuntu packages managed by APT. Installed and latest versions are resolved locally by the agent using `dpkg` and `apt-cache`. Requires `sudo` access for updates and index refresh.                                                 | Yes           |
 | `package-manager.dnf`              | Tracks RPM packages managed by DNF on Fedora/RHEL/Rocky/AlmaLinux and other RPM-based distributions. Installed and latest versions are resolved locally by the agent using `rpm` and `dnf`. Requires `sudo` access for updates and index refresh. | Yes           |
-| `package-manager.npm`              | Tracks globally installed npm packages. Fetches upstream versions from the npm registry (controller-side). Discovers globally installed packages and executes updates via `npm install -g`. Requires `sudo` access for updates.                   | Yes           |
+| `package-manager.npm`              | Tracks globally installed npm packages. Fetches upstream versions from the npm registry. Discovers globally installed packages and executes updates via `npm install -g`. Requires `sudo` access for updates.                                     | Yes           |
 | `package-manager.mas`              | Tracks Mac App Store apps via the `mas` CLI tool. Agent-side only. Discovers installed apps and checks for updates via `mas list` and `mas outdated`. No `sudo` required. Requires `brew install mas`.                                            | Yes           |
 | `package-manager.pacman`           | Tracks Arch Linux packages managed by Pacman. Installed versions are resolved locally by the agent using `pacman -Q`; latest versions are fetched from repositories using `pacman -Si`. Requires `sudo` access for updates and database sync.     | Yes           |
 | `package-manager.pkg`              | Tracks packages managed by the BSD `pkg` tool (FreeBSD, TrueNAS SCALE, OPNsense, pfSense, DragonFly BSD). Installed and available versions are resolved locally by the agent. Requires `sudo` access for updates and index refresh.               | Yes           |
@@ -238,9 +238,10 @@ For full details and `sudoers` configuration requirements, see
 
 ### `package-manager.npm` configuration fields
 
-| Field                 | Required | Description                                                                                                                 |
-| --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `include_prereleases` | No       | Include pre-release dist-tags (`next`, `beta`, `alpha`, `rc`, `canary`) when fetching upstream releases (default: `false`). |
+| Field                 | Required | Description                                                                                                                                                                                                                                |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `include_prereleases` | No       | Include pre-release dist-tags (`next`, `beta`, `alpha`, `rc`, `canary`) when fetching upstream releases (default: `false`).                                                                                                                |
+| `registry_url`        | No       | Base URL of a private npm registry or mirror (default: `https://registry.npmjs.org`). Must use `https` and serve the dist-tags endpoint `<registry_url>/-/package/<package>/dist-tags` (see [npm Plugin](npm-plugin.md#release-fetching)). |
 
 The npm plugin supports both **plain packages** (e.g. `n8n`, `pm2`) and **scoped packages**
 (e.g. `@angular/cli`). The `package_identifier` must follow npm naming conventions
@@ -254,9 +255,9 @@ The npm plugin supports both **plain packages** (e.g. `n8n`, `pm2`) and **scoped
 Uptrakit auto-creates a config named `"npm"` when the first agent with npm support connects
 and no matching plugin config exists.
 
-Upstream release versions are fetched from the npm registry by the controller (no local
-package index needed). Updates are executed on the agent via `npm install -g <pkg>@<version>`
-and require `sudo` access. See [npm Plugin](npm-plugin.md) for details.
+Upstream release versions are fetched from the npm registry (no local
+package index needed); [Release Fetching](npm-plugin.md#release-fetching) names the process that sends
+the request. Updates are executed on the agent via `npm install -g <pkg>@<version>` and require `sudo` access. See [npm Plugin](npm-plugin.md) for details.
 
 ### `package-manager.mas` configuration fields
 

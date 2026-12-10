@@ -47,12 +47,12 @@ The `items/{item_id}/attributes` payload contains:
 }
 ```
 
-| Field             | Type    | Description                                                                                                                    |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `in_progress`     | boolean | `true` while an update is pending or executing                                                                                 |
-| `update_category` | string? | Classification of the pending update: `"security"`, `"bugfix"`, `"feature"`, or `"unknown"`. Absent if no update is available. |
-| `release_date`    | string? | ISO 8601 date of the latest release (`"YYYY-MM-DD"`). Absent when release metadata is unavailable.                             |
-| `last_checked_at` | string? | ISO 8601 timestamp of the last installed-version check. Absent if never checked.                                               |
+| Field             | Type    | Description                                                                                                                                        |
+| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `in_progress`     | boolean | `true` while an update is pending or executing                                                                                                     |
+| `update_category` | string? | Classification of the pending update: `"security"`, `"bugfix"`, `"feature"`, or `"unknown"`. Absent if no update is available.                     |
+| `release_date`    | string? | ISO 8601 date of the latest release (`"YYYY-MM-DD"`). Absent when release metadata is unavailable or the release source has no publish date (npm). |
+| `last_checked_at` | string? | ISO 8601 timestamp of the last installed-version check. Absent if never checked.                                                                   |
 
 Additionally, Uptrakit publishes the following retained identity and metadata topics per host:
 
