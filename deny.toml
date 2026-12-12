@@ -372,8 +372,8 @@ skip = [
     { crate = "sha1@0.10.7", reason = "pulled by axum, headers and tungstenite (WebSocket handshake); newer 0.11 used by russh 0.65, ssh-key, totp-rs" },
     { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect); newer 3.x used by jsonwebtoken 12, russh 0.65 crypto" },
 
-    # getrandom: 0.3 via rand_core 0.9 (rand 0.9), 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
-    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via tungstenite 0.29); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
+    # getrandom: 0.3 via rand_core 0.9 (rand 0.9) and tempfile, 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
+    { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via tungstenite 0.29) and tempfile 3.27 (dev-dep); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
 
     # r-efi: 5.3.0 via getrandom 0.3.4 (rand_core 0.9), 6.x via getrandom 0.4
     { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (rand_core 0.9 / rand 0.9); newer 6.x used by getrandom 0.4" },
