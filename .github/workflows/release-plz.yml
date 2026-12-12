@@ -39,6 +39,12 @@ jobs:
     # operator did not ask for.
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.backfill_tags == '' }}
     runs-on: ubuntu-latest
+    # The cap is the one deliberate kill of this job, so it only stops a
+    # hung run. Real releases on record took about 4 minutes (run
+    # 31720800036). A kill after an upload and before the tag leaves an
+    # untagged crates.io version that later runs skip, so the cap is
+    # generous.
+    timeout-minutes: 60
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
@@ -57,7 +63,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: release-plz/action@v0.5
+      # Exact tag, same as the release-pr job: both jobs run the action's
+      # default release-plz version. The pin is a deliberate freeze:
+      # upgrades are a manual tag bump (Dependabot may propose one).
+      - uses: release-plz/action@v0.5.149
         id: release-plz
         with:
           command: release
@@ -121,6 +130,7 @@ jobs:
     # Backfill dispatches must not open or churn a release PR.
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.backfill_tags == '' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     concurrency:
       group: release-pr-${{ github.ref }}
       cancel-in-progress: true
@@ -132,19 +142,22 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # release-pr emits only .crate tarballs (cargo wrapper injects
-      # --no-verify); target/ stays nearly empty. Cache primarily benefits
-      # ~/.cargo/registry/{index,cache} which all 13 git_only worktrees
-      # consult during dep resolution.
+      # release-plz builds nothing in release-pr: since 0.3.168 it reads
+      # git_only releases with `cargo metadata` and `cargo package --list`.
+      # The cache keeps ~/.cargo/registry/{index,cache} warm for those
+      # calls; target/ is not cached.
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-pr
           cache-targets: false
 
       # Wrapper around cargo that injects --no-verify into
-      # `cargo package --workspace` invocations. release-plz git_only mode
-      # otherwise rebuilds the entire workspace per analyzed package in a
-      # /tmp worktree, blowing disk to ENOSPC. See ci/release-plz/cargo-wrapper.sh.
+      # `cargo package --workspace` invocations. release-plz before 0.3.164
+      # rebuilt the workspace there per analyzed package and filled the
+      # disk. release-plz 0.3.168 and later make no `cargo package
+      # --workspace` call, so the wrapper passes every call through
+      # unchanged; a follow-up removes it with the frontend build steps.
+      # See ci/release-plz/cargo-wrapper.sh.
       - name: Install cargo wrapper
         run: |
           mkdir -p "$RUNNER_TEMP/cargo-shim"
@@ -166,92 +179,16 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      # Inlined replacement for `release-plz/action@v0.5` with `command: release-pr`.
-      # The upstream action swallows release-plz stderr on HTTP 422 (see
-      # action.yml lines 178-188), making PR-creation failures undebuggable.
-      # We install release-plz the same way the action does and run release-pr
-      # ourselves so stderr is always visible.
-      - name: Install cargo-semver-checks
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-semver-checks@0.46
-
-      - name: Install release-plz
-        uses: taiki-e/install-action@v2
-        with:
-          tool: release-plz@0.3.157
-
-      - name: Configure git user from RELEASE_PLZ_TOKEN
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-        run: |
-          VIEWER_JSON=$(gh api graphql -f query='query { viewer { name login databaseId }}' --jq '.data.viewer')
-          VIEWER_NAME=$(jq --raw-output '.name | values' <<< "$VIEWER_JSON")
-          VIEWER_LOGIN=$(jq --raw-output '.login' <<< "$VIEWER_JSON")
-          VIEWER_DATABASE_ID=$(jq --raw-output '.databaseId' <<< "$VIEWER_JSON")
-          USER_NAME="${VIEWER_NAME:-$VIEWER_LOGIN}"
-          USER_EMAIL="${VIEWER_DATABASE_ID}+${VIEWER_LOGIN}@users.noreply.github.com"
-          git config --global user.name  "$USER_NAME"
-          git config --global user.email "$USER_EMAIL"
-
-      - name: Run release-plz release-pr (stderr visible)
+      # The action runs release-plz under `bash -e -o pipefail`, captures
+      # only stdout (the JSON for the `prs`/`pr`/`prs_created` outputs) and
+      # streams stderr to the log live. Its built-in "Configure git user"
+      # step sets the git identity that the two commit steps below use.
+      - uses: release-plz/action@v0.5.149
         id: release-plz
+        with:
+          command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-        run: |
-          set +e
-          # release-plz iterates `cargo package --workspace` once per analyzed
-          # crate (~47 packages × ~25s each). A single transient crates.io
-          # registry-index fetch failure aborts the whole 20-minute run.
-          # Observed in run 27157776822: curl error 35 (SSL connect error)
-          # while updating the crates.io index. Retry the full invocation on
-          # known transient cargo/network error patterns before giving up.
-          transient_pattern='SSL connect error|Connection reset by peer|Recv failure|spurious network error|early eof|Operation timed out|Could not resolve host|failed to send request|download of config.json failed|curl error \([0-9]+\)|failed to download from'
-          attempts=3
-          code=1
-          for attempt in $(seq 1 $attempts); do
-            echo "::group::release-plz attempt $attempt/$attempts"
-            release-plz release-pr \
-              --git-token "$GITHUB_TOKEN" \
-              --repo-url "https://github.com/$GITHUB_REPOSITORY" \
-              --forge github \
-              -o json > /tmp/rp.stdout 2> /tmp/rp.stderr
-            code=$?
-            echo "===== release-plz stderr (attempt $attempt) ====="
-            cat /tmp/rp.stderr >&2 || true
-            echo "===== release-plz stdout (attempt $attempt) ====="
-            cat /tmp/rp.stdout || true
-            echo "===== exit code: $code ====="
-            echo "::endgroup::"
-            if [ "$code" -eq 0 ]; then
-              break
-            fi
-            if [ "$attempt" -lt "$attempts" ] && grep -qE "$transient_pattern" /tmp/rp.stdout /tmp/rp.stderr; then
-              backoff=$((30 * attempt))
-              echo "::notice::Transient cargo network error on attempt $attempt; retrying after ${backoff}s"
-              sleep "$backoff"
-              continue
-            fi
-            break
-          done
-          if [ "$code" -ne 0 ]; then
-            exit "$code"
-          fi
-          output=$(cat /tmp/rp.stdout)
-          prs=$(jq -c .prs <<< "$output")
-          prs_length=$(jq 'length' <<< "$prs")
-          if [ "$prs_length" != "0" ]; then
-            first_pr=$(jq -c '.[0]' <<< "$prs")
-            prs_created=true
-          else
-            first_pr='{}'
-            prs_created=false
-          fi
-          {
-            echo "prs=$prs"
-            echo "pr=$first_pr"
-            echo "prs_created=$prs_created"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Bump frontend package.json version
         if: ${{ steps.release-plz.outputs.pr != '' }}
