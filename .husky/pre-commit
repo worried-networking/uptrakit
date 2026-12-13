@@ -152,6 +152,18 @@ if (( ${#ACTIONS_FILES[@]} > 0 )); then
     echo '[pre-commit] Running actionlint on staged workflow files...'
     actionlint "${ACTIONS_FILES[@]}"
   fi
+
+  for actions_file in "${ACTIONS_FILES[@]}"; do
+    if [[ "$actions_file" == .github/workflows/release-plz.yml ]]; then
+      if ! command -v yq >/dev/null 2>&1; then
+        printf '[pre-commit] WARNING: yq not installed — skipping release-plz workflow check.\n' >&2
+        printf '[pre-commit] Install (mikefarah yq v4): https://github.com/mikefarah/yq#install\n' >&2
+      else
+        echo '[pre-commit] Verifying release-plz workflow pins...'
+        bash ci/verify_release_plz_workflow.sh
+      fi
+    fi
+  done
 fi
 
 if (( WEBSITE_DOCS_TOUCHED )); then
