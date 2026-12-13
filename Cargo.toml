@@ -188,7 +188,7 @@ russh-sftp = { version = "4" }
 # the graph for no gain.
 tower-http = { version = "0.6", default-features = false }
 # nix stays at 0.31 (latest: 0.32) — russh-cryptovec 0.62 (russh 0.65) requires nix ^0.31.
-nix = { version = "0.31", default-features = false }
+nix = { version = "0.32", default-features = false }
 notify-debouncer-full = "0.8"
 # Plan 3 (reexec) consumers; declared here for license review
 listenfd = "1"
