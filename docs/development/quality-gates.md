@@ -313,13 +313,17 @@ Create ADRs with `adrs new "Title"` — never hand-allocate a number or hand-edi
 ## CI workflows
 
 The release-plz workflow has its own check. It needs mikefarah `yq` v4. The
-CI `semantic-boundary` job runs it on every push. The `pre-commit` hook runs
-it when `.github/workflows/release-plz.yml` is staged. The hook skips the
-check with a warning when mikefarah `yq` v4 is absent.
+CI `semantic-boundary` job runs it on every push, together with its self-test
+and the push-trigger check of `ci.yml` and `agent-core-batch-ci.yml`. The
+`pre-commit` hook runs the check when `.github/workflows/release-plz.yml` is
+staged. The hook skips the check with a warning when mikefarah `yq` v4 is
+absent.
 
 ```sh
 actionlint .github/workflows/release-plz.yml  # workflow syntax and expressions
 bash ci/verify_release_plz_workflow.sh        # action pins, step commands, env, timeouts
+bash ci/test_verify_release_plz_workflow.sh   # self-test: the pin check rejects a tag or a short SHA
+bash ci/test_workflow_push_triggers.sh        # push triggers of ci.yml and agent-core-batch-ci.yml skip dependabot/**
 ```
 
 ## UI Visual Parity

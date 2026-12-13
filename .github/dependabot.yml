@@ -23,7 +23,7 @@ updates:
       prefix: "chore"
       include: "scope"
     ignore:
-      # Hold: moka, futures-intrusive and dashmap require the parking_lot 0.12 line; a bump adds
+      # Hold: moka, futures-intrusive and dashmap require the parking_lot 0.12 line. A bump adds
       # three duplicates. Ends when those crates accept 0.13.
       - dependency-name: "parking_lot"
         update-types: ["version-update:semver-major"]
@@ -143,7 +143,7 @@ updates:
       cargo-rustcrypto-der-breaking:
         patterns: ["der", "spki", "const-oid", "x509-cert"]
         update-types: ["major"]
-      # Lane 2: sha2 and hmac depend on one digest line; totp-rs depends on both.
+      # Lane 2: sha2 and hmac depend on one digest line, and totp-rs depends on both.
       cargo-rustcrypto-digest-breaking:
         patterns: ["sha2", "hmac"]
         update-types: ["major"]
@@ -155,7 +155,7 @@ updates:
       cargo-axum-breaking:
         patterns: ["axum", "tokio-tungstenite"]
         update-types: ["major"]
-      # Lane 2: sea-orm-migration depends on sea-orm; the two have one version.
+      # Lane 2: sea-orm-migration depends on sea-orm, and the two have one version.
       cargo-sea-orm-breaking:
         patterns: ["sea-orm", "sea-orm-migration"]
         update-types: ["major"]
@@ -256,7 +256,7 @@ updates:
           - "@sveltejs/vite-plugin-svelte"
           - "vite"
         update-types: ["major"]
-      # Lane 2: @tailwindcss/vite pins tailwindcss exactly; Skeleton requires tailwindcss ^4.
+      # Lane 2: @tailwindcss/vite pins tailwindcss exactly, and Skeleton requires tailwindcss ^4.
       frontend-tailwind-major:
         patterns: ["@tailwindcss/vite", "@skeletonlabs/skeleton", "@skeletonlabs/skeleton-svelte"]
         update-types: ["major"]
@@ -264,7 +264,7 @@ updates:
       frontend-eslint-major:
         patterns: ["eslint", "@eslint/js"]
         update-types: ["major"]
-      # Lane 2: @vitest/coverage-v8 pins vitest exactly; jest-dom requires one major of vitest and of dom.
+      # Lane 2: @vitest/coverage-v8 pins vitest exactly. jest-dom requires one major of vitest and of dom.
       frontend-test-stack-major:
         patterns:
           - "vitest"
@@ -293,8 +293,8 @@ updates:
       - dependency-name: "taiki-e/install-action"
         update-types: ["version-update:semver-patch"]
     groups:
-      # Lane 1: minor and patch releases of each action. release-plz/action is a 0.x action
-      # (0.5 to 0.6 counts as "minor"), so each of its bumps is a standalone PR. A major release of
+      # Lane 1: minor and patch releases of each action. release-plz/action is a 0.x action,
+      # and 0.5 to 0.6 counts as "minor". So each of its bumps is a standalone PR. A major release of
       # an action is a PR of its own (lane 2).
       actions:
         patterns: ["*"]

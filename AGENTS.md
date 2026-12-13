@@ -56,6 +56,8 @@ bash ci/verify_access_enforcement_sites.sh                           # Coarse au
 bash ci/bare_crate_sweep.sh --full                                   # Bare per-plugin-crate clippy sweep (catches feature-unification masking)
 bash ci/verify_adr_numbers.sh                                        # No duplicate ADR numbers
 bash ci/verify_release_plz_workflow.sh                               # release-plz.yml action pins, commands, timeouts (needs yq v4)
+bash ci/test_verify_release_plz_workflow.sh                          # Self-test of the release-plz pin check (needs yq v4)
+bash ci/test_workflow_push_triggers.sh                               # CI push triggers skip dependabot/** branches (needs yq v4)
 bash scripts/regen-adr-toc.sh --check                                # docs/adr/README.md staleness + links
 ```
 
@@ -158,7 +160,8 @@ uptrakit/
 └── AGENTS.md                           # This file
 ```
 
-All crates use **edition = "2024"**. No manifest sets `rust-version`: `rust-toolchain.toml` is the only compiler control.
+All crates use **edition = "2024"**.
+No manifest sets `rust-version`. Only `rust-toolchain.toml` sets the compiler.
 
 **Feature flags, build profiles, release workflow:** controller/web-api feature-flag reference lives in
 [docs/development/feature-flags.md](docs/development/feature-flags.md); build profiles and build-speed settings in

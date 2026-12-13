@@ -77,19 +77,23 @@ so the artifact preserves it.
 
 ## Bumping Zola
 
-Dependabot bumps `taiki-e/install-action` on its minor and major releases only (it
-ignores the patch releases) and does not parse the `tool: zola@<version>` string. To bump Zola:
+Dependabot bumps `taiki-e/install-action` on its minor and major releases
+only. It ignores the patch releases, and it does not parse the
+`tool: zola@<version>` string. To bump Zola:
 
 1. Check the latest release: <https://github.com/getzola/zola/releases>.
 2. Edit the `tool:` line in `.github/workflows/website.yml` **and** the `cargo install`
    line above, then upgrade the local binary to the same version — a skew between the two
    makes the pre-commit `zola check` fail on files the commit never touched.
-3. When the `taiki-e/install-action` step of `website.yml` fails because the pinned release does not know the
-   new Zola version, move the `taiki-e/install-action` pin by hand to a release that knows it. On every
-   `taiki-e/install-action` line in `.github/workflows/`, set the full commit SHA of the release tag (the peeled
-   `^{}` line when `git ls-remote --tags https://github.com/taiki-e/install-action` prints one) and the comment
-   `# vX.Y.Z`.
-4. Run `zola check` and `zola build` locally to confirm no template/syntax regressions.
+3. The `taiki-e/install-action` step of `website.yml` can fail because the
+   pinned release does not know the new Zola version. Then move the
+   `taiki-e/install-action` pin by hand to a release that knows it. Do this on
+   every `taiki-e/install-action` line in `.github/workflows/`. Set the full
+   commit SHA of the release tag and the comment `# vX.Y.Z`. For an annotated
+   tag, take the peeled `^{}` line that this command prints:
+   `git ls-remote --tags https://github.com/taiki-e/install-action`.
+4. Run `zola check` and `zola build` locally. They confirm that the bump
+   adds no template or syntax regression.
    A major bump can change the bundled Tera version (0.23 moved to Tera 2, which removed
    macros in favour of components); check
    <https://github.com/Keats/tera/blob/master/MIGRATION.md> when that happens.

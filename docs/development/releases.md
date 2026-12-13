@@ -284,9 +284,10 @@ For each tag the workflow:
 4. Compares the local sha256 against the GitHub asset's stored `digest`. If they match, the
    asset is already correct and the workflow skips attest + upload for that archive (logged
    as `::notice::`).
-5. Otherwise runs `actions/attest` to register SLSA build provenance for the changed
-   archives — **before** publishing — and then `gh release upload --clobber` to write the
-   archive and its `.sha256` sidecar to the release.
+5. Otherwise runs `actions/attest`. It registers SLSA build provenance for
+   the changed archives — **before** publishing — and then
+   `gh release upload --clobber` to write the archive and its `.sha256`
+   sidecar to the release.
 
 Re-running the workflow against the same tags is safe: digest-equal archives no-op,
 digest-different archives are replaced. Sigstore's attestation log is append-only, so
