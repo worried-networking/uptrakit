@@ -41,5 +41,6 @@ See also: [Secrets Handling and Encryption](secrets-and-encryption.md) for maste
 ## Dependency Security
 
 - `cargo-deny` runs in CI to check RustSec advisories, license compliance, and dependency anomalies.
-- Dependabot tracks Cargo, npm, and GitHub Action dependencies weekly with automatic PRs.
+- Dependabot proposes Cargo, npm, and GitHub Actions updates monthly, each after a 14-day cooldown; security updates do not
+  wait. Each GitHub Action is pinned by full commit SHA with a version comment. See the [dependency update policy](../development/dependency-policy.md).
 - Dependencies touching command execution, parsing untrusted input, cryptography, or networking receive extra scrutiny during review.

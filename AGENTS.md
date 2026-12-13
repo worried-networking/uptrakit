@@ -158,7 +158,7 @@ uptrakit/
 └── AGENTS.md                           # This file
 ```
 
-All crates use **edition = "2024"**; some specify `rust-version = "1.91"`.
+All crates use **edition = "2024"**. No manifest sets `rust-version`: `rust-toolchain.toml` is the only compiler control.
 
 **Feature flags, build profiles, release workflow:** controller/web-api feature-flag reference lives in
 [docs/development/feature-flags.md](docs/development/feature-flags.md); build profiles and build-speed settings in

@@ -53,8 +53,10 @@ High-value targets in the dependency tree:
 - **Source restrictions.** `deny.toml` allows only `crates.io` as a registry source.
   No git sources are permitted (`allow-git = []`). Unknown registries and git sources
   produce warnings.
-- **Dependabot monitoring.** Dependabot tracks Cargo, npm, and GitHub Actions
-  dependencies weekly and creates automatic PRs for version updates.
+- **Dependabot monitoring.** Dependabot proposes Cargo, npm, and GitHub Actions
+  updates monthly, each after a 14-day cooldown; security updates do not wait. Each
+  GitHub Action is pinned by full commit SHA with a version comment. See the
+  [dependency update policy](../development/dependency-policy.md).
 - **Workspace pinning.** All dependencies are workspace-pinned by major version in the
   root `Cargo.toml`. No `*` wildcard versions are used.
 - **Strict compiler lints.** `warnings = "deny"` and `clippy::all = "deny"` are set

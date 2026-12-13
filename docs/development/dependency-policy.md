@@ -111,3 +111,156 @@ than adding direct dependencies in downstream crates:
   direct reqwest dependency.
 - `uptrakit-plugin-infrastructure-core` re-exports `tokio::sync::mpsc` so plugin crates can use channels
   without depending on tokio directly (tokio only in dev-deps for `#[tokio::test]`).
+
+## Dependency updates (Dependabot)
+
+`.github/dependabot.yml` configures Dependabot version updates for three entries: `cargo` (the root workspace),
+`npm` (`frontend/`) and `github-actions` (`.github/workflows/`). The file has a comment for each group, each hold and
+each cooldown block. The design, the measurements behind it and the decision log are in
+[the Dependabot two-lanes spec](../superpowers/specs/2026-12-13-dependabot-two-lanes-design.md).
+
+### Terms
+
+The terms of this section are Dependabot terms. A "bump" is a version change of a dependency that Dependabot proposes.
+It is not the domain term **Update** of [`CONTEXT.md`](../../CONTEXT.md). "Release", "update", "security update" and
+"version" here have their Dependabot meaning, not the meaning of `CONTEXT.md`.
+
+- **Compatible bump**: a bump that fits the current version requirement. For Cargo, a release with the same major
+  number, or for a 0.x crate the same minor number. For npm and GitHub Actions, a minor or patch release of a
+  package or action at 1.0 or later.
+- **Breaking bump**: a bump to a new compatibility line. For Cargo, a new major number, or a new minor number of a
+  0.x crate. For npm and GitHub Actions, a new major number, or a new minor number of a 0.x package or action.
+- **Lane 1**: the groups that accept compatible bumps only (`update-types: ["minor", "patch"]`).
+- **Lane 2**: the family groups (`update-types: ["major"]`, names end with `-breaking` or `-major`) and the standalone
+  PRs that carry one breaking bump.
+- **Family**: direct dependencies that must move to a new compatibility line together. A family needs a lockfile
+  edge or a `Cargo.toml` comment as evidence.
+- **Standalone PR**: a PR for one dependency that no group takes: a breaking bump of a dependency with no family, or
+  any bump of a 0.x npm package or of `release-plz/action`.
+- **Hold**: an `ignore` rule that stops the bumps of one dependency at the named update levels, with a written reason
+  and an end condition.
+
+### Schedule, cooldown and limits
+
+- Each entry runs monthly, on the first day of the month, at 06:00 UTC.
+- Each entry sets `cooldown.default-days: 14`. Dependabot proposes the newest release that is older than 14 days, so
+  a release reaches a PR 14 to 45 days after its publish date. No `semver-*-days` key is set: the cooldown level
+  compares plain numbers, so a longer minor window would also delay the compatible minor releases of 1.x crates,
+  and the `github-actions` ecosystem reads `default-days` only.
+- The cooldown does not delay a security update. GitHub states: "This default cooldown does not apply to security
+  updates"
+  ([Optimizing the creation of pull requests for Dependabot version updates](https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/optimizing-pr-creation-version-updates#setting-up-a-cooldown-period-for-dependency-updates)).
+  A security update starts from a Dependabot alert, gets no group, and arrives alone. The
+  `open-pull-requests-limit` values of this file do not count it: security PRs have a separate, fixed limit of 10.
+- Limit: for Cargo the cooldown gates the bumped crate only. A transitive crate that the bump moves can be newer than
+  14 days.
+- PR limits: `cargo` 20, `npm` 15, `github-actions` 10. A reached limit stops new PRs. Undecided lane 2 PRs count
+  toward the limit, and when they fill it, lane 1 PRs stop.
+
+### Groups
+
+- Cargo lane 1: `cargo-crypto-tls`, `cargo-async-net`, `cargo-data`, and `cargo-rest` last with the pattern `*`.
+  Cargo lane 2: one `cargo-<family>-breaking` group for each family.
+- npm lane 1: `frontend-framework`, `frontend-lint`, `frontend-test`, and `frontend-rest` last with the pattern `*`.
+  npm lane 2: one `frontend-<family>-major` group for each family.
+- GitHub Actions: one lane 1 group, `actions`, with the pattern `*`. A major release of an action is a PR of its own.
+- A group names its members by full name. Only the last lane 1 group of an entry uses `*`, and a group that names a
+  dependency wins over `*`. A new direct dependency goes to the `*` group until a change of the config assigns it.
+- A new 0.x npm package or 0.x action gets an `exclude-patterns` entry in the `*` group in the change that adds it.
+  npm and GitHub Actions compare plain numbers, so 0.11 to 0.12 counts as "minor". Without the entry, the breaking
+  bump joins a lane 1 group. The 0.x dependencies today: `@hey-api/openapi-ts`, `@tailwindcss/forms`,
+  `@xterm/addon-fit`, `@xterm/addon-web-links` and `release-plz/action`.
+- Limit: Dependabot classifies a dependency by its newest release that is out of cooldown and not ignored. When that
+  release is a breaking one, lane 1 stops offering the compatible releases of that dependency. So an open breaking
+  bump must be merged or held. It must not stay undecided.
+- Limit: the GitHub options reference, section `groups`, says "If a dependency matches more than one rule, it's
+  included in the first group that it matches." The Dependabot source does not stop at the first match: it adds a
+  dependency to each group that matches it, and groups with `update-types` that do not overlap do not compete
+  (`updater/lib/dependabot/dependency_group_engine.rb`, dependabot-core commit `f74bba03`). So a family member is in
+  its lane 1 group and in its lane 2 group. If the hosted service uses the first match, a breaking bump of a family
+  member arrives as a PR of its own, not in its `-breaking` or `-major` group PR. A PR still never mixes compatible
+  and breaking bumps.
+
+### Holds
+
+- A hold is an `ignore` rule with `update-types`, never a `versions` range. Its comment gives the reason and the
+  condition that ends the hold. For a 0.x crate, `version-update:semver-major` also covers a new minor number.
+- A declined lane 2 bump becomes a hold in the same change, with its reason.
+- When a PR in either lane bumps a dependency that a hold names as its blocker, bump the held dependency on that PR
+  branch and remove the hold in the same PR.
+- At each monthly run, check the end condition of each hold. `futures-intrusive` (through `sqlx`) and `dashmap`
+  (through `russh-sftp`) are not direct dependencies, and no PR names them. Only this check shows when they accept
+  the newer `parking_lot` line.
+- Limit: a hold does not block a security update. In the Dependabot source, a security update applies only the
+  `versions` list of an ignore rule (`ignored_versions` in `common/lib/dependabot/config/ignore_condition.rb`:
+  `return versions if security_updates_only`, dependabot-core commit `f74bba03`). The GitHub docs say that `ignore`
+  rules apply to security updates too, and they do not state this exception for each form. When a Dependabot alert
+  names a held dependency and no security PR arrives, remove the hold.
+- Limit: a hold makes the newest compatible release the newest one again. So lane 1 keeps offering the patches of a
+  held dependency.
+
+### How to handle each PR type
+
+- **Lane 1 group PR.** Merge when green. When `backend-deny` stops with "cargo deny produced no output for
+  origin/main", that is a known fault of `scripts/check_deny.sh`, not a new violation: run `cargo deny check bans`
+  on the branch. A duplicate that `main` does not have is new. For a new duplicate, apply the lock pins that the comment block
+  "Cargo.lock pins" of `deny.toml` lists, or add a skip entry with a reason. When the generated-files step of
+  `backend-test` fails, run `./scripts/regen-api.sh` on the branch. When `format:check` fails after a `prettier`
+  bump, format on the branch.
+- **Lane 2 PR.** Do the migration on the branch and merge, or decline it and add a hold in the same change. Do not
+  leave it undecided.
+- **Standalone PR of a 0.x dependency.** Handle a new minor number with the steps for a lane 2 PR, and a patch with
+  the steps for a lane 1 PR. After a bump of `@hey-api/openapi-ts`, run `./scripts/regen-api.sh` on the branch when
+  the check of the generated files fails.
+- **Security update.** It arrives alone and at once. Handle it before the other PRs.
+- **GitHub Actions PR.** Read the release notes of each action in the group. A PR that raises a `tool:` version must
+  also move the `taiki-e/install-action` pin by hand when the pinned release does not know that version (`zola` then
+  fails; a crate tool falls back to `cargo-binstall`). A bump of `release-plz/action` arrives alone, and
+  `ci/verify_release_plz_workflow.sh` checks that the two jobs keep one pin. A major release of an action is a lane 2
+  PR: read its release notes, then follow the lane 2 steps.
+
+### Order of merges
+
+- Make a fix that does not depend on the bump (a lock pin) on `main`, then comment `@dependabot rebase` on the PR.
+- A `deny.toml` skip entry always depends on the bump: put it on the PR branch, in the same commit as the duplicate
+  that it names. On `main` before the bump, cargo-deny reports `unmatched-skip` or `unnecessary-skip`, and
+  `scripts/check_deny.sh` treats a warning as an error.
+- Merge the PRs with no added commit first. Dependabot stops its automatic rebase on a PR that has a commit of
+  another author. After a conflict on such a PR, regenerate `Cargo.lock` with
+  `cargo update -p <crate> --precise <version>`, not a text merge.
+
+### One CI run for a Dependabot commit
+
+The `push` triggers of `ci.yml` and `agent-core-batch-ci.yml` skip `dependabot/**` branches. A Dependabot commit gets
+the `pull_request` run only, and that run does the diff-aware `cargo deny` check, which fails only for a violation
+that the base branch does not have.
+
+### Commit prefixes and the release pipeline
+
+Cargo and npm PRs use the prefix `chore`, and GitHub Actions PRs use `ci`. With `include: scope`, Dependabot adds the
+scope `deps`, or `deps-dev` when each bumped dependency is a development dependency. `release-plz.toml` sets no commit
+parser, so the built-in parsers apply: `chore`, `ci` and `build` go under "Other", and none of them asks for more than
+a patch bump. The files of the commit decide the effect:
+
+- A Cargo PR that changes only root files (`Cargo.lock`, `Cargo.toml`, `deny.toml`) appears in no changelog.
+- An npm PR changes `frontend/package.json` and `frontend/package-lock.json`. It appears under "Other" in the two
+  controller changelogs, and the next release PR bumps the frontend crate and the two controller packages.
+- A GitHub Actions PR changes workflow files only. It appears in no changelog.
+
+### Exceptions
+
+- `dtolnay/rust-toolchain@stable` stays a branch ref. `stable` is a branch, and Dependabot proposes nothing for a
+  branch ref. The compiler version comes from `rust-toolchain.toml`, not from this ref.
+- The `rust-toolchain` ecosystem is not used. Its cooldown has no effect for a numeric channel such as `1.100.1`,
+  because its release list has no dates, and a toolchain bump is a migration with lint fixes, not a merge. The pin in
+  `rust-toolchain.toml` stays a manual migration.
+- No manifest sets `rust-version`. With resolver "3", Cargo uses the active compiler version as the bound, and the
+  toolchain pin selects that compiler for local runs and for Dependabot. A direct bump that needs a newer compiler
+  can still arrive, because Dependabot retries the bumped crate with `--precise`. CI then fails at compile, and the
+  bump waits for the next toolchain migration.
+- Dependabot cannot see the tool versions in `tool:` inputs of `taiki-e/install-action` and in shell commands of the
+  workflows (for example `npx -y pagefind@1`). Bump them by hand.
+- `taiki-e/install-action` moves on minor and major releases only: its patch releases are ignored, because most of
+  them only update the version lists of tools.
+- Dependabot does not retire the two `overrides` in `frontend/package.json`. Remove an override by hand when the
+  package that it patches no longer needs it.
