@@ -74,8 +74,9 @@ successfully.
 
 Why the surrounding release machinery never trips the gate spuriously:
 
-- **release-plz never compiles this crate:** `ci/release-plz/cargo-wrapper.sh` injects `--no-verify` into
-  `cargo package --workspace` and `semver_check = false` disables semver builds. The public-API library crates that
+- **release-plz never compiles this crate:** release-plz 0.3.168 and later (upstream #3058), which the `release-pr` job
+  runs through `release-plz/action`, read git_only releases with `cargo metadata` and `cargo package --list` and make
+  no `cargo package --workspace` call, and `semver_check = false` disables semver builds. The public-API library crates that
   ship to crates.io (`publish = true` in `release-plz.toml`) neither include nor depend on `uptrakit-frontend` — its
   only dependent, `uptrakit-controller-runtime`, is `git_only` and unpublished — and `cargo publish` verification and
   docs.rs both compile in the debug profile, which the gate treats leniently.
