@@ -1,125 +1,302 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Dependabot version updates for cargo, npm and github-actions.
+# Policy, terms and the handling of each PR type: docs/development/dependency-policy.md,
+# section "Dependency updates (Dependabot)".
+# Lane 1 groups take compatible bumps only (update-types minor, patch).
+# Lane 2 groups (names end with -breaking or -major) take breaking bumps only (update-types major).
+# A bump that fits no group gets a PR of its own.
+# A hold is an ignore rule with update-types only. It never has a versions list, so by the
+# Dependabot source it does not stop a security update (policy doc, section Holds, gives the limit).
+# Options: https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
 
 version: 2
 updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "weekly"
-    commit-message:
-      prefix: chore
-      include: scope
+      interval: "monthly"
+      time: "06:00" # UTC: no timezone key is set
+    # Each non-security bump waits until its release is 14 days old. Security updates do not wait.
+    cooldown:
+      default-days: 14
     open-pull-requests-limit: 20
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    ignore:
+      # Hold: moka, futures-intrusive and dashmap require the parking_lot 0.12 line; a bump adds
+      # three duplicates. Ends when those crates accept 0.13.
+      - dependency-name: "parking_lot"
+        update-types: ["version-update:semver-major"]
+      # Hold (der, spki, const-oid, x509-cert): x509-ocsp 0.2.1 and openidconnect 4.1.0 (through rsa 0.9)
+      # require the old lines. Ends when both accept the new lines.
+      - dependency-name: "der"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "spki"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "const-oid"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "x509-cert"
+        update-types: ["version-update:semver-major"]
+      # Hold: testcontainers 0.28 requires bollard 0.21. Ends when the used testcontainers release
+      # accepts a newer bollard.
+      - dependency-name: "bollard"
+        update-types: ["version-update:semver-major"]
+      # Hold: axum 0.8.9 requires the tokio-tungstenite 0.29 line. Ends when an axum release accepts 0.30.
+      - dependency-name: "tokio-tungstenite"
+        update-types: ["version-update:semver-major"]
+      # Hold: reqwest 0.13.5 requires the tower-http 0.6 line. Ends when a reqwest release accepts 0.7.
+      - dependency-name: "tower-http"
+        update-types: ["version-update:semver-major"]
+      # Hold: russh-cryptovec 0.62 (from russh 0.65) requires the nix 0.31 line. Ends when the used
+      # russh release accepts 0.32.
+      - dependency-name: "nix"
+        update-types: ["version-update:semver-major"]
     groups:
-      crypto-provider:
+      # Lane 1: TLS, certificates, hashes, password and token crypto, sign-in.
+      cargo-crypto-tls:
         patterns:
           - "rustls"
-          - "rustls-*"
+          - "rustls-native-certs"
           - "tokio-rustls"
           - "webpki-roots"
+          - "aws-lc-rs"
           - "rcgen"
-          - "x509-*"
+          - "x509-cert"
+          - "x509-ocsp"
+          - "x509-parser"
           - "der"
           - "spki"
           - "const-oid"
-          - "aws-lc-rs"
+          - "sha2"
+          - "hmac"
+          - "argon2"
           - "zeroize"
           - "subtle"
-          - "sqlx"
-          - "rumqttc"
-          - "async-nats"
-          - "axum-server"
-          - "reqwest"
-          - "testcontainers"
+          - "rand"
+          - "jsonwebtoken"
           - "openidconnect"
-      async-runtime:
+          - "totp-rs"
+        update-types: ["minor", "patch"]
+      # Lane 1: async runtime, HTTP server and clients, network protocols, mail, containers.
+      cargo-async-net:
         patterns:
           - "tokio"
-          - "tokio-*"
+          - "tokio-stream"
+          - "tokio-util"
+          - "tokio-tungstenite"
           - "futures"
           - "futures-util"
+          - "async-nats"
           - "async-stream"
           - "async-trait"
-          - "tungstenite"
-      auth-identity:
+          - "axum"
+          - "axum-server"
+          - "tower"
+          - "tower-http"
+          - "http"
+          - "http-body-util"
+          - "reqwest"
+          - "rmcp"
+          - "russh"
+          - "russh-sftp"
+          - "rumqttc"
+          - "mdns-sd"
+          - "mail-builder"
+          - "mail-send"
+          - "socket2"
+          - "bollard"
+          - "client-ip"
+          - "listenfd"
+        update-types: ["minor", "patch"]
+      # Lane 1: database, serialization, data formats, OpenAPI schema.
+      cargo-data:
         patterns:
-          - "jsonwebtoken"
-          - "argon2"
-          - "totp-rs"
-          - "hmac"
-          - "sha1"
-          - "sha2"
-      serde-encoding:
-        patterns:
+          - "sea-orm"
+          - "sea-orm-migration"
+          - "sqlx"
           - "serde"
-          - "serde_*"
+          - "serde_json"
+          - "serde_urlencoded"
+          - "serde_yaml_ng"
           - "toml"
+          - "uuid"
+          - "time"
+          - "semver"
+          - "pep440_rs"
           - "base64"
           - "hex"
           - "percent-encoding"
-      web-http:
-        patterns:
-          - "axum"
-          - "axum-*"
-          - "tower"
-          - "tower-*"
-          - "http"
-          - "http-body-util"
-          - "client-ip"
-          - "rmcp"
-      database:
-        patterns:
-          - "sea-orm"
-          - "sea-orm-*"
-      observability:
-        patterns:
-          - "tracing"
-          - "tracing-*"
-          - "metrics"
-          - "metrics-*"
-      openapi-schema:
-        patterns:
+          - "url"
+          - "regex"
+          - "ipnet"
           - "utoipa"
-          - "utoipa-*"
+          - "utoipa-axum"
+          - "utoipa-swagger-ui"
           - "schemars"
-      proc-macros:
-        patterns:
-          - "syn"
-          - "quote"
-          - "proc-macro2"
-          - "strum"
-          - "paste"
-      ssh:
-        patterns:
-          - "russh"
-          - "russh-*"
-          - "ssh-key"
-          - "ssh2-config"
-      testing:
-        patterns:
-          - "httpmock"
-          - "tracing-test"
-          - "tempfile"
-          - "husky-rs"
+        update-types: ["minor", "patch"]
+      # Lane 1, last group: each direct crate that no other lane 1 group names (logging, CLI,
+      # macros, caches, test and build tools). A new direct crate lands here until the config assigns it.
+      cargo-rest:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      # Lane 2: the four RustCrypto DER crates move as one unit (Cargo.toml comment).
+      cargo-rustcrypto-der-breaking:
+        patterns: ["der", "spki", "const-oid", "x509-cert"]
+        update-types: ["major"]
+      # Lane 2: sha2 and hmac depend on one digest line; totp-rs depends on both.
+      cargo-rustcrypto-digest-breaking:
+        patterns: ["sha2", "hmac"]
+        update-types: ["major"]
+      # Lane 2: tokio-rustls 0.26 depends on rustls 0.23.
+      cargo-rustls-breaking:
+        patterns: ["rustls", "tokio-rustls"]
+        update-types: ["major"]
+      # Lane 2: axum requires one tokio-tungstenite line (Cargo.toml comment).
+      cargo-axum-breaking:
+        patterns: ["axum", "tokio-tungstenite"]
+        update-types: ["major"]
+      # Lane 2: sea-orm-migration depends on sea-orm; the two have one version.
+      cargo-sea-orm-breaking:
+        patterns: ["sea-orm", "sea-orm-migration"]
+        update-types: ["major"]
+      # Lane 2: utoipa-axum and utoipa-swagger-ui depend on utoipa.
+      cargo-utoipa-breaking:
+        patterns: ["utoipa", "utoipa-axum", "utoipa-swagger-ui"]
+        update-types: ["major"]
+      # Lane 2: each depends on the one tracing-core line of the lockfile.
+      cargo-tracing-breaking:
+        patterns: ["tracing", "tracing-subscriber", "tracing-journald", "tracing-test"]
+        update-types: ["major"]
+      # Lane 2: mail-send depends on mail-builder.
+      cargo-mail-breaking:
+        patterns: ["mail-builder", "mail-send"]
+        update-types: ["major"]
+      # Lane 2: testcontainers requires one bollard line (Cargo.toml comment).
+      cargo-containers-breaking:
+        patterns: ["bollard", "testcontainers"]
+        update-types: ["major"]
+
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+      time: "06:00" # UTC: no timezone key is set
+    # Each non-security bump waits until its release is 14 days old. Security updates do not wait.
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 15
     commit-message:
-      prefix: chore
-      include: scope
+      prefix: "chore"
+      include: "scope"
+    ignore:
+      # Hold: typescript-eslint 8.74.0 accepts TypeScript below 6.1.0 only, and @sveltejs/kit 3.4.1
+      # (^6.0.0) and svelte-check 4.7.9 (^5.0.0 || ^6.0.0) accept no TypeScript 7 (peer ranges in
+      # frontend/package-lock.json). The minor part ends when typescript-eslint accepts the newer
+      # minor line. The major part ends when typescript-eslint, @sveltejs/kit and svelte-check accept
+      # the newer major line.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
-      dev-dependencies:
-        dependency-type: "development"
-      production-dependencies:
-        dependency-type: "production"
+      # Lane 1: Svelte, SvelteKit, Vite, TypeScript and the styling framework.
+      frontend-framework:
+        patterns:
+          - "svelte"
+          - "@sveltejs/kit"
+          - "@sveltejs/adapter-static"
+          - "@sveltejs/vite-plugin-svelte"
+          - "vite"
+          - "svelte-check"
+          - "typescript"
+          - "@types/node"
+          - "@tailwindcss/vite"
+          - "@skeletonlabs/skeleton"
+          - "@skeletonlabs/skeleton-svelte"
+        update-types: ["minor", "patch"]
+      # Lane 1: lint and format tools.
+      frontend-lint:
+        patterns:
+          - "eslint"
+          - "@eslint/js"
+          - "typescript-eslint"
+          - "eslint-plugin-svelte"
+          - "eslint-config-prettier"
+          - "globals"
+          - "prettier"
+          - "prettier-plugin-svelte"
+        update-types: ["minor", "patch"]
+      # Lane 1: unit, component and end-to-end test tools.
+      frontend-test:
+        patterns:
+          - "vitest"
+          - "@vitest/coverage-v8"
+          - "@playwright/test"
+          - "jsdom"
+          - "@testing-library/dom"
+          - "@testing-library/jest-dom"
+          - "@testing-library/svelte"
+          - "@testing-library/user-event"
+        update-types: ["minor", "patch"]
+      # Lane 1, last group: each other direct package. The four 0.x packages are excluded: npm compares
+      # plain numbers, so 0.11 to 0.12 counts as "minor" and would join this group. Each bump of
+      # one of them is a standalone PR. A new 0.x package needs an entry here in the change that adds it.
+      frontend-rest:
+        patterns: ["*"]
+        exclude-patterns:
+          - "@hey-api/openapi-ts"
+          - "@tailwindcss/forms"
+          - "@xterm/addon-fit"
+          - "@xterm/addon-web-links"
+        update-types: ["minor", "patch"]
+      # Lane 2: the peer ranges of @sveltejs/kit and the other @sveltejs packages name one major of each member.
+      frontend-sveltekit-major:
+        patterns:
+          - "svelte"
+          - "@sveltejs/kit"
+          - "@sveltejs/adapter-static"
+          - "@sveltejs/vite-plugin-svelte"
+          - "vite"
+        update-types: ["major"]
+      # Lane 2: @tailwindcss/vite pins tailwindcss exactly; Skeleton requires tailwindcss ^4.
+      frontend-tailwind-major:
+        patterns: ["@tailwindcss/vite", "@skeletonlabs/skeleton", "@skeletonlabs/skeleton-svelte"]
+        update-types: ["major"]
+      # Lane 2: @eslint/js requires the ESLint major of its own number.
+      frontend-eslint-major:
+        patterns: ["eslint", "@eslint/js"]
+        update-types: ["major"]
+      # Lane 2: @vitest/coverage-v8 pins vitest exactly; jest-dom requires one major of vitest and of dom.
+      frontend-test-stack-major:
+        patterns:
+          - "vitest"
+          - "@vitest/coverage-v8"
+          - "jsdom"
+          - "@testing-library/dom"
+          - "@testing-library/jest-dom"
+        update-types: ["major"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: weekly
+      interval: "monthly"
+      time: "06:00" # UTC: no timezone key is set
+    # Each non-security bump waits until its release is 14 days old. This ecosystem reads default-days only.
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 10
     commit-message:
-      prefix: chore
-      include: scope
+      prefix: "ci"
+      include: "scope"
+    ignore:
+      # Not a hold: most patch releases of this action only update tool version lists, and each
+      # `tool:` input pins its version. The action moves on a minor release, a major release or a
+      # security update.
+      - dependency-name: "taiki-e/install-action"
+        update-types: ["version-update:semver-patch"]
+    groups:
+      # Lane 1: minor and patch releases of each action. release-plz/action is a 0.x action
+      # (0.5 to 0.6 counts as "minor"), so each of its bumps is a standalone PR. A major release of
+      # an action is a PR of its own (lane 2).
+      actions:
+        patterns: ["*"]
+        exclude-patterns: ["release-plz/action"]
+        update-types: ["minor", "patch"]
