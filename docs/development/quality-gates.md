@@ -310,6 +310,18 @@ adrs doctor                            # format/link validation; warnings hard-f
 
 Create ADRs with `adrs new "Title"` — never hand-allocate a number or hand-edit `docs/adr/README.md`.
 
+## CI workflows
+
+The release-plz workflow has its own check. It needs mikefarah `yq` v4. The
+CI `semantic-boundary` job runs it on every push. The `pre-commit` hook runs
+it when `.github/workflows/release-plz.yml` is staged. The hook skips the
+check with a warning when `yq` is absent.
+
+```sh
+actionlint .github/workflows/release-plz.yml  # workflow syntax and expressions
+bash ci/verify_release_plz_workflow.sh        # action pins, step commands, env, timeouts
+```
+
 ## UI Visual Parity
 
 The approved UI design language is enforced through shared token and shell

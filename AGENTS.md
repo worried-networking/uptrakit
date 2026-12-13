@@ -55,6 +55,7 @@ bash ci/verify_raw_sql_expect_taxonomy.sh                             # Raw-SQL 
 bash ci/verify_access_enforcement_sites.sh                           # Coarse authorize() site inventory + M2.3 series invariant
 bash ci/bare_crate_sweep.sh --full                                   # Bare per-plugin-crate clippy sweep (catches feature-unification masking)
 bash ci/verify_adr_numbers.sh                                        # No duplicate ADR numbers
+bash ci/verify_release_plz_workflow.sh                               # release-plz.yml action pins, commands, timeouts (needs yq v4)
 bash scripts/regen-adr-toc.sh --check                                # docs/adr/README.md staleness + links
 ```
 

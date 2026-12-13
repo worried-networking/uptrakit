@@ -39,11 +39,9 @@ jobs:
     # operator did not ask for.
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.backfill_tags == '' }}
     runs-on: ubuntu-latest
-    # The cap is the one deliberate kill of this job, so it only stops a
-    # hung run. Real releases on record took about 4 minutes (run
-    # 31720800036). A kill after an upload and before the tag leaves an
-    # untagged crates.io version that later runs skip, so the cap is
-    # generous.
+    # The 60-minute cap only stops a hung run. Real releases on record
+    # took about 4 minutes (run 31720800036). A kill between a crates.io
+    # upload and its tag leaves an untagged version that later runs skip.
     timeout-minutes: 60
     concurrency:
       group: release-plz-${{ github.ref }}
@@ -145,19 +143,19 @@ jobs:
       # release-plz builds nothing in release-pr: since 0.3.168 it reads
       # git_only releases with `cargo metadata` and `cargo package --list`.
       # The cache keeps ~/.cargo/registry/{index,cache} warm for those
-      # calls; target/ is not cached.
+      # calls. It does not cache target/.
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-pr
           cache-targets: false
 
       # Wrapper around cargo that injects --no-verify into
-      # `cargo package --workspace` invocations. release-plz before 0.3.164
+      # `cargo package --workspace` invocations. Before 0.3.164, release-plz
       # rebuilt the workspace there per analyzed package and filled the
-      # disk. release-plz 0.3.168 and later make no `cargo package
-      # --workspace` call, so the wrapper passes every call through
-      # unchanged; a follow-up removes it with the frontend build steps.
-      # See ci/release-plz/cargo-wrapper.sh.
+      # disk. Since 0.3.168, release-plz makes no `cargo package --workspace`
+      # call, so the wrapper passes every call through unchanged. A
+      # follow-up removes it with the frontend build steps. See
+      # ci/release-plz/cargo-wrapper.sh.
       - name: Install cargo wrapper
         run: |
           mkdir -p "$RUNNER_TEMP/cargo-shim"

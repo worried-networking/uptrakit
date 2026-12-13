@@ -9,12 +9,14 @@
 #   D. timeout-minutes: release-plz 60, release-pr 30.
 #   E. job release-plz: one `release-plz` step with exactly `command: release` and
 #      exactly the GITHUB_TOKEN + CARGO_REGISTRY_TOKEN env.
+#   F. job release-pr: no taiki-e/install-action step and no `run:` step that
+#      calls release-plz.
 #
 # Why: a wrong `command` in the Release PR job publishes crates, and actionlint
 # cannot see these values. The action tag is not pinned to a version here, so a
 # Dependabot tag bump keeps passing.
 #
-# Needs mikefarah yq v4; does not use git. Exit codes: 0 = pass, 1 = fail or error.
+# Needs mikefarah yq v4. Does not use git. Exit codes: 0 = pass, 1 = fail or error.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +34,7 @@ die() {
 command -v yq >/dev/null 2>&1 || die 'yq (mikefarah v4) is required.'
 [[ -f "$WORKFLOW" ]] || die "$WORKFLOW not found."
 
-q() {  # q <expr>: canonical compact JSON result; aborts when yq fails
+q() {  # q <expr>: compact JSON result. A yq error prints a message and gives an empty result, so the check fails
   local out
   out="$(yq -o=json -I=0 "$1" "$WORKFLOW")" || die "yq failed on expression: $1"
   printf '%s' "$out"
@@ -90,6 +92,12 @@ expect 'release-plz release-plz step count' 1 \
 expect 'release-plz step .with' '{"command":"release"}' "$(q "$(step release-plz '.with')")"
 expect 'release-plz step .env keys' '["GITHUB_TOKEN","CARGO_REGISTRY_TOKEN"]' \
   "$(q "$(step release-plz '.env | keys')")"
+
+# F
+expect 'release-pr taiki-e/install-action steps' 0 \
+  "$(q '[.jobs["release-pr"].steps[] | select(.uses != null) | select(.uses | test("^taiki-e/install-action@"))] | length')"
+expect 'release-pr run steps that call release-plz' 0 \
+  "$(q '[.jobs["release-pr"].steps[] | select(.run != null) | select(.run | test("release-plz (release-pr|release|update)"))] | length')"
 
 if (( failures > 0 )); then
   exit 1
