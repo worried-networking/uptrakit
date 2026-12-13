@@ -3,9 +3,9 @@
 #
 # Checks .github/workflows/release-plz.yml for:
 #   A. job release-pr: one `release-plz` step with exactly `command: release-pr`,
-#      exactly the RELEASE_PLZ_TOKEN env, and an exact-tag release-plz/action pin.
+#      exactly the RELEASE_PLZ_TOKEN env, and a release-plz/action pin by full commit SHA.
 #   B. job release-pr: the frontend/asyncapi follow-up steps run only when a PR was opened.
-#   C. exactly two release-plz/action uses, with the same exact tag; no `with.version`.
+#   C. exactly two release-plz/action uses, with the same pin; no `with.version`.
 #   D. timeout-minutes: release-plz 60, release-pr 30.
 #   E. job release-plz: one `release-plz` step with exactly `command: release` and
 #      exactly the GITHUB_TOKEN + CARGO_REGISTRY_TOKEN env.
@@ -13,8 +13,8 @@
 #      calls release-plz.
 #
 # Why: a wrong `command` in the Release PR job publishes crates, and actionlint
-# cannot see these values. The tag check needs the vX.Y.Z form, not one fixed
-# version, so a Dependabot tag bump keeps passing.
+# cannot see these values. The pin check needs a 40-character commit SHA, not one
+# fixed SHA, so a Dependabot bump of the pin keeps passing.
 #
 # Needs mikefarah yq v4. Does not use git. Exit codes: 0 = pass, 1 = fail or error.
 set -euo pipefail
@@ -23,7 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 WORKFLOW=".github/workflows/release-plz.yml"
-TAG_RE='^release-plz/action@v[0-9]+\.[0-9]+\.[0-9]+$'
+TAG_RE='^release-plz/action@[0-9a-f]{40}$'
 YQ_RE='mikefarah/yq.* v?4\.'  # `yq --version` of mikefarah yq v4
 failures=0
 
@@ -78,7 +78,7 @@ expect 'release-pr follow-up step conditions' "[$cond,$cond]" \
 
 # C
 expect 'release-plz/action use count' 2 "$(q '[.jobs[].steps[]? | select(.uses != null) | .uses | select(test("^release-plz/action@"))] | length')"
-expect 'release-plz/action tags equal' 'true' \
+expect 'release-plz/action pins equal' 'true' \
   "$(q '[.jobs[].steps[]? | select(.uses != null) | .uses | select(test("^release-plz/action@"))] | (.[0] == .[1])')"
 for i in 0 1; do
   expect_match "release-plz/action use #$i" "$(q "[.jobs[].steps[]? | select(.uses != null) | .uses | select(test(\"^release-plz/action@\"))] | .[$i]")"

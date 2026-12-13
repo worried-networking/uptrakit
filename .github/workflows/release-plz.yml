@@ -54,17 +54,17 @@ jobs:
       any_binary_released: ${{ steps.any_binary.outputs.released }}
       any_released: ${{ steps.any_released.outputs.released }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # Exact tag, same as the release-pr job: both jobs run the action's
-      # default release-plz version. The pin is a deliberate freeze:
-      # upgrades are a manual tag bump (Dependabot may propose one).
-      - uses: release-plz/action@v0.5.149
+      # Pinned by full commit SHA, same as the release-pr job: both jobs run the action's
+      # default release-plz version. Dependabot proposes each new release as a PR of its own and
+      # rewrites the SHA and the version comment on both lines.
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         id: release-plz
         with:
           command: release
@@ -133,7 +133,7 @@ jobs:
       group: release-pr-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
@@ -144,7 +144,7 @@ jobs:
       # git_only releases with `cargo metadata` and `cargo package --list`.
       # The cache keeps ~/.cargo/registry/{index,cache} warm for those
       # calls. It does not cache target/.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-pr
           cache-targets: false
@@ -163,7 +163,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/cargo-shim/cargo"
           echo "$RUNNER_TEMP/cargo-shim" >> "$GITHUB_PATH"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -181,7 +181,7 @@ jobs:
       # only stdout (the JSON for the `prs`/`pr`/`prs_created` outputs) and
       # streams stderr to the log live. Its built-in "Configure git user"
       # step sets the git identity that the two commit steps below use.
-      - uses: release-plz/action@v0.5.149
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         id: release-plz
         with:
           command: release-pr
@@ -249,9 +249,9 @@ jobs:
     if: ${{ needs.release-plz.outputs.released == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -263,7 +263,7 @@ jobs:
           npm ci
           npm run build
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-build
           path: frontend/build
@@ -298,7 +298,7 @@ jobs:
     env:
       RELEASES: ${{ needs.release-plz.outputs.releases }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -307,7 +307,7 @@ jobs:
       - name: Cache cross binary
         if: matrix.cross
         id: cache-cross
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cross
           key: cross-0.2.5-${{ runner.os }}-${{ runner.arch }}
@@ -316,7 +316,7 @@ jobs:
         if: matrix.cross && steps.cache-cross.outputs.cache-hit != 'true'
         run: cargo install cross --version 0.2.5 --locked
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.release-plz.outputs.released == 'true' }}
         with:
           name: frontend-build
@@ -483,7 +483,7 @@ jobs:
 
       # --- attestation ---
       - name: Attest build provenance
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: "uptrakit-*-${{ matrix.target }}.tar.gz"
 
@@ -513,14 +513,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # full history: prev-tag lookup + inter-tag diffs
           # No token in .git/config: the agent's bash tool must have no
           # credential to push with — env -u GH_TOKEN alone is not enough.
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -564,7 +564,7 @@ jobs:
       tags_csv: ${{ steps.parse.outputs.tags_csv }}
       needs_frontend: ${{ steps.parse.outputs.needs_frontend }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Parse and validate backfill tags
         id: parse
@@ -579,9 +579,9 @@ jobs:
     if: ${{ always() && needs.backfill-plan.result == 'success' && needs.backfill-plan.outputs.needs_frontend == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -593,7 +593,7 @@ jobs:
           npm ci
           npm run build
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-build
           path: frontend/build
@@ -636,7 +636,7 @@ jobs:
       PLAN: ${{ needs.backfill-plan.outputs.plan }}
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compute per-target build set
         id: build_set
@@ -652,7 +652,7 @@ jobs:
       - name: Cache cross binary
         if: matrix.cross
         id: cache-cross
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cross
           key: cross-0.2.5-${{ runner.os }}-${{ runner.arch }}
@@ -661,7 +661,7 @@ jobs:
         if: matrix.cross && steps.cache-cross.outputs.cache-hit != 'true'
         run: cargo install cross --version 0.2.5 --locked
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: >-
           ${{ contains(fromJSON(steps.build_set.outputs.packages), 'uptrakit-controller')
            || contains(fromJSON(steps.build_set.outputs.packages), 'uptrakit-controller-standalone') }}
@@ -828,7 +828,7 @@ jobs:
       # outage) we do not publish unattested bytes.
       - name: Attest build provenance
         if: ${{ steps.upload_set.outputs.any_upload == 'true' }}
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ steps.upload_set.outputs.upload_archives }}
 
