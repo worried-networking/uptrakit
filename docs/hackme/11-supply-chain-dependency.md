@@ -55,7 +55,8 @@ High-value targets in the dependency tree:
   produce warnings.
 - **Dependabot monitoring.** Dependabot proposes Cargo, npm, and GitHub Actions
   updates monthly, each after a 14-day cooldown; security updates do not wait. Each
-  GitHub Action is pinned by full commit SHA with a version comment. See the
+  GitHub Action that publishes version tags is pinned by full commit SHA with a
+  version comment; the exception is `dtolnay/rust-toolchain@stable`. See the
   [dependency update policy](../development/dependency-policy.md).
 - **Workspace pinning.** All dependencies are workspace-pinned by major version in the
   root `Cargo.toml`. No `*` wildcard versions are used.
