@@ -1,8 +1,10 @@
 name: ci
 
 on:
+  # A commit on a dependabot/** branch gets the pull_request run only. The negated pattern
+  # must stay after '**': the last matching pattern wins.
   push:
-    branches: ['**']
+    branches: ['**', '!dependabot/**']
   pull_request:
 
 # The release-plz workflow pushes up to three commits to a release branch in

@@ -1,7 +1,11 @@
 name: agent-core-batch-ci
 
 on:
+  # A commit on a dependabot/** branch gets the pull_request run only. The negated pattern
+  # must stay after '**': the last matching pattern wins. With a branches list and no tags
+  # list, a tag push starts no run of this workflow.
   push:
+    branches: ['**', '!dependabot/**']
   pull_request:
 
 # Same rationale as ci.yml: release-plz pushes several commits to a release
