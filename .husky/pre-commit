@@ -155,8 +155,9 @@ if (( ${#ACTIONS_FILES[@]} > 0 )); then
 
   for actions_file in "${ACTIONS_FILES[@]}"; do
     if [[ "$actions_file" == .github/workflows/release-plz.yml ]]; then
-      if ! command -v yq >/dev/null 2>&1; then
-        printf '[pre-commit] WARNING: yq not installed — skipping release-plz workflow check.\n' >&2
+      if ! command -v yq >/dev/null 2>&1 ||
+        [[ ! "$(yq --version 2>&1 || true)" =~ mikefarah/yq.*\ v?4\. ]]; then
+        printf '[pre-commit] WARNING: mikefarah yq v4 not installed — skipping release-plz workflow check.\n' >&2
         printf '[pre-commit] Install (mikefarah yq v4): https://github.com/mikefarah/yq#install\n' >&2
       else
         echo '[pre-commit] Verifying release-plz workflow pins...'

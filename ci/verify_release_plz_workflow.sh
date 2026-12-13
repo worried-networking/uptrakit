@@ -13,8 +13,8 @@
 #      calls release-plz.
 #
 # Why: a wrong `command` in the Release PR job publishes crates, and actionlint
-# cannot see these values. The action tag is not pinned to a version here, so a
-# Dependabot tag bump keeps passing.
+# cannot see these values. The tag check needs the vX.Y.Z form, not one fixed
+# version, so a Dependabot tag bump keeps passing.
 #
 # Needs mikefarah yq v4. Does not use git. Exit codes: 0 = pass, 1 = fail or error.
 set -euo pipefail
@@ -24,6 +24,7 @@ cd "$ROOT"
 
 WORKFLOW=".github/workflows/release-plz.yml"
 TAG_RE='^release-plz/action@v[0-9]+\.[0-9]+\.[0-9]+$'
+YQ_RE='mikefarah/yq.* v?4\.'  # `yq --version` of mikefarah yq v4
 failures=0
 
 die() {
@@ -32,6 +33,8 @@ die() {
 }
 
 command -v yq >/dev/null 2>&1 || die 'yq (mikefarah v4) is required.'
+yq_version="$(yq --version 2>&1 || true)"
+[[ "$yq_version" =~ $YQ_RE ]] || die "needs mikefarah yq v4, found: ${yq_version%%$'\n'*}"
 [[ -f "$WORKFLOW" ]] || die "$WORKFLOW not found."
 
 q() {  # q <expr>: compact JSON result. A yq error prints a message and gives an empty result, so the check fails
@@ -90,8 +93,8 @@ expect 'release-pr timeout-minutes' 30 "$(q '.jobs["release-pr"]["timeout-minute
 expect 'release-plz release-plz step count' 1 \
   "$(q '[.jobs["release-plz"].steps[] | select(.id == "release-plz")] | length')"
 expect 'release-plz step .with' '{"command":"release"}' "$(q "$(step release-plz '.with')")"
-expect 'release-plz step .env keys' '["GITHUB_TOKEN","CARGO_REGISTRY_TOKEN"]' \
-  "$(q "$(step release-plz '.env | keys')")"
+expect 'release-plz step .env keys' '["CARGO_REGISTRY_TOKEN","GITHUB_TOKEN"]' \
+  "$(q "$(step release-plz '.env | keys | sort')")"
 
 # F
 expect 'release-pr taiki-e/install-action steps' 0 \
