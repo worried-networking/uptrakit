@@ -31,7 +31,8 @@ run. The uptrakit scripts themselves come from the uptrakit repository.
 - Outbound access to these hosts:
   - `raw.githubusercontent.com` for the engine and these scripts
   - `api.github.com` and `github.com` for the uptrakit release
-  - `community-scripts.org` for the engine's status lookups
+  - `community-scripts.org` and `db.community-scripts.org` for the engine's
+    status lookups
 
 ## Installation
 
@@ -50,7 +51,8 @@ A few notes on the run:
   the banner. They are expected. The engine looks for an optional banner file
   that exists only for upstream's own scripts.
 - Settings can be given as `var_*` environment variables, as with any helper
-  script. Example: `var_vlan=10`.
+  script. Example: `var_vlan=10`. The install script supports Debian only, so
+  do not set `var_os` or `var_version` when installing.
 - Install telemetry follows the host's upstream diagnostics choice in
   `/usr/local/community-scripts/diagnostics`. With `DIAGNOSTICS=no` nothing is
   sent.
@@ -127,8 +129,8 @@ pct exec <ctid> -- update
 The service restarts automatically after the binary is replaced. Existing configuration,
 database, and master key are preserved.
 
-- The first update of a container installed before this change rewrites
-  `/usr/bin/update` to the engine's current form. No action is needed.
+- The first update of a container whose `/usr/bin/update` is still the old
+  one-line form rewrites that file to the engine's current form. No action is needed.
 - Each update also runs `apt -y autoremove` and `apt -y clean` in the container.
 - The update needs an IPv4 address in the container.
 - Before it runs, the engine asks `community-scripts.org` whether the script is
@@ -142,8 +144,8 @@ override to recover.
 
 ### If an engine change breaks install or update
 
-The engine follows upstream `main`. To use a known-good engine for one run,
-prefix the uptrakit ct script command with the engine location at a commit.
+The engine follows upstream `main`. To use a known-good engine, prefix the
+uptrakit ct script command with the engine location at a commit.
 
 To install, run this on the Proxmox host:
 
@@ -153,7 +155,23 @@ COMMUNITY_SCRIPTS_CORE_URL=https://raw.githubusercontent.com/community-scripts/c
 
 To update, run the same line in the container's shell instead of `update`.
 The `update` command sets its own engine location and would override the pin.
-Run this way, the engine skips its supported-status lookup.
+
+The engine writes the value it runs with into `/usr/bin/update`. So the pin
+stays in two cases:
+
+- A pin given at install.
+- A pin given on the first update of a container whose `/usr/bin/update` is
+  still the old one-line form.
+
+The pin is one-off only for a direct pinned run in a container that already has
+the generated entrypoint. A direct run still asks `community-scripts.org` about
+the script status and about breaking changes.
+
+To go back to the engine on `main`, run this in the container:
+
+```bash
+sed -i 's|^export COMMUNITY_SCRIPTS_CORE_URL=.*|export COMMUNITY_SCRIPTS_CORE_URL="https://raw.githubusercontent.com/community-scripts/core/main"|' /usr/bin/update
+```
 
 The upstream switches `var_ignore_disable=1` and `var_force_breaking_update=1`
 exist for the case that the upstream site reports the name `uptrakit` as

@@ -12,8 +12,8 @@
 # helper-script discovery accepts exactly this base. Keep the line a plain
 # one-line literal.
 export COMMUNITY_SCRIPTS_URL="https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs"
-# The engine follows upstream main. To pin it for one run, set
-# COMMUNITY_SCRIPTS_CORE_URL to a raw URL at a commit.
+# The engine follows upstream main. COMMUNITY_SCRIPTS_CORE_URL overrides it.
+# The engine records the value in /usr/bin/update, see the deployment doc.
 _cs_core_url="${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}"
 # Download first, then source: `source <(curl ...)` cannot tell a failed
 # download from an empty script, and the script would go on without an engine.
