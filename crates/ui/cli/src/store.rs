@@ -153,8 +153,20 @@ pub enum StoreError {
 
     /// `switch_default_profile`'s locked write targeted a pin-only entry
     /// (`email: None`), which can never become the default.
-    #[error("profile '{name}' is pin-only and cannot become the default profile")]
+    #[error(
+        "profile '{name}' (pin only) holds only a CA pin and cannot become the default profile; \
+         run `uptrakit auth login --profile {name}` to log in to it first"
+    )]
     SwitchTargetPinOnly { name: String },
+
+    /// `switch_default_profile`'s locked write targeted a key that exists
+    /// only in `credentials.json` (a stored token with no profile entry).
+    #[error(
+        "profile '{name}' is an orphaned credential (a stored token with no profile entry) and \
+         cannot become the default; run `uptrakit auth remove {name}` to delete it, or \
+         `uptrakit auth login --profile {name}` to claim the key with a fresh login"
+    )]
+    SwitchTargetOrphanedCredential { name: String },
 
     /// A removal targeted the current `default_profile` while another full
     /// profile still exists in the store — the caller must switch the
@@ -637,7 +649,8 @@ where
 /// pin-only-upgrade crash residue is never rendered as plain
 /// [`PinOnly`](ProfileRowState::PinOnly).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProfileRowState {
     /// A full profile (`email: Some`) with a matching credential.
     Ok,
@@ -820,11 +833,13 @@ pub async fn upsert_profile(
 /// (`auth switch`'s repoint-only write — see [`upsert_profile`]'s
 /// `set_default` for login's insert-and-repoint variant).
 ///
-/// Fails with [`StoreError::UnknownProfile`] when `name` is not a stored
-/// profile, or [`StoreError::SwitchTargetPinOnly`] when it is pin-only
-/// (`email: None`) — a pin-only entry can never become the default.
+/// Fails with [`CliError::UnknownProfile`] when `name` is in neither store
+/// file, [`StoreError::SwitchTargetOrphanedCredential`] when it is only a
+/// `credentials.json` key, or [`StoreError::SwitchTargetPinOnly`] when it is
+/// pin-only (`email: None`) — neither can become the default. Every decision
+/// reads the state re-read under the exclusive lock.
 pub async fn switch_default_profile(dirs: &AppDirs, name: ProfileName) -> Result<()> {
-    with_locked_config_only(dirs, move |mut config, _credentials| {
+    with_locked_config_only(dirs, move |mut config, credentials| {
         match config.profiles.get(&name) {
             Some(profile) if profile.email.is_some() => {
                 config.default_profile = Some(name);
@@ -833,12 +848,41 @@ pub async fn switch_default_profile(dirs: &AppDirs, name: ProfileName) -> Result
             Some(_) => bail!(CliError::Store(StoreError::SwitchTargetPinOnly {
                 name: name.as_str().to_string(),
             })),
-            None => bail!(CliError::Store(StoreError::UnknownProfile {
-                name: name.as_str().to_string(),
-            })),
+            None if credentials.tokens.contains_key(&name) => {
+                bail!(CliError::Store(
+                    StoreError::SwitchTargetOrphanedCredential {
+                        name: name.as_str().to_string(),
+                    }
+                ))
+            }
+            None => Err(unknown_profile_error(&config, &name)),
         }
     })
     .await
+}
+
+/// Build the unknown-profile error naming every stored profile (the
+/// `config.json` keys, sorted, or `(none)` when empty). Shared by the
+/// `--profile` resolver and `auth switch`.
+pub(crate) fn unknown_profile_error(
+    config: &Config,
+    name: &ProfileName,
+) -> rootcause::Report<CliError> {
+    let mut known: Vec<String> = config
+        .profiles
+        .keys()
+        .map(|n| n.as_str().to_string())
+        .collect();
+    known.sort();
+    let known = if known.is_empty() {
+        "(none)".to_string()
+    } else {
+        known.join(", ")
+    };
+    report!(CliError::UnknownProfile {
+        name: name.as_str().to_string(),
+        known,
+    })
 }
 
 /// Apply `mutate` to every `config.json` entry whose `(name, profile)`
@@ -2025,9 +2069,90 @@ mod tests {
             .await
             .expect_err("switching to an unknown profile must fail");
         match err.current_context() {
-            CliError::Store(StoreError::UnknownProfile { .. }) => {}
+            CliError::UnknownProfile { name, known } => {
+                assert_eq!(name, "nope");
+                assert_eq!(known, "(none)");
+            }
             other => panic!("expected UnknownProfile, got {other:?}"),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_unknown_lists_stored_names() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let mut config = Config::default();
+        for n in ["zeta", "alpha"] {
+            config.profiles.insert(
+                n.parse().expect("valid name"),
+                full_profile("https://j.example.com", "x@example.com"),
+            );
+        }
+        save_config(&dirs, &config).await.expect("save config");
+
+        let err = switch_default_profile(&dirs, "nope".parse().expect("valid name"))
+            .await
+            .expect_err("unknown target must fail");
+        assert_eq!(
+            err.current_context().to_string(),
+            "unknown profile 'nope'; stored profiles: alpha, zeta"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_rejects_orphan_target_and_keeps_default() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let alice: ProfileName = "alice".parse().expect("valid name");
+        let ghost: ProfileName = "ghost".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            alice.clone(),
+            full_profile("https://k.example.com", "a@example.com"),
+        );
+        config.default_profile = Some(alice.clone());
+        save_config(&dirs, &config).await.expect("save config");
+        let mut creds = Credentials::default();
+        creds.tokens.insert(alice.clone(), cred("tok-a"));
+        creds.tokens.insert(ghost.clone(), cred("tok-g"));
+        save_credentials(&dirs, &creds).await.expect("save creds");
+
+        let err = switch_default_profile(&dirs, ghost)
+            .await
+            .expect_err("orphan target must fail");
+        assert!(matches!(
+            err.current_context(),
+            CliError::Store(StoreError::SwitchTargetOrphanedCredential { .. })
+        ));
+        let text = err.to_string();
+        assert!(text.contains("orphaned credential"), "{text}");
+        assert!(text.contains("`uptrakit auth remove ghost`"), "{text}");
+        assert!(
+            text.contains("`uptrakit auth login --profile ghost`"),
+            "{text}"
+        );
+        assert!(!text.contains("tok-g"));
+        let loaded = load_config(&dirs).await.expect("load config");
+        assert_eq!(loaded.default_profile, Some(alice));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_pin_only_text_names_marker_and_login_remedy() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "pin-text".parse().expect("valid name");
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name.clone(), pin_only_profile("https://l.example.com"));
+        save_config(&dirs, &config).await.expect("save config");
+
+        let err = switch_default_profile(&dirs, name)
+            .await
+            .expect_err("pin-only target must fail");
+        let text = err.to_string();
+        assert!(text.contains("(pin only)"), "{text}");
+        assert!(
+            text.contains("`uptrakit auth login --profile pin-text`"),
+            "{text}"
+        );
     }
 
     #[tokio::test(start_paused = true)]

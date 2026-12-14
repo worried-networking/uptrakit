@@ -245,6 +245,15 @@ pub enum AuthCommands {
     },
     /// Show current authentication status
     Status,
+    /// Set the default auth profile
+    Switch {
+        /// Profile to make the default. Its clap id differs from the global
+        /// `--profile`'s so the global is never aliased.
+        #[arg(id = "profile_name", value_name = "PROFILE")]
+        name: ProfileName,
+    },
+    /// List stored auth profiles
+    List,
     /// API token management
     Token {
         #[command(subcommand)]
@@ -327,6 +336,19 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
             .await?;
             crate::output::print_output(ctx.format, &resp)?;
         }
+        AuthCommands::Switch { name } => {
+            switch(&ctx.dirs, name).await?;
+        }
+        AuthCommands::List => {
+            let out = list(&ctx.dirs).await?;
+            crate::output::emit(
+                ctx.format,
+                &out,
+                &[],
+                &mut std::io::stdout().lock(),
+                &mut std::io::stderr().lock(),
+            )?;
+        }
         AuthCommands::Token { command } => match command {
             TokenCommands::Create { name } => {
                 let resp = token_create(
@@ -387,6 +409,73 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
         },
     }
     Ok(())
+}
+
+/// Set the default auth profile. Prints nothing on success; ignores the global
+/// `--server`, `--token` and `--profile` values.
+pub async fn switch(dirs: &AppDirs, name: ProfileName) -> Result<()> {
+    crate::store::switch_default_profile(dirs, name).await
+}
+
+/// One `auth list` row.
+#[derive(Debug, Serialize)]
+pub struct AuthListRow {
+    pub name: ProfileName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    pub state: ProfileRowState,
+    pub default: bool,
+}
+
+/// `auth list` output; serializes as a bare JSON/YAML array of rows.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct AuthListOutput {
+    pub rows: Vec<AuthListRow>,
+}
+
+impl HumanOutput for AuthListOutput {
+    fn to_human_string(&self) -> String {
+        let mut out = String::new();
+        for row in &self.rows {
+            let marker = if row.default { '*' } else { ' ' };
+            let annotation = match row.state {
+                ProfileRowState::PinOnly => " (pin only)",
+                ProfileRowState::PinOnlyStrayCredential => " (pin only, stray credential)",
+                ProfileRowState::OrphanedCredential => " (orphaned credential)",
+                _ => "",
+            };
+            out.push_str(&format!(
+                "{marker} {} {} {}{annotation}\n",
+                row.name,
+                row.server.as_deref().unwrap_or("-"),
+                row.email.as_deref().unwrap_or("-"),
+            ));
+        }
+        out
+    }
+}
+
+/// List every stored profile key across both store files, in key order.
+/// Never reads or emits token material.
+pub async fn list(dirs: &AppDirs) -> Result<AuthListOutput> {
+    let (config, credentials) = crate::store::load_store_locked(dirs).await?;
+    let rows = classify_rows(&config, &credentials)
+        .into_iter()
+        .map(|(name, state)| {
+            let profile = config.profiles.get(&name);
+            AuthListRow {
+                default: profile.is_some() && config.default_profile.as_ref() == Some(&name),
+                server: profile.map(|p| p.server.clone()),
+                email: profile.and_then(|p| p.email.clone()),
+                name,
+                state,
+            }
+        })
+        .collect();
+    Ok(AuthListOutput { rows })
 }
 
 /// Canonical string tag for `AuthorityStatus::Ok`, shared by the JSON
@@ -3714,5 +3803,172 @@ mod orphan_token_warning_tests {
 
         assert!(!immediate.contains("unset "));
         assert!(!deferred.contains("unset "));
+    }
+}
+
+#[cfg(test)]
+mod switch_and_list_tests {
+    use super::*;
+    use crate::output::{OutputFormat, emit};
+    use crate::store::save_credentials;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid name")
+    }
+
+    async fn seed_two(dirs: &AppDirs) {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("a"),
+            ProfileConfig::new("https://a.example.com".into(), Some("a@e.com".into()), None),
+        );
+        config.profiles.insert(
+            name("b"),
+            ProfileConfig::new("https://b.example.com".into(), Some("b@e.com".into()), None),
+        );
+        config.default_profile = Some(name("a"));
+        save_config(dirs, &config).await.expect("save config");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switch_sets_default_and_prints_nothing() {
+        let (_c, _s, dirs) = temp_dirs();
+        seed_two(&dirs).await;
+        switch(&dirs, name("b")).await.expect("switch");
+        let config = load_config(&dirs).await.expect("load");
+        assert_eq!(config.default_profile, Some(name("b")));
+    }
+
+    async fn seed_five(dirs: &AppDirs) {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("alice"),
+            ProfileConfig::new(
+                "https://a.example.com".into(),
+                Some("alice@e.com".into()),
+                None,
+            ),
+        );
+        config.profiles.insert(
+            name("bob"),
+            ProfileConfig::new(
+                "https://b.example.com".into(),
+                Some("bob@e.com".into()),
+                None,
+            ),
+        );
+        config.profiles.insert(
+            name("ctl.example.com"),
+            ProfileConfig::new("https://ctl.example.com".into(), None, Some("pem".into())),
+        );
+        config.profiles.insert(
+            name("stray.example.com"),
+            ProfileConfig::new("https://stray.example.com".into(), None, Some("pem".into())),
+        );
+        config.default_profile = Some(name("alice"));
+        save_config(dirs, &config).await.expect("save config");
+        let mut creds = Credentials::default();
+        for (n, t) in [
+            ("alice", "tok-alice-7c1f"),
+            ("stray.example.com", "tok-stray-9e2d"),
+            ("ghost", "tok-ghost-41ab"),
+        ] {
+            creds
+                .tokens
+                .insert(name(n), ProfileCredential::new(SecretString::new(t)));
+        }
+        save_credentials(dirs, &creds).await.expect("save creds");
+    }
+
+    const TOKENS: [&str; 3] = ["tok-alice-7c1f", "tok-stray-9e2d", "tok-ghost-41ab"];
+
+    #[tokio::test(start_paused = true)]
+    async fn list_json_has_five_rows_with_states_and_no_tokens() {
+        let (_c, _s, dirs) = temp_dirs();
+        seed_five(&dirs).await;
+        let output = list(&dirs).await.expect("list");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        emit(OutputFormat::Json, &output, &[], &mut out, &mut err).expect("emit");
+        assert!(err.is_empty());
+        let text = String::from_utf8(out).expect("utf8");
+        for t in TOKENS {
+            assert!(!text.contains(t));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).expect("one json document");
+        assert_eq!(
+            v,
+            serde_json::json!([
+                {"name":"alice","server":"https://a.example.com","email":"alice@e.com","state":"ok","default":true},
+                {"name":"bob","server":"https://b.example.com","email":"bob@e.com","state":"no_token","default":false},
+                {"name":"ctl.example.com","server":"https://ctl.example.com","state":"pin_only","default":false},
+                {"name":"ghost","state":"orphaned_credential","default":false},
+                {"name":"stray.example.com","server":"https://stray.example.com","state":"pin_only_stray_credential","default":false},
+            ])
+        );
+        let ghost = v.get(3).and_then(|r| r.as_object()).expect("ghost row");
+        assert_eq!(ghost.len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn list_human_renders_all_five_states_without_tokens() {
+        let (_c, _s, dirs) = temp_dirs();
+        seed_five(&dirs).await;
+        let output = list(&dirs).await.expect("list");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        emit(OutputFormat::Human, &output, &[], &mut out, &mut err).expect("emit");
+        assert!(err.is_empty());
+        let text = String::from_utf8(out).expect("utf8");
+        assert_eq!(
+            text,
+            "* alice https://a.example.com alice@e.com\n\
+             \x20 bob https://b.example.com bob@e.com\n\
+             \x20 ctl.example.com https://ctl.example.com - (pin only)\n\
+             \x20 ghost - - (orphaned credential)\n\
+             \x20 stray.example.com https://stray.example.com - (pin only, stray credential)\n"
+        );
+        for t in TOKENS {
+            assert!(!text.contains(t));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn list_empty_store_renders_empty_output() {
+        let (_c, _s, dirs) = temp_dirs();
+        let output = list(&dirs).await.expect("list");
+        assert!(output.rows.is_empty());
+        assert_eq!(output.to_human_string(), "");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        emit(OutputFormat::Json, &output, &[], &mut out, &mut err).expect("emit");
+        assert_eq!(out, b"[]\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn list_orphan_matching_default_key_is_not_default() {
+        let (_c, _s, dirs) = temp_dirs();
+        let config = Config {
+            default_profile: Some(name("ghost")),
+            ..Config::default()
+        };
+        save_config(&dirs, &config).await.expect("save config");
+        let mut creds = Credentials::default();
+        creds.tokens.insert(
+            name("ghost"),
+            ProfileCredential::new(SecretString::new("t")),
+        );
+        save_credentials(&dirs, &creds).await.expect("save creds");
+        let output = list(&dirs).await.expect("list");
+        assert_eq!(output.rows.len(), 1);
+        assert!(!output.rows[0].default);
     }
 }

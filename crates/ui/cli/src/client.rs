@@ -176,21 +176,7 @@ fn resolve_case_named_profile(
     // Precedes the --server conflict check: a mistyped --profile reports
     // "unknown profile", not "conflict".
     if !config.profiles.contains_key(name) {
-        let mut known: Vec<String> = config
-            .profiles
-            .keys()
-            .map(|n| n.as_str().to_string())
-            .collect();
-        known.sort();
-        let known = if known.is_empty() {
-            "(none)".to_string()
-        } else {
-            known.join(", ")
-        };
-        bail!(CliError::UnknownProfile {
-            name: name.as_str().to_string(),
-            known,
-        });
+        return Err(crate::store::unknown_profile_error(config, name));
     }
 
     if server_override.is_some() {

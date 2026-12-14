@@ -49,26 +49,58 @@ impl HumanOutput for BuildInfo {
     }
 }
 
-/// Print a typed, serializable value in the requested format.
+/// Print a typed, serializable value in the requested format to stdout.
 ///
-/// - `Human`: calls `value.to_human_string()`.
-/// - `Json`: compact JSON via `serde_json`.
-/// - `Yaml`: YAML via `serde_yaml_ng`.
+/// Delegates to [`write_output`] with the locked process stdout.
 pub fn print_output<T: Serialize + HumanOutput>(format: OutputFormat, value: &T) -> Result<()> {
+    write_output(format, value, &mut std::io::stdout().lock())
+}
+
+/// Write a typed, serializable value in the requested format to `out`.
+///
+/// - `Human`: writes `value.to_human_string()` as is.
+/// - `Json`: compact JSON plus a trailing newline via `serde_json`.
+/// - `Yaml`: YAML via `serde_yaml_ng`, as is.
+pub fn write_output<T: Serialize + HumanOutput, W: std::io::Write>(
+    format: OutputFormat,
+    value: &T,
+    out: &mut W,
+) -> Result<()> {
     match format {
         OutputFormat::Human => {
-            print!("{}", value.to_human_string());
+            write!(out, "{}", value.to_human_string()).context_to::<CliError>()?;
         }
         OutputFormat::Json => {
             let json = serde_json::to_string(value).context_to()?;
-            println!("{json}");
+            writeln!(out, "{json}").context_to::<CliError>()?;
         }
         OutputFormat::Yaml => {
             let yaml = serde_yaml_ng::to_string(value).context_to::<CliError>()?;
-            print!("{yaml}");
+            write!(out, "{yaml}").context_to::<CliError>()?;
         }
     }
     Ok(())
+}
+
+/// Write each notice plus a newline to `err` (the stderr stream).
+pub fn emit_notices<E: std::io::Write>(notices: &[String], err: &mut E) -> Result<()> {
+    for notice in notices {
+        writeln!(err, "{notice}").context_to::<CliError>()?;
+    }
+    Ok(())
+}
+
+/// Emit a command result with stream discipline: notices go to `err`, then the
+/// output document goes to `out`, so stdout carries only command output.
+pub fn emit<T: Serialize + HumanOutput, O: std::io::Write, E: std::io::Write>(
+    format: OutputFormat,
+    value: &T,
+    notices: &[String],
+    out: &mut O,
+    err: &mut E,
+) -> Result<()> {
+    emit_notices(notices, err)?;
+    write_output(format, value, out)
 }
 
 /// Print a `serde_json::Value` in the requested format.
@@ -149,5 +181,48 @@ mod tests {
         };
         let result = print_output(OutputFormat::Json, &val);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn write_output_human_is_string_as_is() {
+        let val = SimpleOutput {
+            text: "line\n".to_string(),
+        };
+        let mut out = Vec::new();
+        write_output(OutputFormat::Human, &val, &mut out).expect("write");
+        assert_eq!(out, b"line\n");
+    }
+
+    #[test]
+    fn write_output_json_is_compact_with_newline() {
+        let val = SimpleOutput {
+            text: "hi".to_string(),
+        };
+        let mut out = Vec::new();
+        write_output(OutputFormat::Json, &val, &mut out).expect("write");
+        assert_eq!(out, b"\"hi\"\n");
+    }
+
+    #[test]
+    fn write_output_yaml_is_yaml_document() {
+        let val = SimpleOutput {
+            text: "hi".to_string(),
+        };
+        let mut out = Vec::new();
+        write_output(OutputFormat::Yaml, &val, &mut out).expect("write");
+        assert_eq!(out, b"hi\n");
+    }
+
+    #[test]
+    fn emit_separates_streams_and_notices_end_with_newline() {
+        let val = SimpleOutput {
+            text: "doc".to_string(),
+        };
+        let notices = vec!["warn one".to_string(), "warn two".to_string()];
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        emit(OutputFormat::Human, &val, &notices, &mut out, &mut err).expect("emit");
+        assert_eq!(out, b"doc");
+        assert_eq!(err, b"warn one\nwarn two\n");
     }
 }

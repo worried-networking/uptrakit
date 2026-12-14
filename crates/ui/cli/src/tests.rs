@@ -2362,3 +2362,51 @@ fn origin_unrelated_globals_unaffected_by_profile_env() {
         assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Env);
     });
 }
+
+#[test]
+fn auth_switch_keeps_pre_subcommand_global_profile_separate() {
+    let m = matches_from(&["uptrakit", "--profile", "a", "auth", "switch", "b"]);
+    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Flag);
+    let cli = Cli::from_arg_matches(&m).expect("parses");
+    assert_eq!(cli.profile.as_deref(), Some("a"));
+    match cli.command {
+        Some(Commands::Auth {
+            command: AuthCommands::Switch { name },
+        }) => assert_eq!(name.as_str(), "b"),
+        other => panic!("expected auth switch, got {other:?}"),
+    }
+}
+
+#[test]
+fn auth_switch_keeps_post_subcommand_global_profile_separate() {
+    let m = matches_from(&["uptrakit", "auth", "switch", "b", "--profile", "a"]);
+    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Flag);
+    let cli = Cli::from_arg_matches(&m).expect("parses");
+    assert_eq!(cli.profile.as_deref(), Some("a"));
+    match cli.command {
+        Some(Commands::Auth {
+            command: AuthCommands::Switch { name },
+        }) => assert_eq!(name.as_str(), "b"),
+        other => panic!("expected auth switch, got {other:?}"),
+    }
+}
+
+#[test]
+fn auth_switch_alone_leaves_global_profile_absent() {
+    let m = matches_from(&["uptrakit", "auth", "switch", "b"]);
+    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Absent);
+    let cli = Cli::from_arg_matches(&m).expect("parses");
+    assert_eq!(cli.profile, None);
+}
+
+#[test]
+fn auth_list_parses() {
+    let m = matches_from(&["uptrakit", "auth", "list"]);
+    let cli = Cli::from_arg_matches(&m).expect("parses");
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Auth {
+            command: AuthCommands::List
+        })
+    ));
+}
