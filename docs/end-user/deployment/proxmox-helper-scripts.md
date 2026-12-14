@@ -143,12 +143,17 @@ override to recover.
 ### If an engine change breaks install or update
 
 The engine follows upstream `main`. To use a known-good engine for one run,
-prefix the command with the engine location at a commit. Run it in the
-container's shell, because `pct exec` does not pass host variables in:
+prefix the uptrakit ct script command with the engine location at a commit.
+
+To install, run this on the Proxmox host:
 
 ```bash
-COMMUNITY_SCRIPTS_CORE_URL=https://raw.githubusercontent.com/community-scripts/core/<commit> update
+COMMUNITY_SCRIPTS_CORE_URL=https://raw.githubusercontent.com/community-scripts/core/<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs/ct/uptrakit.sh)"
 ```
+
+To update, run the same line in the container's shell instead of `update`.
+The `update` command sets its own engine location and would override the pin.
+Run this way, the engine skips its supported-status lookup.
 
 The upstream switches `var_ignore_disable=1` and `var_force_breaking_update=1`
 exist for the case that the upstream site reports the name `uptrakit` as
