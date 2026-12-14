@@ -11,6 +11,10 @@ Install uptrakit as an LXC container on your Proxmox VE host using the
 This is the recommended install method for Proxmox-based home labs and self-hosted
 infrastructure.
 
+The helper-script engine is fetched from
+[`community-scripts/core`](https://github.com/community-scripts/core) on every
+run. The uptrakit scripts themselves come from the uptrakit repository.
+
 ## What Gets Created
 
 - Unprivileged Debian 13 LXC container
@@ -22,27 +26,34 @@ infrastructure.
 
 ## Prerequisites
 
-- Proxmox VE 8.x or 9.x (verified on 9.2)
+- Proxmox VE 8.x or 9.x (verified on 9.3)
 - Internet access from the Proxmox host (for CT template download and binary fetch)
+- Outbound access to these hosts:
+  - `raw.githubusercontent.com` for the engine and these scripts
+  - `api.github.com` and `github.com` for the uptrakit release
+  - `community-scripts.org` for the engine's status lookups
 
 ## Installation
 
 Run from the **Proxmox VE host shell** (not inside a CT):
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/uptrakit.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs/ct/uptrakit.sh)"
 ```
-
-> [!NOTE]
-> The script is pending merge into the official PVEHS repository. Until merged, run it
-> directly from the uptrakit repository:
->
-> ```bash
-> bash -c "$(curl -fsSL https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs/ct/uptrakit.sh)"
-> ```
 
 The script creates the LXC container, installs uptrakit, starts the service, and prints
 a completion banner with the CT IP address and registration token.
+
+A few notes on the run:
+
+- A few `curl: (22) The requested URL returned error: 404` lines appear before
+  the banner. They are expected. The engine looks for an optional banner file
+  that exists only for upstream's own scripts.
+- Settings can be given as `var_*` environment variables, as with any helper
+  script. Example: `var_vlan=10`.
+- Install telemetry follows the host's upstream diagnostics choice in
+  `/usr/local/community-scripts/diagnostics`. With `DIAGNOSTICS=no` nothing is
+  sent.
 
 ## Post-Installation
 
@@ -107,20 +118,41 @@ alongside your other PVEHS-managed containers.
 
 ### Manual update
 
-Run the install script again from the Proxmox host shell — it detects an existing
-installation and updates the binary in place:
+Run `update` in the container's shell, or run this on the Proxmox host:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs/ct/uptrakit.sh)"
+pct exec <ctid> -- update
 ```
 
 The service restarts automatically after the binary is replaced. Existing configuration,
 database, and master key are preserved.
 
+- The first update of a container installed before this change rewrites
+  `/usr/bin/update` to the engine's current form. No action is needed.
+- Each update also runs `apt -y autoremove` and `apt -y clean` in the container.
+- The update needs an IPv4 address in the container.
+- Before it runs, the engine asks `community-scripts.org` whether the script is
+  still supported. The request carries the script name `uptrakit` and comes from
+  your address. If the site cannot be reached, the update continues.
+
 If a PHS discovery run on another controller tracks this CT (via the `worried-networking/uptrakit`
 source under `scripts/pvehs/`) and its release feed silently stops showing new versions, the
 release tagging convention likely changed — clear or correct that item's per-host `tag_prefix`
 override to recover.
+
+### If an engine change breaks install or update
+
+The engine follows upstream `main`. To use a known-good engine for one run,
+prefix the command with the engine location at a commit. Run it in the
+container's shell, because `pct exec` does not pass host variables in:
+
+```bash
+COMMUNITY_SCRIPTS_CORE_URL=https://raw.githubusercontent.com/community-scripts/core/<commit> update
+```
+
+The upstream switches `var_ignore_disable=1` and `var_force_breaking_update=1`
+exist for the case that the upstream site reports the name `uptrakit` as
+disabled or as a breaking update.
 
 ## Related Documentation
 
