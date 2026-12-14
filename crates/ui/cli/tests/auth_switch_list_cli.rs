@@ -1,0 +1,184 @@
+//! Binary-level tests for `uptrakit auth switch`, `uptrakit auth list` and the
+//! stdout/stderr stream discipline of `--output`.
+//!
+//! The real `uptrakit` binary is spawned against a throwaway home so the
+//! child resolves its config and state directories inside temp dirs and no
+//! ambient environment leaks in.
+
+#![expect(
+    clippy::expect_used,
+    reason = "integration test file: panics on failure are acceptable"
+)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use serde_json::json;
+
+const CONFIG_JSON: &str = r#"{
+  "profiles": {
+    "alice": {"server": "https://a.example.com", "email": "alice@e.com"},
+    "bob": {"server": "https://b.example.com", "email": "bob@e.com"}
+  },
+  "default_profile": "alice"
+}"#;
+
+const CREDENTIALS_JSON: &str = r#"{"tokens": {"alice": {"token": "tok-alice"}}}"#;
+
+struct Env {
+    home: tempfile::TempDir,
+}
+
+impl Env {
+    fn new() -> Self {
+        Self {
+            home: tempfile::tempdir().expect("temp home"),
+        }
+    }
+
+    fn config_dir(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.home
+                .path()
+                .join("Library/Application Support/org.uptrakit.cli")
+        } else {
+            self.home.path().join("xdg-config/cli")
+        }
+    }
+
+    fn state_dir(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.config_dir()
+        } else {
+            self.home.path().join("xdg-state/cli")
+        }
+    }
+
+    fn seed(&self, config: &str, credentials: &str) {
+        fs::create_dir_all(self.config_dir()).expect("config dir");
+        fs::create_dir_all(self.state_dir()).expect("state dir");
+        fs::write(self.config_dir().join("config.json"), config).expect("write config");
+        let creds = self.state_dir().join("credentials.json");
+        fs::write(&creds, credentials).expect("write credentials");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&creds, fs::Permissions::from_mode(0o600)).expect("chmod");
+        }
+    }
+
+    fn default_profile(&self) -> String {
+        let text = fs::read_to_string(self.config_dir().join("config.json")).expect("read config");
+        let v: serde_json::Value = serde_json::from_str(&text).expect("config json");
+        v.get("default_profile")
+            .and_then(|d| d.as_str())
+            .expect("default_profile string")
+            .to_string()
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_uptrakit"))
+            .args(args)
+            .env_clear()
+            .env("HOME", self.home.path())
+            .env("XDG_CONFIG_HOME", self.home.path().join("xdg-config"))
+            .env("XDG_STATE_HOME", self.home.path().join("xdg-state"))
+            .env("XDG_DATA_HOME", self.home.path().join("xdg-data"))
+            .output()
+            .expect("spawn uptrakit")
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).expect("utf8")
+}
+
+fn expected_rows() -> serde_json::Value {
+    json!([
+        {"name": "alice", "server": "https://a.example.com", "email": "alice@e.com",
+         "state": "ok", "default": true},
+        {"name": "bob", "server": "https://b.example.com", "email": "bob@e.com",
+         "state": "no_token", "default": false},
+    ])
+}
+
+#[test]
+fn auth_list_json_is_one_array_on_stdout_only() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "list", "--output", "json"]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let doc: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one document");
+    assert_eq!(doc, expected_rows());
+    assert_eq!(text(&out.stderr), "");
+}
+
+#[test]
+fn auth_list_yaml_is_a_sequence_on_stdout_only() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "list", "--output", "yaml"]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.starts_with("- "), "YAML sequence expected: {stdout}");
+    let doc: serde_json::Value = serde_yaml_ng::from_str(&stdout).expect("yaml document");
+    assert_eq!(doc, expected_rows());
+    assert_eq!(text(&out.stderr), "");
+}
+
+#[test]
+fn auth_list_human_prints_rows_on_stdout_only() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "list"]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "* alice https://a.example.com alice@e.com\n  bob https://b.example.com bob@e.com\n"
+    );
+    assert_eq!(text(&out.stderr), "");
+}
+
+#[test]
+fn auth_list_fails_on_malformed_config() {
+    let env = Env::new();
+    env.seed("[]", CREDENTIALS_JSON);
+    let out = env.run(&["auth", "list", "--output", "json"]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+}
+
+#[test]
+fn auth_switch_sets_default_and_prints_nothing() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "switch", "bob"]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(env.default_profile(), "bob");
+}
+
+#[test]
+fn auth_switch_unknown_profile_fails_and_keeps_default() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "switch", "ghost"]);
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("ghost"),
+        "stderr: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(env.default_profile(), "alice");
+}
+
+#[test]
+fn version_json_goes_through_print_output_to_stdout() {
+    let env = Env::new();
+    let out = env.run(&["--version", "--output", "json"]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let doc: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("json document");
+    assert!(doc.is_object(), "build info object expected: {doc}");
+    assert_eq!(text(&out.stderr), "");
+}

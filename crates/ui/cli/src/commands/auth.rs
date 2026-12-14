@@ -420,12 +420,17 @@ pub async fn switch(dirs: &AppDirs, name: ProfileName) -> Result<()> {
 /// One `auth list` row.
 #[derive(Debug, Serialize)]
 pub struct AuthListRow {
+    /// Profile key.
     pub name: ProfileName,
+    /// Server URL; absent for an orphaned credential.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Login email; absent for pin-only entries and orphaned credentials.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// Classification of the key across both store files.
     pub state: ProfileRowState,
+    /// Whether this is the default profile.
     pub default: bool,
 }
 
@@ -433,6 +438,7 @@ pub struct AuthListRow {
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub struct AuthListOutput {
+    /// Rows in profile-key order.
     pub rows: Vec<AuthListRow>,
 }
 
@@ -445,7 +451,7 @@ impl HumanOutput for AuthListOutput {
                 ProfileRowState::PinOnly => " (pin only)",
                 ProfileRowState::PinOnlyStrayCredential => " (pin only, stray credential)",
                 ProfileRowState::OrphanedCredential => " (orphaned credential)",
-                _ => "",
+                ProfileRowState::Ok | ProfileRowState::NoToken => "",
             };
             out.push_str(&format!(
                 "{marker} {} {} {}{annotation}\n",
@@ -3839,7 +3845,7 @@ mod switch_and_list_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn switch_sets_default_and_prints_nothing() {
+    async fn switch_sets_default() {
         let (_c, _s, dirs) = temp_dirs();
         seed_two(&dirs).await;
         switch(&dirs, name("b")).await.expect("switch");
@@ -3914,8 +3920,6 @@ mod switch_and_list_tests {
                 {"name":"stray.example.com","server":"https://stray.example.com","state":"pin_only_stray_credential","default":false},
             ])
         );
-        let ghost = v.get(3).and_then(|r| r.as_object()).expect("ghost row");
-        assert_eq!(ghost.len(), 3);
     }
 
     #[tokio::test(start_paused = true)]

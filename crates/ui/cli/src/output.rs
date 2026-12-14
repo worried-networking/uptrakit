@@ -225,4 +225,35 @@ mod tests {
         assert_eq!(out, b"doc");
         assert_eq!(err, b"warn one\nwarn two\n");
     }
+
+    struct FailingWriter;
+
+    impl std::io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("sink closed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("sink closed"))
+        }
+    }
+
+    #[test]
+    fn write_output_propagates_write_errors_for_every_format() {
+        let val = SimpleOutput {
+            text: "hi".to_string(),
+        };
+        for format in [OutputFormat::Human, OutputFormat::Json, OutputFormat::Yaml] {
+            assert!(
+                write_output(format, &val, &mut FailingWriter).is_err(),
+                "{format} must surface the write error"
+            );
+        }
+    }
+
+    #[test]
+    fn emit_notices_propagates_write_errors() {
+        let notices = vec!["warn".to_string()];
+        assert!(emit_notices(&notices, &mut FailingWriter).is_err());
+    }
 }

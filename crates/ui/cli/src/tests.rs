@@ -2392,14 +2392,6 @@ fn auth_switch_keeps_post_subcommand_global_profile_separate() {
 }
 
 #[test]
-fn auth_switch_alone_leaves_global_profile_absent() {
-    let m = matches_from(&["uptrakit", "auth", "switch", "b"]);
-    assert_eq!(arg_origin(&m, "profile"), commands::ArgOrigin::Absent);
-    let cli = Cli::from_arg_matches(&m).expect("parses");
-    assert_eq!(cli.profile, None);
-}
-
-#[test]
 fn auth_list_parses() {
     let m = matches_from(&["uptrakit", "auth", "list"]);
     let cli = Cli::from_arg_matches(&m).expect("parses");

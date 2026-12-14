@@ -2055,7 +2055,14 @@ mod tests {
             .await
             .expect_err("switching to a pin-only profile must fail");
         match err.current_context() {
-            CliError::Store(StoreError::SwitchTargetPinOnly { .. }) => {}
+            CliError::Store(e @ StoreError::SwitchTargetPinOnly { .. }) => {
+                assert_eq!(
+                    e.to_string(),
+                    "profile 'pin-target' (pin only) holds only a CA pin and cannot become the \
+                     default profile; run `uptrakit auth login --profile pin-target` to log in \
+                     to it first"
+                );
+            }
             other => panic!("expected SwitchTargetPinOnly, got {other:?}"),
         }
     }
