@@ -51,7 +51,7 @@ A few notes on the run:
   the banner. They are expected. The engine looks for an optional banner file
   that exists only for upstream's own scripts.
 - Settings can be given as `var_*` environment variables, as with any helper
-  script. Example: `var_vlan=10`. The install script supports Debian only, so
+  script. Example: `var_vlan=10`. The install script supports Debian 13 only, so
   do not set `var_os` or `var_version` when installing.
 - Install telemetry follows the host's upstream diagnostics choice in
   `/usr/local/community-scripts/diagnostics`. With `DIAGNOSTICS=no` nothing is
@@ -133,9 +133,10 @@ database, and master key are preserved.
   one-line form rewrites that file to the engine's current form. No action is needed.
 - Each update also runs `apt -y autoremove` and `apt -y clean` in the container.
 - The update needs an IPv4 address in the container.
-- Before it runs, the engine asks `community-scripts.org` whether the script is
-  still supported. The request carries the script name `uptrakit` and comes from
-  your address. If the site cannot be reached, the update continues.
+- Before it runs, the engine asks `db.community-scripts.org` whether the script
+  is still supported, and `community-scripts.org` whether there are breaking
+  changes. The requests carry the script name `uptrakit` and come from your
+  address. If the sites cannot be reached, the update continues.
 
 If a PHS discovery run on another controller tracks this CT (via the `worried-networking/uptrakit`
 source under `scripts/pvehs/`) and its release feed silently stops showing new versions, the
@@ -164,8 +165,8 @@ stays in two cases:
   still the old one-line form.
 
 The pin is one-off only for a direct pinned run in a container that already has
-the generated entrypoint. A direct run still asks `community-scripts.org` about
-the script status and about breaking changes.
+the generated entrypoint. A direct run still asks `db.community-scripts.org`
+about the script status and `community-scripts.org` about breaking changes.
 
 To go back to the engine on `main`, run this in the container:
 

@@ -127,8 +127,9 @@ per-app CT scripts it points at are.
 Uptrakit's own entrypoint is generated the same way. Its installer does not write the file. Its CT
 script assigns `COMMUNITY_SCRIPTS_URL` to the base that `base_forms()` gives for the Uptrakit
 source, and the engine copies that value into the generated file. Containers whose `/usr/bin/update`
-is still the old one-line form keep the literal-URL form until their first update. Both forms match. Tests in the plugin's
-`discovery.rs` read the shipped scripts and fail when the base or the release call drifts.
+is still the old one-line form keep the literal-URL form until their first update. Both forms match.
+Tests in the plugin's `discovery.rs` read the shipped scripts and fail when the base or the release
+call drifts.
 
 **GitHub-managed apps** emit **two** `DiscoveryTarget` values:
 
