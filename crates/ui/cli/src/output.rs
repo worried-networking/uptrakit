@@ -203,6 +203,49 @@ mod tests {
         assert_eq!(out, b"\"hi\"\n");
     }
 
+    struct TwoFields;
+
+    impl serde::Serialize for TwoFields {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct as _;
+            let mut st = s.serialize_struct("TwoFields", 2)?;
+            st.serialize_field("a", &1)?;
+            st.serialize_field("b", &[2, 3])?;
+            st.end()
+        }
+    }
+
+    impl HumanOutput for TwoFields {
+        fn to_human_string(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn write_output_json_multi_field_is_single_line() {
+        let mut out = Vec::new();
+        write_output(OutputFormat::Json, &TwoFields, &mut out).expect("write");
+        assert_eq!(out, b"{\"a\":1,\"b\":[2,3]}\n");
+    }
+
+    #[test]
+    fn emit_surfaces_notice_write_error_before_writing_output() {
+        let val = SimpleOutput {
+            text: "doc".to_string(),
+        };
+        let notices = vec!["warn".to_string()];
+        let mut out = Vec::new();
+        let result = emit(
+            OutputFormat::Human,
+            &val,
+            &notices,
+            &mut out,
+            &mut FailingWriter,
+        );
+        assert!(result.is_err());
+        assert!(out.is_empty());
+    }
+
     #[test]
     fn write_output_yaml_is_yaml_document() {
         let val = SimpleOutput {

@@ -2130,6 +2130,15 @@ mod tests {
             CliError::Store(StoreError::SwitchTargetOrphanedCredential { .. })
         ));
         let text = err.to_string();
+        let CliError::Store(store_err) = err.current_context() else {
+            panic!("expected a store error, got {:?}", err.current_context());
+        };
+        assert_eq!(
+            store_err.to_string(),
+            "profile 'ghost' is an orphaned credential (a stored token with no profile entry) \
+             and cannot become the default; run `uptrakit auth remove ghost` to delete it, or \
+             `uptrakit auth login --profile ghost` to claim the key with a fresh login"
+        );
         assert!(text.contains("orphaned credential"), "{text}");
         assert!(text.contains("`uptrakit auth remove ghost`"), "{text}");
         assert!(

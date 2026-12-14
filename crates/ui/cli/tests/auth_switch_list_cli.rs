@@ -12,7 +12,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::json;
 
@@ -77,6 +77,24 @@ impl Env {
             .to_string()
     }
 
+    /// Run with the child's stdout connected to a pipe whose read end is
+    /// already closed, so the first stdout write fails with `EPIPE`.
+    fn run_with_closed_stdout(&self, args: &[&str]) -> Output {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_uptrakit"))
+            .args(args)
+            .env_clear()
+            .env("HOME", self.home.path())
+            .env("XDG_CONFIG_HOME", self.home.path().join("xdg-config"))
+            .env("XDG_STATE_HOME", self.home.path().join("xdg-state"))
+            .env("XDG_DATA_HOME", self.home.path().join("xdg-data"))
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .output()
+            .expect("spawn uptrakit")
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_uptrakit"))
             .args(args)
@@ -112,6 +130,18 @@ fn auth_list_json_is_one_array_on_stdout_only() {
     let doc: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one document");
     assert_eq!(doc, expected_rows());
     assert_eq!(text(&out.stderr), "");
+}
+
+#[test]
+fn auth_list_fails_when_stdout_write_fails() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run_with_closed_stdout(&["auth", "list", "--output", "json"]);
+    assert!(
+        !out.status.success(),
+        "a failed stdout write must not exit 0; stderr: {}",
+        text(&out.stderr)
+    );
 }
 
 #[test]
