@@ -1363,6 +1363,20 @@ apt install -y somepackage
     }
 
     #[test]
+    fn real_install_script_leaves_the_update_entrypoint_to_the_engine() {
+        // The engine's customize() writes /usr/bin/update with the scripts
+        // root exported by ct/uptrakit.sh. An override in the install script
+        // would bring back a hand-written entrypoint.
+        let script = read_pvehs_script("install/uptrakit-install.sh");
+        let writes_entrypoint = script.lines().any(|line| {
+            let line = line.trim_start();
+            !line.starts_with('#')
+                && (line.contains(">/usr/bin/update") || line.contains("> /usr/bin/update"))
+        });
+        assert!(!writes_entrypoint);
+    }
+
+    #[test]
     fn analyze_parses_multiline_gh_release_call() {
         // Same shape as the release call in scripts/pvehs/ct/uptrakit.sh.
         let content = concat!(

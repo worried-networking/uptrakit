@@ -126,19 +126,16 @@ msg_ok "Fetched registration token"
 motd_ssh
 customize
 
-# Override /usr/bin/update written by upstream customize() — its hardcoded
-# URL points at community-scripts/ProxmoxVE which doesn't host our script.
-cat >/usr/bin/update <<'UPDATEEOF'
-#!/usr/bin/env bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs/ct/uptrakit.sh)"
-UPDATEEOF
-chmod +x /usr/bin/update
+# customize() writes /usr/bin/update: the engine's generated entrypoint, which
+# carries the scripts root that ct/uptrakit.sh exports. Do not overwrite it
+# here. Uptrakit's helper-script discovery matches that root.
 
 msg_info "Provisioning host for the embedded agent"
-# Keep this after customize()'s /usr/bin/update override: the PHS plugin's
-# compatibility probe is `test -f /usr/bin/update`, and customize() would
-# overwrite the override if provisioning ran earlier. Preserve this ordering
-# when rebasing installer edits (multi-source spec §11 cross-spec coordination).
+# Keep this after customize(): the PHS plugin's compatibility probe is
+# `test -f /usr/bin/update`, and customize() creates that file. The engine
+# writes it with mode 0711, so the unprivileged controller reads it through
+# the sudo grant that bootstrap-host installs. Preserve this ordering when
+# rebasing installer edits (multi-source spec §11 cross-spec coordination).
 if ! /usr/local/bin/uptrakit-controller-standalone agent bootstrap-host --help >/dev/null 2>&1; then
   msg_error "Installed binary lacks 'agent bootstrap-host' (pre-rollout release) — run update again after the next release"
 elif timeout 120 /usr/local/bin/uptrakit-controller-standalone agent bootstrap-host --user uptrakit; then
