@@ -6663,7 +6663,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "uptrakit-agent"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "async-trait",
  "clap",
@@ -6684,7 +6684,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-agent-core"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "async-trait",
  "backon",
@@ -6709,7 +6709,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-agent-runtime"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6734,7 +6734,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-agent-ssh"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "clap",
  "rootcause",
@@ -6758,7 +6758,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-agent-ssh-runtime"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6926,7 +6926,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-controller"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "uptrakit-build-info",
  "uptrakit-controller-runtime",
@@ -6934,7 +6934,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-controller-core"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "async-trait",
  "axum",
@@ -6968,7 +6968,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-controller-runtime"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "arc-swap",
  "async-nats",
@@ -7040,7 +7040,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-controller-standalone"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "uptrakit-build-info",
  "uptrakit-controller-runtime",
@@ -7199,7 +7199,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-mcp"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "axum",
  "jsonwebtoken",
@@ -7433,7 +7433,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-plugin-discovery-proxmox-helper-scripts"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "async-trait",
  "regex",
@@ -7595,7 +7595,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-plugin-infrastructure-registry"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -7960,7 +7960,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-scheduler"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "async-trait",
  "clap",
@@ -7986,7 +7986,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-scheduler-runtime"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "async-trait",
  "const-oid 0.9.6",
@@ -8154,7 +8154,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-surface-proxy"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "async-trait",
  "metrics",
@@ -8217,7 +8217,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-web-api"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "arc-swap",
  "async-nats",
@@ -8332,7 +8332,7 @@ dependencies = [
 
 [[package]]
 name = "uptrakit-web-api-queries"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "async-trait",
  "parking_lot",

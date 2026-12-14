@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/worried-networking/uptrakit/compare/uptrakit-agent-v0.0.7...uptrakit-agent-v0.0.8) - 2026-12-14
+
+### Other
+
+- updated the following local packages: uptrakit-agent-runtime
+
 ## [0.0.7](https://github.com/worried-networking/uptrakit/compare/uptrakit-agent-v0.0.6...uptrakit-agent-v0.0.7) - 2026-12-13
 
 ### Added
