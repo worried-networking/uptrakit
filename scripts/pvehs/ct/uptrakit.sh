@@ -2,28 +2,41 @@
 # shellcheck source=/dev/null
 # shellcheck disable=SC2034
 
-# Upstream build.func hardcodes the application install script URL to
-# `community-scripts/ProxmoxVE/main/install/<app>-install.sh`. Our install
-# script lives in this fork at `scripts/pvehs/install/`, so we patch the
-# URL prefix in build.func before sourcing it. Two occurrences (initial
-# install + APT-repair retry) are replaced.
-UPTRAKIT_UPSTREAM_INSTALL_PATH='community-scripts/ProxmoxVE/main/install/'
-UPTRAKIT_FORK_INSTALL_PATH='worried-networking/uptrakit/main/scripts/pvehs/install/'
-UPTRAKIT_BUILD_FUNC="$(curl -fsSL \
-  https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/misc/build.func)"
-UPTRAKIT_BUILD_FUNC="${UPTRAKIT_BUILD_FUNC//${UPTRAKIT_UPSTREAM_INSTALL_PATH}/${UPTRAKIT_FORK_INSTALL_PATH}}"
-source <(printf '%s' "$UPTRAKIT_BUILD_FUNC")
-unset UPTRAKIT_BUILD_FUNC UPTRAKIT_UPSTREAM_INSTALL_PATH UPTRAKIT_FORK_INSTALL_PATH
+# The helper-script engine (community-scripts/core) reads two roots:
+#   COMMUNITY_SCRIPTS_URL       where the app scripts live (ct/, install/)
+#   COMMUNITY_SCRIPTS_CORE_URL  where the engine itself lives
+# The scripts root is assigned, not defaulted: these scripts exist only in
+# this repository, so a value inherited from the environment would make the
+# engine look for install/uptrakit-install.sh in the wrong place. The engine
+# writes this value into the container's /usr/bin/update, and Uptrakit's
+# helper-script discovery accepts exactly this base. Keep the line a plain
+# one-line literal.
+export COMMUNITY_SCRIPTS_URL="https://raw.githubusercontent.com/worried-networking/uptrakit/main/scripts/pvehs"
+# The engine follows upstream main. To pin it for one run, set
+# COMMUNITY_SCRIPTS_CORE_URL to a raw URL at a commit.
+_cs_core_url="${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}"
+# Download first, then source: `source <(curl ...)` cannot tell a failed
+# download from an empty script, and the script would go on without an engine.
+if ! _cs_build_func="$(curl -fsSL "${_cs_core_url}/core/build.func")" || [[ -z "$_cs_build_func" ]]; then
+  echo "ERROR: could not download the helper-script engine from ${_cs_core_url}/core/build.func" >&2
+  exit 1
+fi
+source <(printf '%s\n' "$_cs_build_func")
+unset _cs_build_func _cs_core_url
 
 # Default Settings
+# `:-` keeps a value that is already set. On update the engine fills var_os
+# and var_version from the running container before this point, and its OS
+# check compares them with the system. A plain assignment would overwrite
+# them. On install it lets `var_*` from the environment take effect.
 APP="uptrakit"
-var_disk="4"
-var_cpu="1"
-var_ram="1024"
-var_os="debian"
-var_version="13"
+var_disk="${var_disk:-4}"
+var_cpu="${var_cpu:-1}"
+var_ram="${var_ram:-1024}"
+var_os="${var_os:-debian}"
+var_version="${var_version:-13}"
 var_unprivileged="${var_unprivileged:-1}"
-var_tags="monitoring"
+var_tags="${var_tags:-monitoring}"
 
 # App Output & Interface
 header_info "$APP"
@@ -61,8 +74,12 @@ function update_script() {
     arm64) rust_target="aarch64-unknown-linux-gnu" ;;
     *) msg_error "Unsupported architecture: $arch"; exit 1 ;;
   esac
-  tmp_dir=$(mktemp -d) || { msg_error "Failed to create temp dir"; exit 1; }
-  trap 'rm -rf "$tmp_dir"' EXIT
+  # One fixed staging directory, emptied at the start of every run. No EXIT
+  # trap here: it would replace the engine's own exit handler. A failed run
+  # leaves at most this directory, and the next run removes it.
+  tmp_dir="/root/.uptrakit-update-staging"
+  rm -rf "$tmp_dir"
+  mkdir -p "$tmp_dir" || { msg_error "Failed to create staging dir"; exit 1; }
   RELEASE_TAG=$(get_latest_gh_tag "worried-networking/uptrakit" \
     "uptrakit-controller-standalone-v")
   [ -z "$RELEASE_TAG" ] && { msg_error "No uptrakit release found"; exit 1; }
@@ -72,6 +89,7 @@ function update_script() {
     "prebuild" "$RELEASE_TAG" "$tmp_dir" \
     "uptrakit-controller-standalone-*-${rust_target}.tar.gz"
   install -m 755 "$tmp_dir/uptrakit-controller-standalone" /usr/local/bin/
+  rm -rf "$tmp_dir"
   # Note: update_script runs inside the CT — start() detects no pveversion, skips install path.
   systemctl start uptrakit
   msg_ok "Updated uptrakit"

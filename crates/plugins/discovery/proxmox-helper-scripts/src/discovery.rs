@@ -1307,9 +1307,64 @@ apt install -y somepackage
         assert_eq!(join_continuations("tail \\"), "tail ");
     }
 
+    /// Reads a script of this repository's own helper-script tree at test
+    /// time, so the tests below check the shipped text, not a copy of it.
+    fn read_pvehs_script(rel: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../scripts/pvehs")
+            .join(rel);
+        std::fs::read_to_string(path).expect("cannot read a script under scripts/pvehs")
+    }
+
+    fn uptrakit_source() -> &'static PhsSource {
+        SOURCES
+            .iter()
+            .find(|source| source.owner == "worried-networking" && source.repo == "uptrakit")
+            .expect("the Uptrakit source must stay in SOURCES")
+    }
+
+    #[test]
+    fn real_ct_script_keeps_the_release_call_phs_reads() {
+        let script = read_pvehs_script("ct/uptrakit.sh");
+        let analysis = analyze_phs_script("uptrakit", &script);
+        assert_eq!(analysis.github_owner.as_deref(), Some("worried-networking"));
+        assert_eq!(analysis.github_repo.as_deref(), Some("uptrakit"));
+        assert_eq!(
+            analysis.version_file_basename.as_deref(),
+            Some("uptrakit-controller-standalone")
+        );
+    }
+
+    #[test]
+    fn real_ct_script_exports_a_scripts_root_phs_accepts() {
+        let script = read_pvehs_script("ct/uptrakit.sh");
+        let source = uptrakit_source();
+        // The engine copies this export into the generated /usr/bin/update,
+        // and pass 2 of parse_phs_scripts accepts only an exact base form.
+        let base = extract_export_literal(&script, "COMMUNITY_SCRIPTS_URL")
+            .expect("ct/uptrakit.sh must export COMMUNITY_SCRIPTS_URL as a plain literal");
+        assert_eq!(base, source.base_forms()[0]);
+
+        let entrypoint = format!(
+            "export UPDATE_SCRIPT_NAME=\"uptrakit\"\nexport COMMUNITY_SCRIPTS_URL=\"{base}\"\n"
+        );
+        let scripts = parse_phs_scripts(&entrypoint);
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].slug, "uptrakit");
+        assert_eq!(scripts[0].script_url, source.ct_url("uptrakit"));
+
+        // The retired engine location must not come back.
+        assert!(!script.contains("community-scripts/ProxmoxVE"));
+        // An EXIT trap would replace the engine's own exit handler.
+        assert!(!script.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("trap ") && line.contains("EXIT")
+        }));
+    }
+
     #[test]
     fn analyze_parses_multiline_gh_release_call() {
-        // Verbatim shape of scripts/pvehs/ct/uptrakit.sh:54-58.
+        // Same shape as the release call in scripts/pvehs/ct/uptrakit.sh.
         let content = concat!(
             "APP=\"uptrakit\"\n",
             "fetch_and_deploy_gh_release \\\n",
