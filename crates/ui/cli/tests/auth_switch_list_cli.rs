@@ -1,6 +1,6 @@
 //! Binary-level tests for `uptrakit auth switch`, `uptrakit auth list`,
 //! `uptrakit auth ca status`, `uptrakit auth ca trust` over an unreadable
-//! stored pin, and the stdout/stderr stream discipline of
+//! or rotated stored pin, and the stdout/stderr stream discipline of
 //! `--output`.
 //!
 //! The real `uptrakit` binary is spawned against a throwaway home so the
@@ -332,9 +332,8 @@ fn ca_status_env_server_with_unknown_env_profile_fails_naming_known_profiles() {
     );
 }
 
-#[test]
-fn ca_trust_replaces_unreadable_pin_and_warns_on_stderr() {
-    use httpmock::prelude::*;
+/// A fresh self-signed CA as `(pem, sha256 fingerprint)`.
+fn self_signed_ca() -> (String, String) {
     use sha2::{Digest as _, Sha256};
     use std::fmt::Write as _;
 
@@ -342,7 +341,6 @@ fn ca_trust_replaces_unreadable_pin_and_warns_on_stderr() {
     let cert = rcgen::CertificateParams::default()
         .self_signed(&key)
         .expect("self-signed cert");
-    let pem = cert.pem();
     let fingerprint =
         Sha256::digest(cert.der().as_ref())
             .iter()
@@ -350,6 +348,14 @@ fn ca_trust_replaces_unreadable_pin_and_warns_on_stderr() {
                 write!(acc, "{b:02x}").expect("write to string");
                 acc
             });
+    (cert.pem(), fingerprint)
+}
+
+#[test]
+fn ca_trust_replaces_unreadable_pin_and_warns_on_stderr() {
+    use httpmock::prelude::*;
+
+    let (pem, fingerprint) = self_signed_ca();
 
     let server = MockServer::start();
     server.mock(|when, then| {
@@ -376,6 +382,42 @@ fn ca_trust_replaces_unreadable_pin_and_warns_on_stderr() {
         err.contains("a change of the Controller CA cannot be detected"),
         "{err}"
     );
+
+    let saved = fs::read_to_string(env.config_dir().join("config.json")).expect("read config");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("config json");
+    assert_eq!(
+        saved["profiles"]["alice"]["ca_pem"].as_str(),
+        Some(pem.as_str())
+    );
+}
+
+#[test]
+fn ca_trust_rotation_warns_with_the_stored_fingerprint() {
+    use httpmock::prelude::*;
+
+    let (pem, fingerprint) = self_signed_ca();
+    let (old_pem, old_fingerprint) = self_signed_ca();
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/api/v1/pki/ca.crt");
+        then.status(200).body(pem.as_str());
+    });
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {"alice": {"server": base, "email": "alice@e.com", "ca_pem": old_pem}},
+        "default_profile": "alice"
+    })
+    .to_string();
+    env.seed(&config, CREDENTIALS_JSON);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "ca", "trust", "--server", &base, &tofu]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains(&format!("stored: {old_fingerprint}")), "{err}");
 
     let saved = fs::read_to_string(env.config_dir().join("config.json")).expect("read config");
     let saved: serde_json::Value = serde_json::from_str(&saved).expect("config json");

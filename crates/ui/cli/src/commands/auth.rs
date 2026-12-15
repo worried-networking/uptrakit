@@ -2447,8 +2447,27 @@ mod ca_trust_tests {
     }
 
     #[tokio::test]
+    async fn stored_ca_matches_fetched_still_checks_fingerprint_hint() {
+        let pem = make_test_cert_pem();
+
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem.as_str());
+        });
+
+        let wrong_fp = "0".repeat(64);
+        let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), false, Some(&pem))
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("CA fingerprint mismatch"), "{msg}");
+    }
+
+    #[tokio::test]
     async fn stored_ca_differs_allow_rotation_false_fails() {
         let pem = make_test_cert_pem();
+        let old_fp = fingerprint_of_pem(&pem);
         let new_pem = make_test_cert_pem();
         let new_fp = fingerprint_of_pem(&new_pem);
 
@@ -2461,7 +2480,13 @@ mod ca_trust_tests {
         let err = establish_ca_trust(&server.base_url(), Some(&new_fp), false, Some(&pem))
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("Controller CA has changed"));
+        let msg = err.to_string();
+        assert!(msg.contains("Controller CA has changed"), "{msg}");
+        assert!(
+            msg.contains(&format!("stored: {old_fp}, fetched: {new_fp}")),
+            "{msg}"
+        );
+        assert!(msg.contains(&format!("--tofu={new_fp}")), "{msg}");
     }
 
     #[tokio::test]
@@ -2541,7 +2566,8 @@ mod ca_trust_tests {
         let server = MockServer::start_async().await;
         server.mock(|when, then| {
             when.method(GET).path("/api/v1/pki/ca.crt");
-            then.status(404).body("Not Found");
+            then.status(reqwest::StatusCode::NOT_FOUND.as_u16())
+                .body("Not Found");
         });
 
         let err = establish_ca_trust(&server.base_url(), Some(&"a".repeat(64)), false, None)
@@ -2552,6 +2578,14 @@ mod ca_trust_tests {
         assert!(
             !msg.contains("failed to parse"),
             "got misleading parse error: {msg}"
+        );
+        assert!(
+            msg.contains(&reqwest::StatusCode::NOT_FOUND.to_string()),
+            "error does not name the HTTP failure: {msg}"
+        );
+        assert!(
+            !msg.contains("CA fingerprint mismatch"),
+            "fetch failure was swallowed: {msg}"
         );
     }
 }
