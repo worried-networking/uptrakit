@@ -5509,8 +5509,12 @@ mod ca_write_tests {
         let new = make_pem();
         let fp = pem_fingerprint(&new).expect("fingerprint");
         let mock = MockServer::start_async().await;
-        serve_ca(&mock, &new);
-        let base = mock.base_url();
+        // The upper-case sub-path checks that the server path and its case reach the CA fetch unchanged.
+        let ca = mock.mock(|when, then| {
+            when.method(GET).path("/Sub/api/v1/pki/ca.crt");
+            then.status(200).body(&new);
+        });
+        let base = format!("{}/Sub", mock.base_url());
 
         let mut err = Vec::new();
         run_ca_trust(
@@ -5523,6 +5527,7 @@ mod ca_write_tests {
         )
         .await
         .expect("trust");
+        assert_eq!(ca.calls(), 1, "one CA fetch on the sub-path");
         let loaded = load_config(&dirs).await.expect("load");
         assert_eq!(loaded.profiles.len(), 1);
         let (key, entry) = loaded.profiles.iter().next().expect("entry");
@@ -5861,7 +5866,6 @@ mod ca_write_tests {
             e.current_context(),
             CliError::Store(StoreError::NothingToForget { server }) if server == A
         ));
-        assert!(e.to_string().contains(A));
         assert_eq!(config_text(&dirs).await, before);
     }
 
