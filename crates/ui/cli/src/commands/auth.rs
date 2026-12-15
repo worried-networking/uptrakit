@@ -256,8 +256,9 @@ pub enum AuthCommands {
     List,
     /// Remove a stored auth profile (local only; does not revoke the Controller-side token)
     Remove {
-        /// Profile to remove. Its clap id differs from the global
-        /// `--profile`'s so the global is never aliased.
+        /// Profile to remove
+        // The clap id differs from the global `--profile`'s so the global
+        // is never aliased.
         #[arg(id = "profile_name", value_name = "PROFILE")]
         name: ProfileName,
     },
@@ -4054,10 +4055,10 @@ mod remove_tests {
         )
     }
 
-    fn notice_text(notices: &[String]) -> (String, Vec<u8>) {
+    fn notice_text(notices: &[String]) -> String {
         let mut err = Vec::new();
         crate::output::emit_notices(notices, &mut err).expect("emit");
-        (String::from_utf8(err).expect("utf8"), Vec::new())
+        String::from_utf8(err).expect("utf8")
     }
 
     #[tokio::test(start_paused = true)]
@@ -4175,13 +4176,13 @@ mod remove_tests {
         assert_eq!(survivor.ca_pem.as_deref(), Some("PEM-A"));
         assert_eq!(config.default_profile, Some(name("bob")));
 
-        let (err, out) = notice_text(&notices);
+        // Stdout separation is pinned by the binary-level test; here the
+        // notice is checked on the bytes `emit_notices` writes.
         assert_eq!(
-            err,
+            notice_text(&notices),
             "Removed profile 'alice'. Its CA pin was kept as pin-only entry 'a.example.com'; \
              run `uptrakit auth ca forget --profile a.example.com` to drop it.\n"
         );
-        assert!(out.is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -4281,9 +4282,13 @@ mod remove_tests {
         let server = "https://exhausted.example.com";
         let mut occupying: BTreeSet<ProfileName> = BTreeSet::new();
         let empty: BTreeSet<ProfileName> = BTreeSet::new();
+        // The exhaustion error names the last candidate tried, so record the
+        // insertion order rather than relying on the set's sort order.
+        let mut last_tried = None;
         while let Ok(candidate) =
             derive_host_form_name(&occupying, &empty, host, None, server, None)
         {
+            last_tried = Some(candidate.clone());
             occupying.insert(candidate);
         }
         let mut config = Config::default();
@@ -4303,7 +4308,7 @@ mod remove_tests {
             .await
             .expect_err("exhausted");
         let msg = format!("{err}");
-        let last = occupying.iter().last().expect("candidates");
+        let last = last_tried.expect("candidates");
         assert!(
             msg.contains("cannot rename the surviving pinned profile")
                 && msg.contains(last.as_str())
