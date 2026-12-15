@@ -1622,9 +1622,7 @@ pub(crate) fn resolve_ca_target(
     };
 
     let mut profile_sel: Option<(String, String)> = None;
-    if let Some(raw) = profile_raw
-        && origins.profile != ArgOrigin::Absent
-    {
+    if let Some(raw) = profile_raw {
         if let Some((key, entry)) = config.profiles.iter().find(|(k, _)| k.as_str() == raw) {
             profile_sel = Some((key.as_str().to_string(), entry.server.clone()));
         } else if origins.profile == ArgOrigin::Env
@@ -4779,22 +4777,6 @@ mod ca_status_tests {
     }
 
     #[test]
-    fn matching_env_profile_keeps_selector_force_with_server_flag() {
-        let err = target(
-            &config(),
-            Some(B),
-            Some("alice"),
-            origins(ArgOrigin::Flag, ArgOrigin::Env),
-        )
-        .expect_err("disagree");
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("UPTRAKIT_PROFILE") && msg.contains("--server"),
-            "{msg}"
-        );
-    }
-
-    #[test]
     fn disagreeing_selectors_abort_for_all_origin_combinations() {
         for (po, pl) in [
             (ArgOrigin::Flag, "--profile"),
@@ -4804,6 +4786,7 @@ mod ca_status_tests {
                 (ArgOrigin::Flag, "--server"),
                 (ArgOrigin::Env, "UPTRAKIT_SERVER"),
             ] {
+                // With po = Env, a matching env profile name keeps selector force.
                 let err = target(&config(), Some(B), Some("alice"), origins(so, po))
                     .expect_err("disagree");
                 assert_eq!(

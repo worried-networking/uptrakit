@@ -1,5 +1,6 @@
-//! Binary-level tests for `uptrakit auth switch`, `uptrakit auth list` and the
-//! stdout/stderr stream discipline of `--output`.
+//! Binary-level tests for `uptrakit auth switch`, `uptrakit auth list`,
+//! `uptrakit auth ca status` and the stdout/stderr stream discipline of
+//! `--output`.
 //!
 //! The real `uptrakit` binary is spawned against a throwaway home so the
 //! child resolves its config and state directories inside temp dirs and no
@@ -96,6 +97,11 @@ impl Env {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_env(args, &[])
+    }
+
+    /// Run with extra environment variables on top of the cleared base env.
+    fn run_env(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_uptrakit"))
             .args(args)
             .env_clear()
@@ -103,6 +109,7 @@ impl Env {
             .env("XDG_CONFIG_HOME", self.home.path().join("xdg-config"))
             .env("XDG_STATE_HOME", self.home.path().join("xdg-state"))
             .env("XDG_DATA_HOME", self.home.path().join("xdg-data"))
+            .envs(vars.iter().copied())
             .output()
             .expect("spawn uptrakit")
     }
@@ -262,4 +269,64 @@ fn auth_remove_degradation_notice_on_stderr_only_and_globals_ignored() {
     );
     let creds = fs::read_to_string(env.state_dir().join("credentials.json")).expect("read creds");
     assert!(!creds.contains("tok-alice") && creds.contains("tok-bob"));
+}
+
+#[test]
+fn ca_status_server_wins_via_binary_json_rows_on_stdout_notice_on_stderr() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run_env(
+        &[
+            "auth",
+            "ca",
+            "status",
+            "--server",
+            "https://b.example.com",
+            "--output",
+            "json",
+        ],
+        &[("UPTRAKIT_PROFILE", "ci")],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "[{\"name\":\"bob\",\"server\":\"https://b.example.com\",\"state\":\"system_roots\"}]\n"
+    );
+    assert_eq!(
+        text(&out.stderr),
+        "Notice: ignoring UPTRAKIT_PROFILE=ci: no stored profile has that name; using the --server target https://b.example.com.\n"
+    );
+}
+
+#[test]
+fn ca_status_profile_flag_selects_its_server_human_row() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "ca", "status", "--profile", "bob"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "bob  https://b.example.com  system roots\n"
+    );
+    assert_eq!(text(&out.stderr), "");
+}
+
+#[test]
+fn ca_status_env_server_with_unknown_env_profile_fails_naming_known_profiles() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run_env(
+        &["auth", "ca", "status"],
+        &[
+            ("UPTRAKIT_SERVER", "https://a.example.com"),
+            ("UPTRAKIT_PROFILE", "ci"),
+        ],
+    );
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("unknown profile 'ci'") && err.contains("alice"),
+        "{err}"
+    );
 }
