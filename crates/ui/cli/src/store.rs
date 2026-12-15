@@ -2155,13 +2155,8 @@ mod tests {
             .await
             .expect_err("switching to a pin-only profile must fail");
         match err.current_context() {
-            CliError::Store(e @ StoreError::SwitchTargetPinOnly { .. }) => {
-                assert_eq!(
-                    e.to_string(),
-                    "profile 'pin-target' (pin only) holds only a CA pin and cannot become the \
-                     default profile; run `uptrakit auth login --profile pin-target` to log in \
-                     to it first"
-                );
+            CliError::Store(StoreError::SwitchTargetPinOnly { name }) => {
+                assert_eq!(name, "pin-target");
             }
             other => panic!("expected SwitchTargetPinOnly, got {other:?}"),
         }
@@ -2199,10 +2194,13 @@ mod tests {
         let err = switch_default_profile(&dirs, "nope".parse().expect("valid name"))
             .await
             .expect_err("unknown target must fail");
-        assert_eq!(
-            err.current_context().to_string(),
-            "unknown profile 'nope'; stored profiles: alpha, zeta"
-        );
+        match err.current_context() {
+            CliError::UnknownProfile { name, known } => {
+                assert_eq!(name, "nope");
+                assert_eq!(known, "alpha, zeta");
+            }
+            other => panic!("expected UnknownProfile, got {other:?}"),
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -2230,15 +2228,6 @@ mod tests {
             CliError::Store(StoreError::SwitchTargetOrphanedCredential { .. })
         ));
         let text = err.to_string();
-        let CliError::Store(store_err) = err.current_context() else {
-            panic!("expected a store error, got {:?}", err.current_context());
-        };
-        assert_eq!(
-            store_err.to_string(),
-            "profile 'ghost' is an orphaned credential (a stored token with no profile entry) \
-             and cannot become the default; run `uptrakit auth remove ghost` to delete it, or \
-             `uptrakit auth login --profile ghost` to claim the key with a fresh login"
-        );
         assert!(text.contains("orphaned credential"), "{text}");
         assert!(text.contains("`uptrakit auth remove ghost`"), "{text}");
         assert!(

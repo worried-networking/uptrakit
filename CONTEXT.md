@@ -401,7 +401,8 @@ variants: `InvalidField { field, message }`, `InvalidIdentifier`, `Contract`.
 - **"profile"** — four distinct concepts exist. Always qualify.
   - An **auth profile** is a named, locally stored CLI login that binds a
     Controller URL, an email, a CA pin, and an API token. One is the default.
-    See **CLI CA Trust**.
+    A **pin-only entry** is an auth profile that holds only a Controller URL and
+    a CA pin. It has no login and cannot be the default. See **CLI CA Trust**.
   - A **user profile** is a user's account page and API tokens in the web UI.
   - A `ServiceProfile` is the kind of Service derived from its capabilities. It
     is never persisted.

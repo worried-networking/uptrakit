@@ -107,9 +107,9 @@ shortened and ends in a short hash.
   different identity already uses the derived name, login fails and asks for an
   explicit `--profile <name>`.
 - With `--profile <name>` naming a new profile, login creates the profile under
-  that name. Login fails if the email is already stored under another profile
-  name, also when that profile is for another Controller. In that case, leave
-  out `--profile` and use the derived name.
+  that name. Login fails if the same identity (Controller and email) is already
+  stored under another profile name, and the error names that profile. The same
+  email on another Controller is a different identity, so it does not collide.
 - With `--profile <name>` naming an existing profile, login refreshes the same
   identity on the same Controller. A different identity, or a different server
   given through `--server` or the prompt, fails without changing the store. Run

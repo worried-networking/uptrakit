@@ -141,8 +141,7 @@ When the CLI does browse:
   ceremony runs unless you pass `--tofu` on the `login` command. The connection
   uses the CA pin already stored for that server, if any, otherwise system trust
   roots. Without `--tofu` or `--insecure`, the CLI prints a hint about `--tofu`
-  on this path. The hint mentions only system trust roots, also when a stored
-  pin applies.
+  on this path.
 
 See [CLI Usage Guide](cli-usage.md#authentication) for the full flag reference and
 [Zero-Configuration Discovery Security: CLI Trust Flow](../security/zeroconf-discovery.md#cli-trust-flow) for the

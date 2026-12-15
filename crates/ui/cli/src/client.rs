@@ -126,8 +126,7 @@ fn resolve_case_token_override(
             ArgOrigin::Env => ServerUrlSource::Env,
             _ => ServerUrlSource::Flag,
         };
-        let normalized =
-            capture_server_url(raw, source).map_err(|e| report!(CliError::Other(e.to_string())))?;
+        let normalized = capture_server_url(raw, source).context_to()?;
         let pin = server_scoped_pin(config, &normalized)?;
         return Ok((normalized, pin));
     }

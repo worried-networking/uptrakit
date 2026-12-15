@@ -42,6 +42,9 @@ pub enum CliError {
         profile_source: String,
     },
 
+    #[error("{0}")]
+    InvalidServerUrl(#[from] crate::profile::InvalidServerUrl),
+
     #[error("directory error: {0}")]
     Directory(#[from] uptrakit_directories::DirectoryError),
 
@@ -63,6 +66,7 @@ impl_report_conversion! {
     serde_json::Error                     => CliError::Json,
     uptrakit_directories::DirectoryError  => CliError::Directory,
     crate::store::StoreError              => CliError::Store,
+    crate::profile::InvalidServerUrl      => CliError::InvalidServerUrl,
 }
 
 impl_report_conversion!(serde_yaml_ng::Error => CliError, |e| CliError::Yaml(e.to_string()));

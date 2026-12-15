@@ -72,8 +72,10 @@ for the same setting are equivalent, and the flag wins over the variable:
 
 1. `--token` together with `--profile` is rejected.
 2. With `--token`, the server is `--server`, else the default profile's server
-   (a pin-only default does not count). The CA pin is the one stored for that
-   server.
+   (a pin-only default does not count). When the default profile supplies the
+   server and has its own CA pin, that pin applies. Otherwise the CA pin is the
+   one stored for that server, and profiles with different pins for it are an
+   error.
 3. With `--profile`, that profile supplies server, token, and pin. `--server`
    alongside is rejected, and an unknown name is an error.
 4. Otherwise the default profile supplies all three. `--server` alongside is

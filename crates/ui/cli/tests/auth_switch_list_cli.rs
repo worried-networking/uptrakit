@@ -967,6 +967,11 @@ fn ca_trust_name_exhaustion_fails_with_the_reason_text_and_writes_nothing() {
         "{}",
         text(&out.stderr)
     );
+    assert!(
+        !text(&out.stderr).contains("trusted and stored"),
+        "a failed write must not announce a stored pin: {}",
+        text(&out.stderr)
+    );
     assert_eq!(
         fs::read(env.config_dir().join("config.json")).expect("read config"),
         before

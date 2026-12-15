@@ -820,19 +820,17 @@ pub async fn login(
             ArgOrigin::Env => ServerUrlSource::Env,
             _ => ServerUrlSource::Flag,
         };
-        capture_server_url(raw, source).map_err(|e| report!(CliError::Other(e.to_string())))?
+        capture_server_url(raw, source).context_to()?
     } else {
         match seed {
             LoginSeed::Seeded(stored) => {
                 let input = prompt(&format!("Server URL [{}]: ", stored))?;
                 let raw = if input.is_empty() { stored } else { input };
-                capture_server_url(&raw, ServerUrlSource::Prompt)
-                    .map_err(|e| report!(CliError::Other(e.to_string())))?
+                capture_server_url(&raw, ServerUrlSource::Prompt).context_to()?
             }
             LoginSeed::NoSeedManual => {
                 let raw = prompt("Server URL: ")?;
-                capture_server_url(&raw, ServerUrlSource::Prompt)
-                    .map_err(|e| report!(CliError::Other(e.to_string())))?
+                capture_server_url(&raw, ServerUrlSource::Prompt).context_to()?
             }
             LoginSeed::NoSeedDiscover => {
                 if !std::io::stdin().is_terminal() {
@@ -846,8 +844,8 @@ pub async fn login(
                 match crate::discovery::discover_server_interactive().await? {
                     Some(controller) => {
                         let url = controller.url.clone();
-                        let normalized = capture_server_url(&url, ServerUrlSource::Discovery)
-                            .map_err(|e| report!(CliError::Other(e.to_string())))?;
+                        let normalized =
+                            capture_server_url(&url, ServerUrlSource::Discovery).context_to()?;
                         discovered = Some(controller);
                         normalized
                     }
@@ -857,13 +855,13 @@ pub async fn login(
                         // already applies.
                         if tofu.is_none() && !insecure {
                             eprintln!(
-                                "Tip: manual entry uses system trust roots; pass --tofu to pin a \
-                             self-hosted controller's CA."
+                                "Tip: manual entry uses the CA pin stored for that server, if \
+                                 any, otherwise system trust roots; pass --tofu to pin a \
+                                 self-hosted controller's CA."
                             );
                         }
                         let raw = prompt("Server URL: ")?;
-                        capture_server_url(&raw, ServerUrlSource::Prompt)
-                            .map_err(|e| report!(CliError::Other(e.to_string())))?
+                        capture_server_url(&raw, ServerUrlSource::Prompt).context_to()?
                     }
                 }
             }
@@ -1162,16 +1160,9 @@ impl LoginWriteTarget {
     }
 }
 
-/// Finds the profile (if any) already storing this identity, anywhere.
-fn find_identity_owner(config: &Config, canonical_email: &str) -> Option<ProfileName> {
-    config.profiles.iter().find_map(|(name, profile)| {
-        let email = profile.email.as_ref()?;
-        (MaskedEmail::canonical_form(email) == canonical_email).then(|| name.clone())
-    })
-}
-
-/// Finds the profile (if any) already storing this identity at this
-/// specific (normalized) server.
+/// Finds the profile (if any) already storing this identity. An identity is
+/// the pair (normalized server, canonical email), so the same email on another
+/// Controller is a different identity.
 fn find_identity_at_server(
     config: &Config,
     server: &str,
@@ -1215,8 +1206,8 @@ fn determine_login_write_target(
                 }
                 None => {
                     if existing.server == server {
-                        if let Some(other) = find_identity_owner(config, canonical_email)
-                            && &other != explicit
+                        if let Some(other) =
+                            find_identity_at_server(config, server, canonical_email)
                         {
                             bail!(CliError::Other(format!(
                                 "identity '{canonical_email}' is already stored under profile '{other}'; \
@@ -1239,7 +1230,7 @@ fn determine_login_write_target(
                 }
             },
             None => {
-                if let Some(other) = find_identity_owner(config, canonical_email) {
+                if let Some(other) = find_identity_at_server(config, server, canonical_email) {
                     bail!(CliError::Other(format!(
                         "identity '{canonical_email}' is already stored under profile '{other}'; \
                          run `uptrakit auth login --profile {other}` to refresh it, or \
@@ -1673,10 +1664,7 @@ pub(crate) fn resolve_ca_target(
             } else {
                 ServerUrlSource::Flag
             };
-            Some(
-                capture_server_url(raw, source)
-                    .map_err(|e| report!(CliError::Other(e.to_string())))?,
-            )
+            Some(capture_server_url(raw, source).context_to()?)
         }
         None => None,
     };
@@ -2807,6 +2795,33 @@ mod status_and_token_seam_tests {
         assert_eq!(output.ca_fingerprint.as_deref(), Some(fp.as_str()));
     }
 
+    /// The HTTP client accepts a pin without any certificate block, so the
+    /// fingerprint step is the one that reports it.
+    #[tokio::test]
+    async fn status_unreadable_pin_fails_naming_the_server_in_the_remedy() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        mock_auth_me(&server, "default@example.com");
+        seed_profile(
+            &dirs,
+            "default",
+            &server.base_url(),
+            "tok-default",
+            Some(String::new()),
+            true,
+        )
+        .await;
+
+        let err = status(&dirs, None, None, None, no_origins(), false, None)
+            .await
+            .expect_err("an unreadable pin has no fingerprint");
+        let remedy = format!(
+            "run 'uptrakit auth ca trust --server {}' to re-establish",
+            server.base_url()
+        );
+        assert!(err.to_string().contains(&remedy), "{err}");
+    }
+
     #[tokio::test]
     async fn status_named_profile_reports_that_profiles_own_pin_not_defaults() {
         let (_cfg, _state, dirs) = temp_dirs();
@@ -3615,6 +3630,60 @@ mod login_write_on_success_tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("alice-ctrl"));
+    }
+
+    /// One identity is the pair (server, email): the same email on another
+    /// Controller is a different identity and owns nothing here.
+    #[test]
+    fn explicit_new_profile_for_same_email_on_another_controller_creates() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("prod"),
+            ProfileConfig::new(
+                "https://a.example.com".to_string(),
+                Some("alice@example.com".to_string()),
+                None,
+            ),
+        );
+
+        let target = determine_login_write_target(
+            &config,
+            Some(&name("staging")),
+            "alice@example.com",
+            "https://b.example.com",
+        )
+        .expect("the same email on another Controller is not a collision");
+        assert!(matches!(target, LoginWriteTarget::Create(n) if n == name("staging")));
+    }
+
+    #[test]
+    fn explicit_pin_only_profile_for_same_email_on_another_controller_upgrades() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("prod"),
+            ProfileConfig::new(
+                "https://a.example.com".to_string(),
+                Some("alice@example.com".to_string()),
+                None,
+            ),
+        );
+        config.profiles.insert(
+            name("pinned"),
+            ProfileConfig::new(
+                "https://b.example.com".to_string(),
+                None,
+                Some("pin".to_string()),
+            ),
+        );
+
+        let target = determine_login_write_target(
+            &config,
+            Some(&name("pinned")),
+            "alice@example.com",
+            "https://b.example.com",
+        )
+        .expect("the same email on another Controller is not a collision");
+        assert!(matches!(target, LoginWriteTarget::UpgradePinOnly(n) if n == name("pinned")));
     }
 
     #[test]
@@ -4942,6 +5011,11 @@ mod ca_status_tests {
                 origins(so, ArgOrigin::Absent),
             )
             .expect_err("invalid");
+            assert!(
+                matches!(err.current_context(), CliError::InvalidServerUrl(_)),
+                "{:?}",
+                err.current_context()
+            );
             let msg = err.current_context().to_string();
             assert!(msg.starts_with(expected_prefix), "{msg}");
         }
