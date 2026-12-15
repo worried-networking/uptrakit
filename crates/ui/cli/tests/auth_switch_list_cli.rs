@@ -1,7 +1,6 @@
-//! Binary-level tests for `uptrakit auth switch`, `uptrakit auth list`,
-//! `uptrakit auth ca status`, `uptrakit auth ca trust` over an unreadable
-//! or rotated stored pin, and the stdout/stderr stream discipline of
-//! `--output`.
+//! Binary-level tests for `uptrakit auth switch`, `auth list`, `auth remove`,
+//! `auth ca status`, `auth ca trust` and `auth ca forget`, and the
+//! stdout/stderr stream discipline of `--output`.
 //!
 //! The real `uptrakit` binary is spawned against a throwaway home so the
 //! child resolves its config and state directories inside temp dirs and no
@@ -499,7 +498,8 @@ fn ca_trust_profile_flag_selects_its_server() {
     let config = json!({
         "profiles": {
             "alice": {"server": base, "email": "alice@e.com"},
-            "bob": {"server": "https://b.example.com", "email": "bob@e.com"}
+            "zed": {"server": base, "email": "zed@e.com"},
+            "bob": {"server": "https://b.example.com", "email": "bob@e.com", "ca_pem": "PEM-B"}
         },
         "default_profile": "bob"
     })
@@ -511,16 +511,20 @@ fn ca_trust_profile_flag_selects_its_server() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "");
     assert!(
-        text(&out.stderr).contains(&format!("1 profile(s) on {base}: alice.")),
+        text(&out.stderr).contains(&format!("2 profile(s) on {base}: alice, zed.")),
         "{}",
         text(&out.stderr)
     );
     let saved = saved_config(&env);
-    assert_eq!(
-        saved["profiles"]["alice"]["ca_pem"].as_str(),
-        Some(new_pem.as_str())
-    );
-    assert!(saved["profiles"]["bob"]["ca_pem"].is_null());
+    for key in ["alice", "zed"] {
+        assert_eq!(
+            saved["profiles"][key]["ca_pem"].as_str(),
+            Some(new_pem.as_str()),
+            "{key}"
+        );
+    }
+    assert_eq!(saved["profiles"]["bob"]["ca_pem"], "PEM-B");
+    assert_eq!(saved["default_profile"], "bob");
 }
 
 #[test]
@@ -777,4 +781,82 @@ fn ca_forget_without_target_or_without_trust_fails() {
         text(&out.stderr)
     );
     assert_eq!(saved_config(&env), before);
+}
+
+#[test]
+fn ca_trust_bare_tofu_without_a_terminal_fails_before_writing() {
+    use httpmock::prelude::*;
+
+    let (pem, _) = self_signed_ca();
+    let server = MockServer::start();
+    let ca_endpoint = server.mock(|when, then| {
+        when.method(GET).path("/api/v1/pki/ca.crt");
+        then.status(200).body(pem.as_str());
+    });
+    let base = server.base_url();
+
+    let env = Env::new();
+    env.seed(r#"{"profiles": {}}"#, r#"{"tokens": {}}"#);
+    let before = fs::read(env.config_dir().join("config.json")).expect("read config");
+
+    let out = env.run(&["auth", "ca", "trust", "--server", &base, "--tofu"]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr)
+            .contains("--tofu requires interactive confirmation when no fingerprint is provided"),
+        "{}",
+        text(&out.stderr)
+    );
+    ca_endpoint.assert_calls(1);
+    assert_eq!(
+        fs::read(env.config_dir().join("config.json")).expect("read config"),
+        before
+    );
+}
+
+#[test]
+fn ca_trust_name_exhaustion_fails_with_the_reason_text_and_writes_nothing() {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+
+    let (pem, fingerprint) = self_signed_ca();
+    let server = mock_ca(&pem);
+    let base = server.base_url();
+    let host_form = base.trim_start_matches("http://").to_string();
+    let digest = Sha256::digest(base.as_bytes())
+        .iter()
+        .fold(String::new(), |mut acc, b| {
+            write!(acc, "{b:02x}").expect("write to string");
+            acc
+        });
+
+    let mut profiles = serde_json::Map::new();
+    let held = json!({"server": "https://other.example.com", "email": "o@e.com"});
+    profiles.insert(host_form.clone(), held.clone());
+    for width in 6..=64 {
+        let suffix: String = digest.chars().take(width).collect();
+        profiles.insert(format!("{host_form}-{suffix}"), held.clone());
+    }
+    let config = json!({"profiles": profiles}).to_string();
+
+    let env = Env::new();
+    env.seed(&config, r#"{"tokens": {}}"#);
+    let before = fs::read(env.config_dir().join("config.json")).expect("read config");
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "ca", "trust", "--server", &base, &tofu]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains(
+            "cannot name the new pin-only entry: cannot derive a unique host-form profile name"
+        ),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        fs::read(env.config_dir().join("config.json")).expect("read config"),
+        before
+    );
 }

@@ -397,7 +397,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     ctx.profile.as_deref(),
                     ctx.origins,
                     tofu,
-                    &mut std::io::stderr().lock(),
+                    &mut std::io::stderr(),
                 )
                 .await?;
             }
@@ -419,7 +419,7 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     ctx.server.as_deref(),
                     ctx.profile.as_deref(),
                     ctx.origins,
-                    &mut std::io::stderr().lock(),
+                    &mut std::io::stderr(),
                 )
                 .await?;
             }
@@ -5419,50 +5419,6 @@ mod ca_write_tests {
     }
 
     #[tokio::test]
-    async fn trust_with_profile_selector_rotates_its_whole_server_not_the_default() {
-        let (_c, _s, dirs) = temp_dirs();
-        let new = make_pem();
-        let fp = pem_fingerprint(&new).expect("fingerprint");
-        let mock = MockServer::start_async().await;
-        serve_ca(&mock, &new);
-        let base = mock.base_url();
-        let mut config = Config::default();
-        config.profiles.insert(name("alice"), full(&base, None));
-        config.profiles.insert(name("bob"), full(&base, None));
-        config
-            .profiles
-            .insert(name("dave"), full("https://d.example.com", Some("PEM-D")));
-        config.default_profile = Some(name("dave"));
-        seed(&dirs, &config).await;
-
-        let mut err = Vec::new();
-        run_ca_trust(
-            &dirs,
-            None,
-            Some("bob"),
-            origins(ArgOrigin::Absent, ArgOrigin::Flag),
-            Some(fp),
-            &mut err,
-        )
-        .await
-        .expect("trust");
-        let loaded = load_config(&dirs).await.expect("load");
-        assert_eq!(
-            loaded.profiles[&name("alice")].ca_pem.as_deref(),
-            Some(new.as_str())
-        );
-        assert_eq!(
-            loaded.profiles[&name("bob")].ca_pem.as_deref(),
-            Some(new.as_str())
-        );
-        assert_eq!(
-            loaded.profiles[&name("dave")].ca_pem.as_deref(),
-            Some("PEM-D")
-        );
-        assert!(lines(err).contains(&format!("2 profile(s) on {base}: alice, bob.")));
-    }
-
-    #[tokio::test]
     async fn trust_for_a_non_default_server_never_touches_the_default_profile_pin() {
         let (_c, _s, dirs) = temp_dirs();
         let new = make_pem();
@@ -5711,45 +5667,6 @@ mod ca_write_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn trust_commit_names_the_suffixed_entry_when_an_orphan_credential_holds_the_host_form() {
-        let (_c, _s, dirs) = temp_dirs();
-        let mut creds = Credentials::default();
-        creds.tokens.insert(
-            name("ctl.example.com"),
-            ProfileCredential::new(SecretString::new("tok")),
-        );
-        crate::store::save_credentials(&dirs, &creds)
-            .await
-            .expect("save creds");
-        let out = commit_ca_trust(
-            &dirs,
-            StagedCaTrust {
-                server: "https://ctl.example.com".to_string(),
-                pem: "PEM-C".to_string(),
-            },
-        )
-        .await
-        .expect("commit");
-        assert_eq!(
-            out,
-            vec![
-                "Controller CA trusted and stored as pin-only entry 'ctl.example.com-a73286' \
-                 for https://ctl.example.com."
-                    .to_string()
-            ]
-        );
-        let after = load_config(&dirs).await.expect("load");
-        assert_eq!(
-            after
-                .profiles
-                .keys()
-                .map(ProfileName::as_str)
-                .collect::<Vec<_>>(),
-            vec!["ctl.example.com-a73286"]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn trust_and_forget_without_a_target_fail_with_their_hints() {
         let config = Config::default();
         let e = stage_ca_trust(&config, None, Some("sha256:x".into()))
@@ -5804,6 +5721,9 @@ mod ca_write_tests {
             .insert(name("alice"), full(ctl, Some("PEM-C")));
         config
             .profiles
+            .insert(name("bob"), full(ctl, Some("PEM-C")));
+        config
+            .profiles
             .insert(name("ctl.example.com"), pin_only(ctl, "PEM-C"));
         config
             .profiles
@@ -5823,6 +5743,7 @@ mod ca_write_tests {
         .expect("forget");
         let loaded = load_config(&dirs).await.expect("load");
         assert_eq!(loaded.profiles[&name("alice")].ca_pem, None);
+        assert_eq!(loaded.profiles[&name("bob")].ca_pem, None);
         assert!(!loaded.profiles.contains_key(&name("ctl.example.com")));
         assert_eq!(
             loaded.profiles[&name("carol")].ca_pem.as_deref(),
@@ -5831,10 +5752,24 @@ mod ca_write_tests {
         assert_eq!(loaded.default_profile, Some(name("carol")));
         assert_eq!(
             lines(err),
-            "Stored CA trust removed for https://ctl.example.com (cleared: alice; pin-only \
-             entries deleted: ctl.example.com). System roots will be used for future \
-             connections to it.\n"
+            "Stored CA trust removed for https://ctl.example.com (cleared: alice, bob; \
+             pin-only entries deleted: ctl.example.com). System roots will be used for \
+             future connections to it.\n"
         );
+    }
+
+    #[test]
+    fn stage_ca_forget_ignores_unpinned_full_profiles_of_the_server() {
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(A, None));
+        config
+            .profiles
+            .insert(name("carol"), full("https://c.example.com", Some("PEM-K")));
+        let e = stage_ca_forget(&config, Some(A.to_string())).expect_err("nothing to forget");
+        assert!(matches!(
+            e.current_context(),
+            CliError::Store(StoreError::NothingToForget { server }) if server == A
+        ));
     }
 
     #[tokio::test(start_paused = true)]

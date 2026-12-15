@@ -614,8 +614,8 @@ where
 ///
 /// Used for mutations that never touch `credentials.json` at all — a
 /// pin-only creation, a default-profile repoint, or a server-scoped CA-pin
-/// rotation or clearing. Since only one file is ever written, there is no crash window
-/// between two writes to reason about.
+/// rotation or clearing. Since only one file is ever written, there is no
+/// crash window between two writes to reason about.
 async fn with_locked_config_only<F, Out>(dirs: &AppDirs, delta: F) -> Result<Out>
 where
     F: FnOnce(Config, Credentials) -> Result<(Config, Out)>,
@@ -2546,6 +2546,7 @@ mod tests {
             "credentials.json must be byte-unchanged when the naming helper exhausts"
         );
     }
+
     // -- apply_server_trust / forget_server_trust ----------------------------
 
     const SRV_A: &str = "https://a.example.com";
@@ -2676,6 +2677,11 @@ mod tests {
         assert_eq!(name, pname("ctl.example.com-a73286"));
 
         let config = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            config.profiles.keys().collect::<Vec<_>>(),
+            vec![&name],
+            "config.json holds exactly the suffixed pin-only entry"
+        );
         let credentials = load_credentials(&dirs).await.expect("load creds");
         assert_eq!(credentials.tokens.len(), 1, "credentials.json unchanged");
         assert!(credentials.tokens.contains_key(&pname("ctl.example.com")));
@@ -2756,12 +2762,6 @@ mod tests {
             }
             other => panic!("expected PinOnlyNameExhausted, got {other:?}"),
         }
-        assert!(
-            err.current_context()
-                .to_string()
-                .starts_with("cannot name the new pin-only entry: "),
-            "{err}"
-        );
         let after = std::fs::read(dirs.config_path("config.json").expect("path")).expect("read");
         assert_eq!(before, after);
     }
@@ -2837,13 +2837,6 @@ mod tests {
             CliError::Store(StoreError::NothingToForget { server }) => assert_eq!(server, SRV_A),
             other => panic!("expected NothingToForget, got {other:?}"),
         }
-        assert!(
-            err.to_string().contains(
-                "no stored profile for server 'https://a.example.com' holds CA trust; \
-                 there is nothing to forget"
-            ),
-            "{err}"
-        );
         let after = std::fs::read(dirs.config_path("config.json").expect("path")).expect("read");
         assert_eq!(before, after);
     }
