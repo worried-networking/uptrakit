@@ -212,3 +212,54 @@ fn version_json_goes_through_print_output_to_stdout() {
     assert!(doc.is_object(), "build info object expected: {doc}");
     assert_eq!(text(&out.stderr), "");
 }
+
+const REMOVE_CONFIG_JSON: &str = r#"{
+  "profiles": {
+    "alice": {"server": "https://a.example.com", "email": "alice@e.com", "ca_pem": "PEM-A"},
+    "bob": {"server": "https://b.example.com", "email": "bob@e.com"}
+  },
+  "default_profile": "bob"
+}"#;
+
+const REMOVE_CREDENTIALS_JSON: &str =
+    r#"{"tokens": {"alice": {"token": "tok-alice"}, "bob": {"token": "tok-bob"}}}"#;
+
+#[test]
+fn auth_remove_degradation_notice_on_stderr_only_and_globals_ignored() {
+    let env = Env::new();
+    env.seed(REMOVE_CONFIG_JSON, REMOVE_CREDENTIALS_JSON);
+    let out = env.run(&[
+        "--server",
+        "https://other.example.com",
+        "--token",
+        "x",
+        "--profile",
+        "zzz",
+        "auth",
+        "remove",
+        "alice",
+    ]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(
+        text(&out.stderr),
+        "Removed profile 'alice'. Its CA pin was kept as pin-only entry 'a.example.com'; \
+         run `uptrakit auth ca forget --profile a.example.com` to drop it.\n"
+    );
+    let config: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(env.config_dir().join("config.json")).expect("read config"),
+    )
+    .expect("config json");
+    assert_eq!(
+        config,
+        json!({
+            "profiles": {
+                "a.example.com": {"server": "https://a.example.com", "email": null, "ca_pem": "PEM-A"},
+                "bob": {"server": "https://b.example.com", "email": "bob@e.com", "ca_pem": null}
+            },
+            "default_profile": "bob"
+        })
+    );
+    let creds = fs::read_to_string(env.state_dir().join("credentials.json")).expect("read creds");
+    assert!(!creds.contains("tok-alice") && creds.contains("tok-bob"));
+}

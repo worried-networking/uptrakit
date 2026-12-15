@@ -254,6 +254,13 @@ pub enum AuthCommands {
     },
     /// List stored auth profiles
     List,
+    /// Remove a stored auth profile (local only; does not revoke the Controller-side token)
+    Remove {
+        /// Profile to remove. Its clap id differs from the global
+        /// `--profile`'s so the global is never aliased.
+        #[arg(id = "profile_name", value_name = "PROFILE")]
+        name: ProfileName,
+    },
     /// API token management
     Token {
         #[command(subcommand)]
@@ -339,6 +346,10 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
         AuthCommands::Switch { name } => {
             switch(&ctx.dirs, name).await?;
         }
+        AuthCommands::Remove { name } => {
+            let notices = remove(&ctx.dirs, name).await?;
+            crate::output::emit_notices(&notices, &mut std::io::stderr().lock())?;
+        }
         AuthCommands::List => {
             let out = list(&ctx.dirs).await?;
             crate::output::emit(
@@ -415,6 +426,21 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
 /// `--server`, `--token` and `--profile` values.
 pub async fn switch(dirs: &AppDirs, name: ProfileName) -> Result<()> {
     crate::store::switch_default_profile(dirs, name).await
+}
+
+/// Remove a stored auth profile, local only (the Controller-side token is not
+/// revoked). Returns the stderr notice lines: none for a plain delete, one when
+/// the profile's CA pin was kept as a renamed pin-only entry. Ignores the
+/// global `--server`, `--token` and `--profile` values.
+pub async fn remove(dirs: &AppDirs, name: ProfileName) -> Result<Vec<String>> {
+    let outcome = crate::store::remove_profile(dirs, name.clone()).await?;
+    Ok(match outcome {
+        crate::store::RemoveOutcome::Deleted { .. } => Vec::new(),
+        crate::store::RemoveOutcome::Degraded { survivor_name, .. } => vec![format!(
+            "Removed profile '{name}'. Its CA pin was kept as pin-only entry '{survivor_name}'; \
+             run `uptrakit auth ca forget --profile {survivor_name}` to drop it."
+        )],
+    })
 }
 
 /// One `auth list` row.
@@ -3974,5 +4000,366 @@ mod switch_and_list_tests {
         let output = list(&dirs).await.expect("list");
         assert_eq!(output.rows.len(), 1);
         assert!(!output.rows[0].default);
+    }
+}
+
+#[cfg(test)]
+mod remove_tests {
+    use super::*;
+    use crate::store::save_credentials;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid name")
+    }
+
+    fn full(server: &str, ca: Option<&str>) -> ProfileConfig {
+        ProfileConfig::new(server.into(), Some("u@e.com".into()), ca.map(Into::into))
+    }
+
+    fn pin_only(server: &str) -> ProfileConfig {
+        ProfileConfig::new(server.into(), None, Some("pem".into()))
+    }
+
+    async fn seed(dirs: &AppDirs, config: Config, cred_keys: &[&str]) {
+        save_config(dirs, &config).await.expect("save config");
+        let mut creds = Credentials::default();
+        for k in cred_keys {
+            creds.tokens.insert(
+                name(k),
+                ProfileCredential::new(SecretString::new("tok-secret")),
+            );
+        }
+        save_credentials(dirs, &creds).await.expect("save creds");
+    }
+
+    fn raw(dirs: &AppDirs) -> (Vec<u8>, Vec<u8>) {
+        (
+            std::fs::read(dirs.config_path("config.json").expect("p")).expect("read config"),
+            std::fs::read(dirs.state_path("credentials.json").expect("p")).expect("read creds"),
+        )
+    }
+
+    async fn stores(dirs: &AppDirs) -> (Config, Credentials) {
+        (
+            load_config(dirs).await.expect("load config"),
+            load_credentials(dirs).await.expect("load creds"),
+        )
+    }
+
+    fn notice_text(notices: &[String]) -> (String, Vec<u8>) {
+        let mut err = Vec::new();
+        crate::output::emit_notices(notices, &mut err).expect("emit");
+        (String::from_utf8(err).expect("utf8"), Vec::new())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plain_delete_removes_key_from_both_files() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("a"), full("https://a.example.com", None));
+        config
+            .profiles
+            .insert(name("b"), full("https://b.example.com", None));
+        config.default_profile = Some(name("b"));
+        seed(&dirs, config, &["a", "b"]).await;
+
+        let notices = remove(&dirs, name("a")).await.expect("remove");
+        assert!(notices.is_empty());
+        let (config, creds) = stores(&dirs).await;
+        assert!(!config.profiles.contains_key(&name("a")));
+        assert!(config.profiles.contains_key(&name("b")));
+        assert!(!creds.tokens.contains_key(&name("a")));
+        assert!(creds.tokens.contains_key(&name("b")));
+        assert_eq!(config.default_profile, Some(name("b")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn orphan_credential_is_deleted() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("a"), full("https://a.example.com", None));
+        config.default_profile = Some(name("a"));
+        seed(&dirs, config, &["a", "ghost"]).await;
+
+        let notices = remove(&dirs, name("ghost")).await.expect("remove");
+        assert!(notices.is_empty());
+        let (config, creds) = stores(&dirs).await;
+        assert!(config.profiles.contains_key(&name("a")));
+        assert!(!creds.tokens.contains_key(&name("ghost")));
+        assert!(creds.tokens.contains_key(&name("a")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn default_removal_error_has_switch_hint_and_changes_nothing() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("a"), full("https://a.example.com", None));
+        config
+            .profiles
+            .insert(name("b"), full("https://b.example.com", None));
+        config.default_profile = Some(name("a"));
+        seed(&dirs, config, &["a", "b"]).await;
+        let before = raw(&dirs);
+
+        let err = remove(&dirs, name("a")).await.expect_err("blocked");
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("cannot remove 'a'") && msg.contains("uptrakit auth switch"),
+            "unexpected message: {msg}"
+        );
+        assert_eq!(raw(&dirs), before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sole_full_profile_exception_clears_default_with_pin_only_entries_present() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("alice"), full("https://a.example.com", None));
+        config
+            .profiles
+            .insert(name("ctl.example.com"), pin_only("https://ctl.example.com"));
+        config.default_profile = Some(name("alice"));
+        seed(&dirs, config, &["alice"]).await;
+
+        let notices = remove(&dirs, name("alice")).await.expect("remove");
+        assert!(notices.is_empty());
+        let (config, creds) = stores(&dirs).await;
+        assert!(!config.profiles.contains_key(&name("alice")));
+        assert!(creds.tokens.is_empty());
+        assert_eq!(config.default_profile, None);
+        let ctl = config.profiles.get(&name("ctl.example.com")).expect("kept");
+        assert_eq!(ctl.server, "https://ctl.example.com");
+        assert_eq!(ctl.email, None);
+        assert_eq!(ctl.ca_pem.as_deref(), Some("pem"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn degradation_renames_pinned_last_of_server_and_emits_notice() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("bob"), full("https://b.example.com", None));
+        config
+            .profiles
+            .insert(name("alice"), full("https://a.example.com", Some("PEM-A")));
+        config.default_profile = Some(name("bob"));
+        seed(&dirs, config, &["alice", "bob"]).await;
+
+        let notices = remove(&dirs, name("alice")).await.expect("remove");
+        let (config, creds) = stores(&dirs).await;
+        assert!(!config.profiles.contains_key(&name("alice")));
+        assert!(!creds.tokens.contains_key(&name("alice")));
+        let survivor = config
+            .profiles
+            .get(&name("a.example.com"))
+            .expect("survivor");
+        assert_eq!(survivor.server, "https://a.example.com");
+        assert_eq!(survivor.email, None);
+        assert_eq!(survivor.ca_pem.as_deref(), Some("PEM-A"));
+        assert_eq!(config.default_profile, Some(name("bob")));
+
+        let (err, out) = notice_text(&notices);
+        assert_eq!(
+            err,
+            "Removed profile 'alice'. Its CA pin was kept as pin-only entry 'a.example.com'; \
+             run `uptrakit auth ca forget --profile a.example.com` to drop it.\n"
+        );
+        assert!(out.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rename_fires_on_equal_name_lineage() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("ctl.example.com"),
+            ProfileConfig::new(
+                "https://ctl.example.com".into(),
+                Some("u@e.com".into()),
+                Some("PEM-C".into()),
+            ),
+        );
+        seed(&dirs, config, &[]).await;
+
+        let notices = remove(&dirs, name("ctl.example.com"))
+            .await
+            .expect("remove");
+        assert_eq!(notices.len(), 1);
+        let (config, _creds) = stores(&dirs).await;
+        assert_eq!(config.profiles.len(), 1);
+        assert!(!config.profiles.contains_key(&name("ctl.example.com")));
+        let survivor = config
+            .profiles
+            .get(&name("ctl.example.com-a73286"))
+            .expect("suffixed survivor");
+        assert_eq!(survivor.email, None);
+        assert_eq!(survivor.ca_pem.as_deref(), Some("PEM-C"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn suffix_fires_against_config_holder() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("ctl.example.com"),
+            pin_only("https://other.example.com"),
+        );
+        config.profiles.insert(
+            name("victim"),
+            full("https://ctl.example.com", Some("PEM-C")),
+        );
+        config
+            .profiles
+            .insert(name("bob"), full("https://b.example.com", None));
+        config.default_profile = Some(name("bob"));
+        seed(&dirs, config, &["victim"]).await;
+
+        remove(&dirs, name("victim")).await.expect("remove");
+        let (config, _creds) = stores(&dirs).await;
+        let survivor = config
+            .profiles
+            .get(&name("ctl.example.com-a73286"))
+            .expect("suffixed survivor");
+        assert_eq!(survivor.server, "https://ctl.example.com");
+        assert_eq!(
+            config
+                .profiles
+                .get(&name("ctl.example.com"))
+                .expect("holder")
+                .server,
+            "https://other.example.com"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn suffix_fires_against_credentials_orphan_key() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("victim"),
+            full("https://ctl.example.com", Some("PEM-C")),
+        );
+        config
+            .profiles
+            .insert(name("bob"), full("https://b.example.com", None));
+        config.default_profile = Some(name("bob"));
+        seed(&dirs, config, &["victim", "ctl.example.com"]).await;
+
+        remove(&dirs, name("victim")).await.expect("remove");
+        let (config, creds) = stores(&dirs).await;
+        assert!(
+            config
+                .profiles
+                .contains_key(&name("ctl.example.com-a73286"))
+        );
+        assert!(!config.profiles.contains_key(&name("ctl.example.com")));
+        assert!(creds.tokens.contains_key(&name("ctl.example.com")));
+        assert!(!creds.tokens.contains_key(&name("victim")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn exhaustion_error_aborts_leaving_store_untouched() {
+        let (_c, _s, dirs) = temp_dirs();
+        let host = "exhausted.example.com";
+        let server = "https://exhausted.example.com";
+        let mut occupying: BTreeSet<ProfileName> = BTreeSet::new();
+        let empty: BTreeSet<ProfileName> = BTreeSet::new();
+        while let Ok(candidate) =
+            derive_host_form_name(&occupying, &empty, host, None, server, None)
+        {
+            occupying.insert(candidate);
+        }
+        let mut config = Config::default();
+        for (i, key) in occupying.iter().enumerate() {
+            config.profiles.insert(
+                key.clone(),
+                pin_only(&format!("https://unrelated-{i}.example.com")),
+            );
+        }
+        config
+            .profiles
+            .insert(name("victim-exhausted"), full(server, Some("pem-data")));
+        seed(&dirs, config, &["victim-exhausted"]).await;
+        let before = raw(&dirs);
+
+        let err = remove(&dirs, name("victim-exhausted"))
+            .await
+            .expect_err("exhausted");
+        let msg = format!("{err}");
+        let last = occupying.iter().last().expect("candidates");
+        assert!(
+            msg.contains("cannot rename the surviving pinned profile")
+                && msg.contains(last.as_str())
+                && msg.contains("auth remove"),
+            "unexpected message: {msg}"
+        );
+        assert_eq!(raw(&dirs), before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pinned_but_not_last_is_plain_delete() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("a1"), full("https://a.example.com", Some("PEM-A")));
+        config
+            .profiles
+            .insert(name("a2"), full("https://a.example.com", Some("PEM-A")));
+        config.default_profile = Some(name("a2"));
+        seed(&dirs, config, &["a1", "a2"]).await;
+
+        let notices = remove(&dirs, name("a1")).await.expect("remove");
+        assert!(notices.is_empty());
+        let (config, _creds) = stores(&dirs).await;
+        assert_eq!(config.profiles.len(), 1);
+        assert_eq!(
+            config
+                .profiles
+                .get(&name("a2"))
+                .expect("kept")
+                .ca_pem
+                .as_deref(),
+            Some("PEM-A")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pin_only_removal_is_plain_delete() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("ctl.example.com"), pin_only("https://ctl.example.com"));
+        config
+            .profiles
+            .insert(name("bob"), full("https://b.example.com", None));
+        config.default_profile = Some(name("bob"));
+        seed(&dirs, config, &["bob"]).await;
+
+        let notices = remove(&dirs, name("ctl.example.com"))
+            .await
+            .expect("remove");
+        assert!(notices.is_empty());
+        let (config, _creds) = stores(&dirs).await;
+        assert_eq!(config.profiles.len(), 1);
+        assert!(config.profiles.contains_key(&name("bob")));
     }
 }
