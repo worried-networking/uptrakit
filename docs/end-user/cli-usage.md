@@ -100,8 +100,10 @@ is shortened and ends in a short hash.
   A different identity, or a different server given through `--server` or the prompt, fails without changing the
   store; run `uptrakit auth remove <name>` first.
 - A successful login makes the profile the default.
-- Nothing is written until the login succeeds. If an error occurs after the Controller granted the token, the CLI
-  prints a warning that names the token (`cli-<host>-<date>-<6 hex>`) and how to revoke it.
+- Nothing is written until the login succeeds. If reading the account or writing the store fails after the
+  Controller granted the token, the CLI prints a warning that names the token (`cli-<host>-<date>-<6 hex>`) and how
+  to revoke it. If you abort the login, or the connection drops while the CLI waits for the token, a token can also be left
+  on the Controller without a warning: after the next login, look for it with `uptrakit auth token list`.
 
 > **Every login mints a new API token.** Logging in again, even to refresh an existing profile, creates a new
 > token on the Controller. The CLI replaces the stored token, but the previous token stays valid until you revoke
@@ -160,8 +162,8 @@ Every Controller URL the CLI accepts, from `--server`, `UPTRAKIT_SERVER`, the lo
 
 **Breaking change:** a URL that embeds Basic-auth credentials, such as `https://user:password@uptrakit.example/`,
 is now rejected. Earlier versions accepted it without validation and sent the credentials as HTTP Basic auth.
-Remove the credentials from the URL. The CLI cannot send proxy Basic-auth credentials or a client certificate, so
-the proxy must let the CLI reach the Controller without them (for example, restrict access by network instead).
+Remove the credentials from the URL. The CLI cannot send Basic-auth credentials or a client certificate to a
+reverse proxy, so the proxy must let the CLI reach the Controller without them (for example, restrict access by network instead).
 
 ### Upgrading from a single-login CLI
 

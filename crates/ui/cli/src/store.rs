@@ -42,7 +42,8 @@ pub struct ProfileConfig {
     /// Normalized Controller base URL (the output of
     /// [`crate::profile::capture_server_url`]).
     pub server: String,
-    /// `None` marks a pin-only entry (CA trust established before login).
+    /// `None` marks a pin-only entry (CA trust without a login: created by
+    /// `auth ca trust` or kept by `auth remove`).
     #[serde(default)]
     pub email: Option<String>,
     /// PEM-encoded certificate of the trusted controller CA.

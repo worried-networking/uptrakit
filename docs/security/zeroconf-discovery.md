@@ -135,8 +135,9 @@ A login writes nothing to the CLI store until it succeeds. The CA pin that the c
 profile, and the token are persisted together in one locked write after the Controller has granted the token and
 the CLI has read the account email. If the operator approves the CA prompt but closes the terminal before
 authorizing in the browser, or a step before the write fails, the store is exactly as it was: there is no half-pinned state
-for the next discovery to collide with. The write covers two files, credentials first, so a crash between the two
-file writes can leave an orphaned credential, never a pin or a profile. On the next run the CLI discovers again, and a different responder
+for the next discovery to collide with. The write covers two files, credentials first, so a crash or a write error between
+the two files can leave the new token stored without the matching profile update (for a new profile, an orphaned
+credential). It never adds a pin or a profile. On the next run the CLI discovers again, and a different responder
 is judged against the pins that were stored before, not against anything the interrupted run established.
 
 If a stored pin for that server differs from the CA the responder presents, the rotation gate above bails with the

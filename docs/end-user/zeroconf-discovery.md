@@ -126,11 +126,13 @@ When the CLI does browse:
   ceremony: it fetches the controller's CA and cross-checks it against the mDNS-advertised fingerprint. Nothing is
   saved at that point. The accepted CA pin is stored with the profile only after the login succeeds; if the login
   fails or you abort, no profile or pin is stored. If the Controller had already granted the token, that token stays
-  live there, and the CLI prints how to revoke it.
+  live there. The CLI prints how to revoke it when a later step fails, but not when you abort or when the
+  connection drops while the CLI waits for the token: in that case, look for a leftover token with
+  `uptrakit auth token list` after the next login.
 - **Decline and type the URL manually** (even the exact same URL) -- no TOFU ceremony runs. The connection uses
   the CA pin already stored for that server, if any, otherwise system trust roots, unless you pass `--tofu` on the
-  `login` command; the CLI prints a hint on this
-  fallback path reminding you of that.
+  `login` command; without `--tofu` or `--insecure`, the CLI prints a hint about `--tofu` on this
+  path. The hint mentions only system trust roots, also when a stored pin applies.
 
 See [CLI Usage Guide](cli-usage.md#authentication) for the full flag reference and
 [Zero-Configuration Discovery Security: CLI Trust Flow](../security/zeroconf-discovery.md#cli-trust-flow) for the
