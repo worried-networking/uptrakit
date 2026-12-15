@@ -92,14 +92,65 @@ The `uptrakit` CLI uses a separate Trust-On-First-Use mechanism for connecting t
 with internally-generated (self-managed) CAs. This is distinct from TOFU mode, which is
 scoped to Services (Agents, MQTT, etc.).
 
-| Command                              | Purpose                                                 |
-| ------------------------------------ | ------------------------------------------------------- |
-| `uptrakit auth login --tofu`         | Bootstrap CA trust during first login                   |
-| `uptrakit auth login --tofu=<fp>`    | Non-interactive bootstrap with fingerprint verification |
-| `uptrakit auth ca trust`             | Establish or rotate CA trust independently of auth      |
-| `uptrakit auth ca trust --tofu=<fp>` | Non-interactive CA trust update                         |
-| `uptrakit auth ca status`            | Show stored CA fingerprint                              |
-| `uptrakit auth ca forget`            | Remove stored trust, revert to system roots             |
+### Where the pin is stored
+
+The CA pin is stored **per auth profile**: each entry in the CLI's `config.json` has its own optional `ca_pem`
+(a PEM certificate; absent means system roots). An entry is either a full profile (it has an email and a token) or
+a **pin-only entry** (a server and a pin, no email, no token). Every connection to a Controller trusts exactly the
+pin of the entry it resolves to and no system roots. See [Auth profiles](../end-user/cli-usage.md#auth-profiles)
+for the profile model.
+
+When several entries name the same server, the CLI treats the pin as a property of the server:
+
+- A command that runs as a profile uses that profile's own pin when it has one.
+- Otherwise the CLI looks at the pins of all entries for that server. If they all agree, that pin applies. If two
+  entries for one server hold different pins, the command fails and names the entries; run `auth ca trust` for
+  the server to give them all the same pin, or `auth remove` one of them.
+- `auth ca trust` and `auth ca forget` always act on every entry for the server, so they cannot create such a
+  disagreement.
+
+### Commands
+
+| Command                                               | Purpose                                                                                                                                                     |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `uptrakit auth login --tofu`                          | Bootstrap CA trust during login; confirms the fingerprint interactively                                                                                     |
+| `uptrakit auth login --tofu=<fp>`                     | Non-interactive bootstrap with fingerprint verification                                                                                                     |
+| `uptrakit auth ca trust`                              | Rotate CA trust for a server that already has an entry: re-pins every entry for that server (interactive confirmation)                                      |
+| `uptrakit auth ca trust --tofu=<fp>`                  | Non-interactive rotation                                                                                                                                    |
+| `uptrakit auth ca trust --server <url> --tofu[=<fp>]` | First contact without logging in: when no entry matches the server, creates a pin-only entry that holds the pin (named after the host)                      |
+| `uptrakit auth ca status`                             | Show the stored CA fingerprint of each entry for the target server (or of every entry when no target is given)                                              |
+| `uptrakit auth ca forget`                             | Remove stored trust for a server: clears the pin of full profiles, deletes pin-only entries; fails when no entry for the server holds trust; needs a target |
+
+The three `auth ca` commands send no token. They pick the server from `--server <url>`, or from `--profile <name>`
+(the server of that entry), or from the default profile. `--server` together with a `--profile` that names an entry
+on a different server is an error. `UPTRAKIT_PROFILE` naming a profile that does not exist is ignored with a notice
+when `--server` is given as a flag. Without `--tofu`, `auth ca trust` fails when no entry matches the server:
+a pin can be rotated only where one exists, and first contact must be requested deliberately with `--tofu`.
+
+`auth ca trust` and `auth ca forget` print their notices and their success line to stderr and leave stdout empty.
+
+### First-contact entry points
+
+Trust on first use happens only through three deliberate actions. Nothing else pins a CA.
+
+1. `uptrakit auth login --tofu` or `--tofu=<fp>`: the CLI fetches the Controller CA, verifies or confirms the
+   fingerprint, and stores the pin in the profile that the login writes.
+2. `uptrakit auth ca trust --server <url> --tofu` or `--tofu=<fp>`: creates a pin-only entry when no entry matches
+   `<url>`. A later `auth login` to that server inherits the pin; logging in under the pin-only entry's own name
+   (`--profile <name>`) upgrades that entry in place.
+3. `uptrakit auth login` with a Controller that you accepted from zeroconf discovery. The CLI runs the same
+   interactive ceremony as `--tofu` even though you passed no flag, unless `--insecure` is set. See
+   [Zero-Configuration Discovery Security](zeroconf-discovery.md#cli-trust-flow).
+
+A bare `--tofu` (no fingerprint) asks for confirmation on a terminal and fails without one:
+`--tofu requires interactive confirmation when no fingerprint is provided`. Unattended hosts pass
+`--tofu=<fp>`. The CA is fetched and confirmed before anything is written; if you decline, the fingerprint does not
+match, or the fetch fails, nothing is stored.
+
+`auth ca trust` remains the **rotation** tool. It is server-scoped: one command re-pins every entry for the
+Controller whose CA rotated, whatever their profile names. If a stored pin cannot be parsed, `auth ca trust`
+prints a warning and replaces it (the rotation check cannot compare against a broken pin), after the usual
+fingerprint check or confirmation.
 
 ### Fingerprint format
 
@@ -116,12 +167,37 @@ uptrakit auth ca trust
 # Non-interactive (CI)
 uptrakit auth ca trust --tofu=<fingerprint>
 
+# The same, against a server other than the default profile's
+uptrakit auth ca trust --server https://uptrakit.example.com --tofu=<fingerprint>
+
 # Migration to public CA (Let's Encrypt)
 uptrakit auth ca forget
 ```
 
-`auth login --tofu` deliberately fails when a stored CA differs from the fetched one,
+`auth ca trust` without `--server` or `--profile` acts on the default profile's server. `auth ca forget` also
+needs a target (`--server`, `--profile`, or a default profile) and fails with
+`no stored profile for server '<url>' holds CA trust; there is nothing to forget` when none of that server's
+entries holds a pin or is a pin-only entry.
+
+`auth login --tofu` deliberately fails when a stored pin for the server differs from the fetched CA,
 even when an explicit fingerprint is supplied. Use `auth ca trust` for rotation.
+
+### Upgrading from a single CA pin
+
+Earlier versions kept one CA pin for the whole CLI. The per-profile store does not migrate it: the old
+`ca_pem` and `server` values in `config.json` are dropped, and so is the stored token. After the upgrade, a command
+that you give `--server` and `--token` fails TLS verification against a private-CA Controller, and any other
+command reports `Not logged in`. Re-establish trust on purpose:
+
+```sh
+# Interactive: log in again and confirm the fingerprint
+uptrakit auth login --server https://uptrakit.example.com --tofu
+
+# Raw-token (CI) host that never logs in: create a pin-only entry, then use --server and --token
+uptrakit auth ca trust --server https://uptrakit.example.com --tofu=<fingerprint>
+```
+
+Controllers behind a public CA need neither command.
 
 ### `--insecure` interaction
 

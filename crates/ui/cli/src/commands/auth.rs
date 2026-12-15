@@ -208,6 +208,11 @@ pub async fn establish_ca_trust(
     Ok(fetched_pem)
 }
 
+// `uptrakit auth` subcommands. `switch`, `list` and `remove` only touch the
+// local profile store and ignore the global `--server`, `--token` and
+// `--profile` values; `login` and the `ca` verbs use `--server`/`--profile` as
+// selectors; `status` and `token` authenticate through the resolver. (A plain
+// comment, not a doc comment: clap would print a doc comment as help text.)
 #[non_exhaustive]
 #[derive(Debug, Subcommand)]
 pub enum AuthCommands {
@@ -228,12 +233,13 @@ pub enum AuthCommands {
     Status,
     /// Set the default auth profile
     Switch {
-        /// Profile to make the default. Its clap id differs from the global
-        /// `--profile`'s so the global is never aliased.
+        /// Profile to make the default
+        // Its clap id differs from the global `--profile`'s so the global is
+        // never aliased.
         #[arg(id = "profile_name", value_name = "PROFILE")]
         name: ProfileName,
     },
-    /// List stored auth profiles
+    /// List stored auth profiles and pin-only CA entries
     List,
     /// Remove a stored auth profile (local only; does not revoke the Controller-side token)
     Remove {
@@ -255,10 +261,13 @@ pub enum AuthCommands {
     },
 }
 
+// `uptrakit auth ca` subcommands. All three are server-scoped: they act on every
+// stored entry (full profile or pin-only) whose server matches the target, and
+// they send no token.
 #[non_exhaustive]
 #[derive(Debug, Subcommand)]
 pub enum CaCommands {
-    /// Establish or update stored CA trust
+    /// Establish or rotate CA trust for a server (pins every stored entry for that server)
     Trust {
         /// Trust the controller's CA. Bare --tofu prompts interactively; --tofu=<FINGERPRINT> is non-interactive.
         #[arg(
@@ -272,10 +281,12 @@ pub enum CaCommands {
     },
     /// Show stored CA trust status
     Status,
-    /// Remove stored CA trust (revert to system roots)
+    /// Remove stored CA trust for a server (revert to system roots)
     Forget,
 }
 
+// `uptrakit auth token` subcommands; they authenticate through the resolver, so
+// `--profile` selects whose Controller-side tokens are managed.
 #[non_exhaustive]
 #[derive(Debug, Subcommand)]
 pub enum TokenCommands {
@@ -294,6 +305,7 @@ pub enum TokenCommands {
     },
 }
 
+/// Run one `uptrakit auth` subcommand with the shared CLI context.
 pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
     match command {
         AuthCommands::Login { tofu } => {
@@ -663,7 +675,7 @@ impl HumanOutput for TokenRevokeOutput {
 }
 
 /// Where `login()` seeds its server-URL prompt from, and whether zeroconf
-/// discovery should run. See spec "Prompt seeding" — the rules are:
+/// discovery should run. The rules are:
 /// `--profile <name>` naming an existing entry seeds that entry's server;
 /// a nonexistent explicit `--profile` in a store holding at least one full
 /// profile seeds nothing and skips discovery (the collision-trap rule) —
@@ -776,7 +788,9 @@ fn check_login_target_server_match(
 /// 5. POST /api/v1/oauth/device_authorization — get device_code, user_code, verification_uri
 /// 6. Open verification_uri_complete in browser; print user_code + plain verification_uri
 /// 7. Poll /api/v1/oauth/token with RFC error-code parsing until authorized/denied/expired
-/// 8. Store server URL, resolved CA pin, and API token locally
+/// 8. Persist the profile (server, email, resolved CA pin) and its token in one
+///    locked write and make it the default profile; nothing is written before
+///    this step
 pub async fn login(
     dirs: &AppDirs,
     server_override: Option<&str>,
@@ -1906,6 +1920,7 @@ pub async fn run_ca_forget<E: std::io::Write>(
     Ok(())
 }
 
+/// Print `msg` to stderr and read one trimmed line from stdin.
 pub(crate) fn prompt(msg: &str) -> Result<String> {
     eprint!("{}", msg);
     let mut input = String::new();

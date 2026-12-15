@@ -243,9 +243,14 @@ _Avoid_: TOFU enabled (ambiguous — every mode is "enabled" in some sense).
 **CLI CA Trust**:
 The mechanism by which the `uptrakit` CLI establishes and persists trust in a Controller's
 self-managed CA certificate. The CLI fetches the CA from `GET /api/v1/pki/ca.crt`, verifies
-the SHA-256 fingerprint interactively or against a supplied value, and stores the PEM in
-`config.json` as the sole TLS trust anchor for future connections.
-Entry points: `uptrakit auth login --tofu` (bootstrap) and `uptrakit auth ca trust` (rotation).
+the SHA-256 fingerprint interactively or against a supplied value, and stores the PEM as the
+per-profile `ca_pem` of every **auth profile** (full or pin-only) for that Controller, which
+then becomes the sole TLS trust anchor for connections made as those profiles.
+Deliberate first-contact entry points are three: `uptrakit auth login --tofu` (bootstrap),
+`uptrakit auth ca trust --server <url> --tofu[=<fingerprint>]` (also a bootstrap path: creates a
+pin-only entry), and a discovery-accepted `uptrakit auth login` that carries no flag (the
+interactive ceremony is implied). `uptrakit auth ca trust` is also the rotation tool and re-pins
+every profile on the Controller in one command.
 _Avoid_: TOFU mode (reserved for Service bootstrap flags).
 
 **Trust Domain**:
@@ -384,6 +389,13 @@ variants: `InvalidField { field, message }`, `InvalidIdentifier`, `Contract`.
 - **"release"** — means "available version to upgrade to." For Docker containers this maps to
   an image tag; for GitHub-based items it maps to a GitHub release. The term is canonical
   regardless of the underlying mechanism.
+- **"profile"** — four distinct concepts exist: an **auth profile** (a named, locally stored CLI login that
+  binds a Controller URL, an email, a CA pin, and an API token; one is the default; see **CLI CA Trust**), a
+  **user profile** (a user's account page and API tokens in the web UI), a `ServiceProfile` (the kind of
+  Service derived from its capabilities, never persisted), and a **plugin config profile** (a named
+  credential/endpoint configuration of a Plugin). Always qualify. In CLI code and flags, `server` (`--server`,
+  `ProfileConfig.server`, "server URL") is the established name for the Controller's base URL; prose otherwise
+  says **Controller**.
 - **"scope"** — two distinct concepts exist: **Scope (OAuth)** (action class on the MCP Resource
   Server) and **Action** (a `resource:verb` catalog string). Always qualify when ambiguous; the
   typed names (`McpScope`, `Action`) keep code clear.

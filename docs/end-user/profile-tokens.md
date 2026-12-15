@@ -9,6 +9,12 @@ description: The Profile page lets you view your account information and manage 
 The **Profile** page lets you view your account information and manage API tokens for
 programmatic access to the Uptrakit API and CLI.
 
+> **Two different "profiles".** This page is about your **user profile**: the account page in the web UI and the
+> API tokens on your account. The `uptrakit` CLI also has **auth profiles**: named, locally stored logins that
+> each bind a Controller URL, an email, and one API token. They are a separate feature; see
+> [Auth profiles](cli-usage.md#auth-profiles) in the CLI Usage Guide. Each `uptrakit auth login` creates or
+> refreshes one auth profile and mints one API token on your user profile.
+
 ## Accessing the Profile Page
 
 ### Web UI
@@ -24,7 +30,11 @@ Your current authentication status and identity can be checked without navigatin
 
 ```bash
 uptrakit auth status
+uptrakit auth status --profile <PROFILE>   # a stored auth profile other than the default
 ```
+
+`auth status` and the `auth token` commands below act on the account of the auth profile they use (the default
+profile unless you pass `--profile <PROFILE>`).
 
 ## API Tokens
 
@@ -58,6 +68,11 @@ uptrakit auth token create --name "ci-pipeline"
 The full token value is printed once. Store it in your secrets manager or environment variable
 configuration.
 
+Tokens created by `uptrakit auth login` are separate from this one: every login creates a new token named
+`cli-<host>-<date>-<6 hex>`, and the previous login token stays valid until you revoke it (see
+[Revoking a Token](#revoking-a-token)). Removing an auth profile with `uptrakit auth remove` deletes only the local
+copy; it does not revoke the token.
+
 ### Listing Tokens
 
 **Web UI:** All tokens are listed on the Profile page with their names and creation dates. The
@@ -67,7 +82,10 @@ token value itself is never shown again after creation.
 
 ```bash
 uptrakit auth token list
+uptrakit auth token list --profile <PROFILE>
 ```
+
+The list also shows the tokens that earlier `auth login` runs created, which is how you find the ones to revoke.
 
 ### Revoking a Token
 
@@ -78,22 +96,31 @@ invalidated and any in-flight requests using it will receive `401 Unauthorized` 
 
 ```bash
 uptrakit auth token revoke <TOKEN_ID>
+uptrakit auth token revoke <TOKEN_ID> --profile <PROFILE>
 ```
+
+Revoking the token that an auth profile currently uses makes that profile fail with an authorization error until
+you run `uptrakit auth login` again.
 
 ## Using Tokens
 
 ### CLI
 
-Pass the token via the `--token` flag or the `UPTRAKIT_TOKEN` environment variable:
+Pass the token via the `--token` flag or the `UPTRAKIT_TOKEN` environment variable, together with the Controller
+URL (`--server` or `UPTRAKIT_SERVER`). If you omit the URL, the CLI uses the server of the default auth profile:
 
 ```bash
-# Using the environment variable (preferred for automation)
+# Using the environment variables (preferred for automation)
+export UPTRAKIT_SERVER="https://uptrakit.example.com"
 export UPTRAKIT_TOKEN="your-token-here"
 uptrakit hosts list
 
 # Using the flag directly (visible in process listings — avoid in shared environments)
-uptrakit --token "your-token-here" hosts list
+uptrakit --server https://uptrakit.example.com --token "your-token-here" hosts list
 ```
+
+A raw token replaces any stored auth profile token and cannot be combined with `--profile` or
+`UPTRAKIT_PROFILE`. See [Which profile a command uses](cli-usage.md#which-profile-a-command-uses).
 
 Using `UPTRAKIT_TOKEN` is strongly preferred over `--token` in automated contexts because
 environment variables are not visible in process listings (`ps`, `top`, shell history).
@@ -149,5 +176,5 @@ context.
 - [Auth Flows](https://github.com/worried-networking/uptrakit/tree/main/docs/api/) — token issuance, storage, and denylist behavior.
 - [Auth and Authorization](../security/auth-and-authorization.md) — the action/grant authorization
   model and roles.
-- [CLI Usage Guide](cli-usage.md) — `auth token` commands and `--token` / `UPTRAKIT_TOKEN`
-  usage.
+- [CLI Usage Guide](cli-usage.md) — `auth token` commands, auth profiles, and `--token` /
+  `UPTRAKIT_TOKEN` usage.

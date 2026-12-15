@@ -14,14 +14,15 @@ plugin configuration, autodiscovery management, and server settings management.
 
 Every command accepts these global flags:
 
-| Flag                      | Description                                                                      |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `--server <URL>`          | Controller URL (overrides stored config and `UPTRAKIT_SERVER` env var)           |
-| `--token <TOKEN>`         | API token (overrides stored credentials and `UPTRAKIT_TOKEN` env var)            |
-| `--insecure`              | Skip TLS certificate verification (development only; prints a warning to stderr) |
-| `--timeout <SECONDS>`     | API request timeout in seconds (overrides `UPTRAKIT_TIMEOUT`; default: 30)       |
-| `-o`, `--output <FORMAT>` | Output format: `human` (default), `json`, `yaml`                                 |
-| `--version`               | Show version and build metadata                                                  |
+| Flag                      | Description                                                                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--server <URL>`          | Controller URL (overrides `UPTRAKIT_SERVER`). Never combined with a stored profile; see [Which profile a command uses](#which-profile-a-command-uses) |
+| `--token <TOKEN>`         | API token (overrides `UPTRAKIT_TOKEN`). Used instead of any stored token; cannot be combined with `--profile`                                         |
+| `--profile <NAME>`        | Auth profile to use for this invocation (overrides `UPTRAKIT_PROFILE` and the default profile)                                                        |
+| `--insecure`              | Skip TLS certificate verification (development only; prints a warning to stderr)                                                                      |
+| `--timeout <SECONDS>`     | API request timeout in seconds (overrides `UPTRAKIT_TIMEOUT`; default: 30)                                                                            |
+| `-o`, `--output <FORMAT>` | Output format: `human` (default), `json`, `yaml`                                                                                                      |
+| `--version`               | Show version and build metadata                                                                                                                       |
 
 ## Entity IDs
 
@@ -31,27 +32,30 @@ rejects invalid values immediately with a descriptive error message.
 
 ## Environment Variables
 
-The CLI reads the following environment variables. CLI flags take precedence over environment
-variables, which take precedence over stored configuration.
+The CLI reads the following environment variables. For the same setting, a CLI flag takes precedence over its
+environment variable. Neither a flag nor an environment variable is merged with a stored profile: see
+[Which profile a command uses](#which-profile-a-command-uses) for what happens when they meet.
 
 | Variable           | Description                                                                                                                             |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `UPTRAKIT_SERVER`  | Controller URL (equivalent to `--server`)                                                                                               |
 | `UPTRAKIT_TOKEN`   | API token (equivalent to `--token`; preferred over `--token` for automation to avoid exposing tokens in process listings)               |
+| `UPTRAKIT_PROFILE` | Auth profile name (equivalent to `--profile`). `auth login` ignores it and prints a notice; pass `--profile` to choose a login target.  |
 | `UPTRAKIT_TIMEOUT` | API request timeout in seconds (equivalent to `--timeout`; default: 30). Useful for CI pipelines or long-running controller operations. |
 
-**Priority order:** CLI flag > environment variable > stored credentials file.
+> **Breaking change: `UPTRAKIT_SERVER` in a shell profile.** Earlier versions let `--server` or `UPTRAKIT_SERVER`
+> replace the stored server while still sending the stored token. That combination is now an error for every
+> command that sends a token (see below). If your shell startup file exports `UPTRAKIT_SERVER` and you log in
+> with `auth login`, remove the export, or export `UPTRAKIT_TOKEN` as well to use a raw token.
 
 ## Authentication
 
-> **Note:** `uptrakit-cli` continues to use API tokens in v1 — there is no behavioural change from
-> this release. Phase 2 may revisit CLI auth, but no changes are planned for the current release.
-> For details on how API tokens are managed, see the
-> [Profile and API Tokens](profile-tokens.md) page.
+> **Note:** `uptrakit-cli` authenticates with API tokens. For how API tokens are managed on the Controller, see
+> the [Profile and API Tokens](profile-tokens.md) page.
 
-Before using most commands you must authenticate. The CLI uses a device authorization flow (RFC 8628).
-When the user approves in the browser, the CLI receives the token instantly via SSE. If SSE is
-unavailable (e.g. older server), it falls back to polling every 5 seconds.
+Before using most commands you must authenticate. The CLI uses a device authorization flow (RFC 8628): it
+prints a verification URL and code, opens the browser when it can, and polls the Controller until you approve
+the request.
 
 ```sh
 # Log in via browser
@@ -66,25 +70,126 @@ uptrakit auth token list
 uptrakit auth token revoke <TOKEN_ID>
 ```
 
+### Auth profiles
+
+The CLI keeps any number of **auth profiles** at the same time. An auth profile binds a Controller URL, the
+login email, the CA pin for that Controller (see [TOFU and TLS Hardening](../security/tofu-tls.md#cli-ca-trust)),
+and an API token. One profile is the **default**. (An auth profile is unrelated to the user profile page in the
+web UI; see [Profile and API Tokens](profile-tokens.md).)
+
+Profile metadata is stored in `config.json` in the CLI config directory; tokens are stored separately in
+`credentials.json` in the CLI state directory (mode `0600`). The CLI does not read `UPTRAKIT_CONFIG_DIR` or
+`UPTRAKIT_STATE_DIR`; both files live in the platform default directories.
+
+**Naming.** A profile name is 1 to 128 characters with no whitespace, control characters, or Unicode format
+characters (such as a zero-width space). When you do not pass `--profile`, `auth login` names the profile
+`<email>@<host>`, with `:<port>` appended for a non-default port, for example `alice@example.com@uptrakit.example`
+or `alice@example.com@uptrakit.example:8443`. IPv6 hosts are bracketed and internationalized hostnames appear in
+punycode. Disallowed characters in the email are replaced with `_`, and a name that would exceed 128 characters
+is shortened and ends in a short hash.
+
+**What `auth login` does with the target.**
+
+- Without `--profile`: if the identity you log in as already has a profile on that Controller, that profile is
+  refreshed in place (new token, same name). Otherwise a profile is created under the derived name. If the
+  derived name is already used by a different identity, login fails and asks for an explicit `--profile <name>`.
+- With `--profile <name>` naming a new profile: the profile is created under that name. The login fails if the
+  email is already stored under another profile name, also when that profile is for another Controller; in that
+  case, leave out `--profile` and use the derived name.
+- With `--profile <name>` naming an existing profile: the same identity on the same Controller is refreshed.
+  A different identity, or a different server given through `--server` or the prompt, fails without changing the
+  store; run `uptrakit auth remove <name>` first.
+- A successful login makes the profile the default.
+- Nothing is written until the login succeeds. If an error occurs after the Controller granted the token, the CLI
+  prints a warning that names the token (`cli-<host>-<date>-<6 hex>`) and how to revoke it.
+
+> **Every login mints a new API token.** Logging in again, even to refresh an existing profile, creates a new
+> token on the Controller. The CLI replaces the stored token, but the previous token stays valid until you revoke
+> it with `uptrakit auth token revoke <TOKEN_ID>` (find the ID with `uptrakit auth token list`). `auth remove` does
+> not revoke tokens either.
+
+**Managing profiles.** These three commands only read or change the local store; they ignore `--server`,
+`--token`, and `--profile`.
+
+| Command                          | Effect                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `uptrakit auth list`             | Lists every stored entry. Each human-readable row is `<marker> <name> <server> <email>`, with `*` marking the default profile and `-` for an absent value. With `-o json` or `-o yaml` the output is an array of rows with `name`, `server`, `email`, `state` and `default`. |
+| `uptrakit auth switch <PROFILE>` | Makes `<PROFILE>` the default. Fails for an unknown name, a pin-only entry, or a token with no profile entry.                                                                                                                                                                |
+| `uptrakit auth remove <PROFILE>` | Deletes the profile and its stored token (local only). Removing the default profile fails while other full profiles exist: switch first. Removing the only full profile also clears the default.                                                                             |
+
+`auth list` annotates entries that are not ordinary profiles: `(pin only)` is an entry that holds only a CA pin and
+was created by `auth ca trust` before any login; `(pin only, stray credential)` is a pin-only entry that also has a
+token left over from an interrupted login; `(orphaned credential)` is a stored token with no profile. In the
+structured output these are the `state` values `pin_only`, `pin_only_stray_credential` and `orphaned_credential`;
+an ordinary profile is `ok`, and a profile with no stored token is `no_token`. Pin-only entries and orphaned
+credentials cannot be selected as a default; `auth remove <name>` deletes either.
+
+If you remove the last profile for a Controller and that profile held a CA pin, the pin is kept as a pin-only entry
+instead of being lost; the CLI tells you its name and that `uptrakit auth ca forget --profile <name>` drops it.
+
+### Which profile a command uses
+
+For a command that sends a token (everything except `auth login`, `auth switch`, `auth list`, `auth remove`, and
+the `auth ca` commands), the CLI resolves the server, token, and CA pin in this order. `UPTRAKIT_SERVER`,
+`UPTRAKIT_TOKEN`, and `UPTRAKIT_PROFILE` count the same as their flags, and the error message names which one it
+saw.
+
+| `--token` | `--profile` | `--server` | Result                                                                                                                   |
+| --------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
+| set       | set         | any        | Error: `--token` and `--profile` cannot be combined.                                                                     |
+| set       | not set     | set        | Uses that server and token. The CA pin is the one stored for that server, if any.                                        |
+| set       | not set     | not set    | Uses the token with the default profile's server. Fails if there is no default profile.                                  |
+| not set   | set         | not set    | Uses the named profile's server, token, and CA pin. An unknown name fails and lists the stored profiles.                 |
+| not set   | set         | set        | Error: `--server` cannot be combined with a profile selection.                                                           |
+| not set   | not set     | not set    | Uses the default profile. Fails with `Not logged in` when none is set.                                                   |
+| not set   | not set     | set        | Error: `--server` cannot be combined with the default profile (when a default exists); drop `--server` or use `--token`. |
+
+A stored token is therefore never sent to a server other than the one it was issued for. To run one command against
+another Controller without touching the store, supply both `--server` and `--token` (or their environment
+variables). To run against another stored Controller, use `--profile <name>`.
+
+`auth login` takes its target profile from the `--profile` flag only. `auth ca trust`, `auth ca status` and
+`auth ca forget` send no token, so `--server` selects the Controller they act on; see
+[TOFU and TLS Hardening](../security/tofu-tls.md#cli-ca-trust).
+
+### Server URL rules (breaking change)
+
+Every Controller URL the CLI accepts, from `--server`, `UPTRAKIT_SERVER`, the login prompt, or discovery, must use
+`http` or `https`, include a host, and carry no query string or fragment. The CLI stores it in normalized form
+(trailing slash removed, default port omitted).
+
+**Breaking change:** a URL that embeds Basic-auth credentials, such as `https://user:password@uptrakit.example/`,
+is now rejected. Earlier versions accepted it without validation and sent the credentials as HTTP Basic auth.
+Move the credentials out of the URL (for example into the reverse proxy configuration or a client certificate).
+
+### Upgrading from a single-login CLI
+
+Earlier versions stored one server and one token. The new profile store does not migrate those values: the old
+`server`, `ca_pem`, and `token` fields are ignored, and the first command that needs authentication reports
+`Not logged in`. Run `uptrakit auth login` again. If the old setup pinned a private CA, see
+[the upgrade note](../security/tofu-tls.md#upgrading-from-a-single-ca-pin).
+
 ### `auth login` discovery and TOFU flags
 
-When `--server` is omitted and no server URL is stored from a previous login, `uptrakit auth login` browses the
-local network for an advertised controller (`_uptrakit._tcp.local.`) before falling back to a manual
-`Server URL:` prompt. See
+When `--server` is omitted, `uptrakit auth login` first looks for a server to offer at the `Server URL` prompt:
+the profile named by `--profile`, otherwise the default profile, otherwise the only stored entry. When none of
+those applies (an empty store, or several entries and no default), it browses the local network for an advertised
+controller (`_uptrakit._tcp.local.`) before falling back to a manual `Server URL:` prompt. A new `--profile` name in
+a store that already holds a full profile skips discovery and prompts for the URL. See
 [Zero-Configuration Discovery: CLI Login Discovery](zeroconf-discovery.md#cli-login-discovery) for the full
 discovery and selection flow.
 
-| Condition                                                        | Behavior                                                                                                               |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--server <url>` given, or a server is stored from a prior login | Discovery is skipped entirely; the given/stored URL is used as-is.                                                     |
-| Discovery finds a controller and you accept it                   | The interactive TOFU (trust-on-first-use) pinning ceremony runs automatically, even without `--tofu`.                  |
-| `--insecure` combined with discovery                             | Discovery only supplies the server URL; no TOFU ceremony runs (`--insecure` and `--tofu` are mutually exclusive).      |
-| `--tofu=<fingerprint>`                                           | Always authoritative: a mismatch against the mDNS-advertised fingerprint is logged as a warning, never a hard failure. |
+| Condition                                                           | Behavior                                                                                                               |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--server <url>` given, or a stored server is offered at the prompt | Discovery is skipped entirely; the given or offered URL is used.                                                       |
+| Discovery finds a controller and you accept it                      | The interactive TOFU (trust-on-first-use) pinning ceremony runs automatically, even without `--tofu`.                  |
+| `--insecure` combined with discovery                                | Discovery only supplies the server URL; no TOFU ceremony runs (`--insecure` and `--tofu` are mutually exclusive).      |
+| `--tofu=<fingerprint>`                                              | Always authoritative: a mismatch against the mDNS-advertised fingerprint is logged as a warning, never a hard failure. |
 
 `--tofu` pinning presumes the controller serves a TLS certificate chaining to its internal CA. For deployments
 behind a reverse proxy that terminates a public certificate, skip TOFU entirely: use `--server <url>` and let
 the connection use system trust roots. If a CA was previously pinned for that server, clear it first with
-`uptrakit auth ca forget`.
+`uptrakit auth ca forget --server <url>`.
 
 See also: [Auth Flows](https://github.com/worried-networking/uptrakit/tree/main/docs/api/), [Auth and Authorization](../security/auth-and-authorization.md).
 

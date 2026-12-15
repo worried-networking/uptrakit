@@ -223,9 +223,7 @@ fn resolve_case_default(
 /// given an explicit `&AppDirs` handle plus the raw `--server`/`--token`/
 /// `--profile` overrides and their [`GlobalOrigins`] provenance.
 ///
-/// Implements the four-case resolution described in
-/// `docs/superpowers/specs/2026-09-01-cli-auth-profiles-design.md`
-/// ("Per-invocation resolution"):
+/// Implements a four-case resolution:
 ///
 /// 1. `--token` and `--profile` both resolved → [`CliError::TokenProfileConflict`].
 /// 2. `--token` resolved → server from `--server` else the default profile

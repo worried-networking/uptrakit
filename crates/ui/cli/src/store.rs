@@ -39,6 +39,8 @@ use crate::profile::{ProfileName, derive_host_form_name};
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileConfig {
+    /// Normalized Controller base URL (the output of
+    /// [`crate::profile::capture_server_url`]).
     pub server: String,
     /// `None` marks a pin-only entry (CA trust established before login).
     #[serde(default)]
@@ -50,6 +52,7 @@ pub struct ProfileConfig {
 }
 
 impl ProfileConfig {
+    /// Build a profile entry; `email: None` makes it a pin-only entry.
     #[must_use]
     pub fn new(server: String, email: Option<String>, ca_pem: Option<String>) -> Self {
         Self {
@@ -64,8 +67,11 @@ impl ProfileConfig {
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
+    /// Every stored entry (full profiles and pin-only entries), keyed by name.
     #[serde(default)]
     pub profiles: BTreeMap<ProfileName, ProfileConfig>,
+    /// The profile used when no `--profile` or `--token` is given. Never a
+    /// pin-only entry; `None` when no profile is the default.
     #[serde(default)]
     pub default_profile: Option<ProfileName>,
 }
@@ -74,10 +80,12 @@ pub struct Config {
 #[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileCredential {
+    /// The API token minted by the login that created this profile.
     pub token: SecretString,
 }
 
 impl ProfileCredential {
+    /// Wrap a token as a stored credential.
     #[must_use]
     pub fn new(token: SecretString) -> Self {
         Self { token }
@@ -88,6 +96,7 @@ impl ProfileCredential {
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Credentials {
+    /// Tokens keyed by the name of the profile they belong to.
     #[serde(default)]
     pub tokens: BTreeMap<ProfileName, ProfileCredential>,
 }
@@ -363,6 +372,9 @@ pub fn read_store_unlocked(dirs: &AppDirs) -> Result<(Config, Credentials)> {
     Ok((config, credentials))
 }
 
+/// Write `config.json` (mode `0600`) without taking the store lock. Store
+/// mutations go through [`with_locked_store`] instead; this is the plain write
+/// that those helpers and test fixtures build on.
 pub async fn save_config(dirs: &AppDirs, config: &Config) -> Result<()> {
     dirs.ensure_config_dir().await.context_to()?;
     let path = dirs.config_path("config.json").context_to()?;
@@ -372,6 +384,8 @@ pub async fn save_config(dirs: &AppDirs, config: &Config) -> Result<()> {
         .context_to()
 }
 
+/// Write `credentials.json` (mode `0600`) without taking the store lock. See
+/// [`save_config`].
 pub async fn save_credentials(dirs: &AppDirs, creds: &Credentials) -> Result<()> {
     dirs.ensure_state_dir().await.context_to()?;
     let path = dirs.state_path("credentials.json").context_to()?;
@@ -516,10 +530,14 @@ pub async fn load_store_locked(dirs: &AppDirs) -> Result<(Config, Credentials)> 
     result
 }
 
+/// Load the profile half of the store under the shared lock (see
+/// [`load_store_locked`]).
 pub async fn load_config(dirs: &AppDirs) -> Result<Config> {
     Ok(load_store_locked(dirs).await?.0)
 }
 
+/// Load the credentials half of the store under the shared lock (see
+/// [`load_store_locked`]).
 pub async fn load_credentials(dirs: &AppDirs) -> Result<Credentials> {
     Ok(load_store_locked(dirs).await?.1)
 }

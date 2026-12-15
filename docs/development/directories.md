@@ -41,24 +41,44 @@ Where `{app}` is one of: `controller`, `agent`, `agent-ssh`, `mqtt`, `scheduler`
 - Runtime: `SshAgentHandler` holds `in_flight_update: Option<InFlightUpdate>` to enforce one-update-at-a-time; the SSH
   agent is feature-complete for version checks and updates over SSH (delegates to `uptrakit-agent-core`)
 
-## CLI Directory Flags
+## Daemon Directory Flags
 
-All binaries support `--config-dir` and `--state-dir` CLI flags (and corresponding
-`UPTRAKIT_CONFIG_DIR` / `UPTRAKIT_STATE_DIR` environment variables) to override the platform
+The daemon binaries (controller, agent, agent-ssh, MQTT, scheduler) support `--config-dir` and `--state-dir` flags
+(and the corresponding `UPTRAKIT_CONFIG_DIR` / `UPTRAKIT_STATE_DIR` environment variables) to override the platform
 defaults. Both support `~` expansion for home directory paths.
+
+The `uptrakit` CLI does **not** honor these flags or variables: `main.rs` calls `AppDirs::resolve("cli", None, None)`,
+so its `config.json` (profiles and CA pins) and `credentials.json` (tokens) always live in the platform default
+config and state directories. The store functions take an `AppDirs` handle as a parameter, but that seam exists so
+tests can point the store at temporary directories; it is not a user-facing override.
 
 ## CLI Authentication Environment Variables
 
 The `uptrakit` CLI binary also supports:
 
-| Variable           | Description                                                                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UPTRAKIT_SERVER`  | Controller URL (equivalent to `--server`)                                                                                                      |
-| `UPTRAKIT_TOKEN`   | API token (equivalent to `--token`)                                                                                                            |
-| `UPTRAKIT_TIMEOUT` | API request timeout in seconds (equivalent to `--timeout`; default: 30). Useful for CI pipelines or operations that may take longer than 30 s. |
+| Variable           | Description                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UPTRAKIT_SERVER`  | Controller URL (equivalent to `--server`)                                                                                                                                                                                                                                                                                     |
+| `UPTRAKIT_TOKEN`   | API token (equivalent to `--token`)                                                                                                                                                                                                                                                                                           |
+| `UPTRAKIT_PROFILE` | Auth profile name (equivalent to `--profile`). Exceptions: `auth login` takes its create/refresh target from the `--profile` flag only and prints a notice when only the variable is set. For `auth ca trust\|status\|forget`, an unknown name from the variable is ignored with a notice when `--server` is given as a flag. |
+| `UPTRAKIT_TIMEOUT` | API request timeout in seconds (equivalent to `--timeout`; default: 30). Useful for CI pipelines or operations that may take longer than 30 s.                                                                                                                                                                                |
 
-**Priority:** CLI flag > environment variable > stored credentials file. Using `UPTRAKIT_TOKEN` is
-preferred over `--token` in automation to avoid exposing tokens in process listings.
+**Resolution** (commands that send a token; flags and variables of the same name are equivalent, and flags win
+over variables for the same setting):
+
+1. `--token` together with `--profile` is rejected.
+2. With `--token`: the server is `--server`, else the default profile's server (a pin-only default does not count);
+   the CA pin is the one stored for that server.
+3. With `--profile`: that profile supplies server, token, and pin. `--server` alongside is rejected, and an unknown
+   name is an error.
+4. Otherwise the default profile supplies all three. `--server` alongside is rejected; no default means
+   `Not logged in`.
+
+A stored profile and `--server` are never merged, so a stored token cannot be sent to a different server.
+**Migration:** a shell startup file that exports `UPTRAKIT_SERVER` breaks every token-bearing command that relies
+on a stored profile (rules 3 and 4). Remove the export, or export `UPTRAKIT_TOKEN` as well to use a raw token.
+Using `UPTRAKIT_TOKEN` is preferred over `--token` in automation to avoid exposing tokens in process listings.
+`UPTRAKIT_PROFILE` together with `--token` or `UPTRAKIT_TOKEN` is rejected the same way as the flags.
 
 ## Secure Permissions
 
