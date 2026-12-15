@@ -399,10 +399,12 @@ variants: `InvalidField { field, message }`, `InvalidIdentifier`, `Contract`.
   an image tag; for GitHub-based items it maps to a GitHub release. The term is canonical
   regardless of the underlying mechanism.
 - **"profile"** — four distinct concepts exist. Always qualify.
-  - An **auth profile** is a named, locally stored CLI login that binds a
-    Controller URL, an email, a CA pin, and an API token. One is the default.
-    A **pin-only entry** is an auth profile that holds only a Controller URL and
-    a CA pin. It has no login and cannot be the default. See **CLI CA Trust**.
+  - An **auth profile** is a named entry in the CLI's local store. A **full
+    profile** is a CLI login: it binds a Controller URL, an email, an API token,
+    and an optional CA pin. One full profile is the default. A **pin-only
+    entry** holds only a Controller URL and a CA pin. It has no login and cannot
+    be the default. The next login to that Controller absorbs it. See **CLI CA
+    Trust**.
   - A **user profile** is a user's account page and API tokens in the web UI.
   - A `ServiceProfile` is the kind of Service derived from its capabilities. It
     is never persisted.

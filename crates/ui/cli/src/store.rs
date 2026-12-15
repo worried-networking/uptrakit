@@ -987,8 +987,9 @@ pub(crate) fn holds_forgettable_trust(profile: &ProfileConfig) -> bool {
 /// Clear the pin of every full profile on `server` and delete every pin-only
 /// entry on it, in one exclusive, config-only locked write. The match set is
 /// re-derived from the state re-read under the lock; an empty set fails with
-/// [`StoreError::NothingToForget`] and writes nothing. `default_profile` is
-/// never changed.
+/// [`StoreError::NothingToForget`] and writes nothing. `default_profile`
+/// changes only when it names a deleted pin-only entry (a hand-edited store):
+/// it is then cleared.
 pub async fn forget_server_trust(dirs: &AppDirs, server: String) -> Result<ForgetOutcome> {
     with_locked_config_only(dirs, move |mut config, _credentials| {
         let mut cleared = Vec::new();
@@ -1009,6 +1010,9 @@ pub async fn forget_server_trust(dirs: &AppDirs, server: String) -> Result<Forge
         }
         for name in &deleted {
             config.profiles.remove(name);
+            if config.default_profile.as_ref() == Some(name) {
+                config.default_profile = None;
+            }
         }
         Ok((config, ForgetOutcome { cleared, deleted }))
     })
@@ -1079,11 +1083,13 @@ pub(crate) fn parse_host_port(server: &str) -> Result<(String, Option<u16>)> {
 ///   [`OrphanedCredential`](ProfileRowState::OrphanedCredential) under the
 ///   **old** key.
 ///
-/// `default_profile` clears only under the sole-full-profile rule: removing
+/// `default_profile` follows the sole-full-profile rule: removing
 /// the current default while it is the only full profile in the store
 /// clears it; removing the current default while another full profile
 /// remains fails with [`StoreError::DefaultProfileRemovalBlocked`] instead
-/// (the caller must switch first); removing a non-default profile — pinned,
+/// (the caller must switch first); removing a pin-only entry that a
+/// hand-edited store names as the default also clears it; removing a
+/// non-default profile — pinned,
 /// last-of-server or not — never touches `default_profile`.
 pub async fn remove_profile(dirs: &AppDirs, name: ProfileName) -> Result<RemoveOutcome> {
     with_locked_store(
@@ -1120,7 +1126,9 @@ pub async fn remove_profile(dirs: &AppDirs, name: ProfileName) -> Result<RemoveO
                     name: name.as_str().to_string(),
                 }));
             }
-            let default_cleared = was_default && is_sole_full_profile;
+            // Past the check above, a removed default is the only full profile
+            // or a pin-only entry. Neither may leave a dangling default.
+            let default_cleared = was_default;
 
             let has_pin = profile.ca_pem.is_some();
             let is_last_for_server = !config
@@ -2871,6 +2879,43 @@ mod tests {
         assert_eq!(outcome.deleted, vec![pname("a.example.com")]);
         assert!(outcome.cleared.is_empty());
         assert!(load_config(&dirs).await.expect("load").profiles.is_empty());
+    }
+
+    /// Only a hand-edited store can name a pin-only entry as the default.
+    /// Deleting that entry must not leave `default_profile` dangling.
+    #[tokio::test(start_paused = true)]
+    async fn deleting_a_pin_only_default_clears_default_profile() {
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(pname("a.example.com"), pinned_only(SRV_A, "PEM-A"));
+        config
+            .profiles
+            .insert(pname("bob"), full("https://b.example.com", None));
+        config.default_profile = Some(pname("a.example.com"));
+
+        let (_c, _s, dirs) = test_dirs();
+        save_config(&dirs, &config).await.expect("save");
+        let outcome = remove_profile(&dirs, pname("a.example.com"))
+            .await
+            .expect("remove");
+        assert_eq!(
+            outcome,
+            RemoveOutcome::Deleted {
+                default_cleared: true
+            }
+        );
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.default_profile, None);
+
+        let (_c, _s, dirs) = test_dirs();
+        save_config(&dirs, &config).await.expect("save");
+        forget_server_trust(&dirs, SRV_A.to_string())
+            .await
+            .expect("forget");
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.default_profile, None);
+        assert!(loaded.profiles.contains_key(&pname("bob")));
     }
 
     #[tokio::test(start_paused = true)]

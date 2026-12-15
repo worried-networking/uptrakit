@@ -102,8 +102,8 @@ trusts only that pin and no system roots. When none applies, it uses system
 roots. See [Auth profiles](../end-user/cli-usage.md#auth-profiles) for the
 profile model.
 
-When several entries name the same server, the CLI treats the pin as a property
-of the server:
+When several entries name the same Controller, the CLI treats the pin as a
+property of the Controller:
 
 - A command that runs as a profile uses that profile's own pin when it has one.
 - Otherwise the CLI looks at the pins of all entries for that server. If they
@@ -125,7 +125,7 @@ of the server:
 | `uptrakit auth ca status`                             | Show the stored CA fingerprint of each entry for the target server (or of every entry when there is no selector and no default profile)                     |
 | `uptrakit auth ca forget`                             | Remove stored trust for a server: clears the pin of full profiles, deletes pin-only entries; fails when no entry for the server holds trust; needs a target |
 
-The three `auth ca` commands send no token. They pick the server from
+The three `auth ca` commands send no token. They pick the Controller from
 `--server <url>`, or from `--profile <name>` (the server of that entry), or from
 the default profile. `--server` together with a `--profile` that names an entry
 on a different server is an error. `UPTRAKIT_PROFILE` naming a profile that does
@@ -148,9 +148,10 @@ that has none, after the same confirmation.
    CA, verifies or confirms the fingerprint, and stores the pin in the profile
    that the login writes.
 2. `uptrakit auth ca trust --server <url> --tofu` or `--tofu=<fp>`: creates a
-   pin-only entry when no entry matches `<url>`. A later `auth login` to that
-   server inherits the pin. Logging in under the pin-only entry's own name
-   (`--profile <name>`) upgrades that entry in place.
+   pin-only entry when no entry matches `<url>`. The next successful
+   `auth login` to that Controller absorbs the entry: the profile takes over the
+   pin, and the same write deletes the entry. Logging in under the pin-only
+   entry's own name (`--profile <name>`) upgrades that entry in place.
 3. `uptrakit auth login` with a Controller that you accepted from zeroconf
    discovery. The CLI runs the same interactive ceremony as `--tofu` even though
    you passed no flag, unless `--insecure` is set. See [Zero-Configuration
@@ -188,7 +189,7 @@ uptrakit auth ca trust
 # Non-interactive (CI)
 uptrakit auth ca trust --tofu=<fingerprint>
 
-# The same, against a server other than the default profile's
+# The same, against a Controller other than the default profile's
 uptrakit auth ca trust --server https://uptrakit.example.com --tofu=<fingerprint>
 
 # Migration to public CA (Let's Encrypt)

@@ -115,6 +115,9 @@ shortened and ends in a short hash.
   given through `--server` or the prompt, fails without changing the store. Run
   `uptrakit auth remove <name>` first.
 - A successful login makes the profile the default.
+- A successful login also absorbs a pin-only entry for the same Controller. The
+  profile takes over the CA pin and the entry is deleted. A token left under the
+  name of that entry stays in the store as an `(orphaned credential)`.
 - Nothing is written until the login succeeds. After the Controller granted the
   token, reading the account or writing the store can still fail. The CLI then
   prints a warning that names the token (`cli-<host>-<date>-<6 hex>`) and how to
@@ -176,8 +179,8 @@ error message names which one it saw.
 | not set   | not set     | not set    | Uses the default profile. Fails with `Not logged in` when none is set.                                                   |
 | not set   | not set     | set        | Error: `--server` cannot be combined with the default profile (when a default exists); drop `--server` or use `--token`. |
 
-A stored token is therefore never sent to a server other than the one it was
-issued for. To run one command against another Controller without touching the
+A stored token is therefore never sent to a Controller other than the one that
+issued it. To run one command against another Controller without touching the
 store, supply both `--server` and `--token` (or their environment variables). To
 run against another stored Controller, use `--profile <name>`.
 

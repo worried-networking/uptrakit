@@ -310,6 +310,46 @@ fn auth_remove_degradation_notice_on_stderr_only_and_globals_ignored() {
 }
 
 #[test]
+fn auth_remove_ignores_globals_from_env() {
+    let env = Env::new();
+    env.seed(REMOVE_CONFIG_JSON, REMOVE_CREDENTIALS_JSON);
+    let out = env.run_env(
+        &["auth", "remove", "alice"],
+        &[
+            ("UPTRAKIT_SERVER", "https://other.example.com"),
+            ("UPTRAKIT_TOKEN", "x"),
+            ("UPTRAKIT_PROFILE", "not a valid name"),
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let creds = fs::read_to_string(env.state_dir().join("credentials.json")).expect("read creds");
+    assert!(!creds.contains("tok-alice") && creds.contains("tok-bob"));
+}
+
+/// `auth ca forget` is a remedy for disagreeing pins, so it must not abort on
+/// them.
+#[test]
+fn ca_forget_clears_disagreeing_pins_of_one_server() {
+    let env = Env::new();
+    env.seed(
+        r#"{"profiles":{
+            "alice":{"server":"https://a.example.com","email":"alice@e.com","ca_pem":"PEM-1"},
+            "bob":{"server":"https://a.example.com","email":"bob@e.com","ca_pem":"PEM-2"}
+        },"default_profile":"alice"}"#,
+        r#"{"tokens":{}}"#,
+    );
+    let out = env.run(&["auth", "ca", "forget", "--server", "https://a.example.com"]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let config: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(env.config_dir().join("config.json")).expect("read config"),
+    )
+    .expect("config json");
+    for profile in ["alice", "bob"] {
+        assert!(config["profiles"][profile]["ca_pem"].is_null(), "{profile}");
+    }
+}
+
+#[test]
 fn ca_status_server_wins_via_binary_json_rows_on_stdout_notice_on_stderr() {
     let env = Env::new();
     env.seed(CONFIG_JSON, CREDENTIALS_JSON);

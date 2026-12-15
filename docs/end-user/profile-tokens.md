@@ -112,7 +112,7 @@ with an authorization error until you run `uptrakit auth login` again.
 
 Pass the token via the `--token` flag or the `UPTRAKIT_TOKEN` environment
 variable, together with the Controller URL (`--server` or `UPTRAKIT_SERVER`). If
-you omit the URL, the CLI uses the server of the default auth profile:
+you omit the URL, the CLI uses the Controller of the default auth profile:
 
 ```bash
 # Using the environment variables (preferred for automation)

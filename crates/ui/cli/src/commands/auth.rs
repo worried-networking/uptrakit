@@ -135,7 +135,7 @@ async fn fetch_ca(server: &str) -> Result<(String, String)> {
 ///
 /// Returns an error if the CA cannot be fetched, the fetched PEM cannot be
 /// parsed, the stored pin cannot be parsed and `allow_rotation` is false, the
-/// fingerprint does not match, the user declines in interactive mode, or no
+/// fingerprint does not match, the Operator declines in interactive mode, or no
 /// fingerprint is provided in non-interactive mode.
 pub async fn establish_ca_trust(
     server: &str,
@@ -1288,6 +1288,12 @@ struct LoginWriteOutcome {
 /// pre-grant `candidate_pin`, re-runs naming/collision determination
 /// against the re-read state, and writes config + credentials atomically.
 /// Nothing is persisted if any check fails.
+///
+/// The same write deletes every pin-only entry for `server`: such an entry
+/// exists only while no full profile for its server does. The login already
+/// carries its pin through the candidate-pin collection. A stray credential
+/// under the deleted entry's key is a live token, so it stays in the store and
+/// becomes an orphaned credential.
 async fn write_login_result(
     dirs: &AppDirs,
     server: &str,
@@ -1352,6 +1358,9 @@ async fn write_login_result(
                     .and_then(|p| p.ca_pem.clone()),
             });
 
+            config
+                .profiles
+                .retain(|_, profile| profile.email.is_some() || profile.server != server);
             config.profiles.insert(
                 target_name.clone(),
                 ProfileConfig::new(server.clone(), Some(canonical_email.clone()), write_pin),
@@ -3754,7 +3763,12 @@ mod login_write_on_success_tests {
             save_config(&dirs, &config).await.unwrap();
         }
         // A disagreeing sibling at the same server: spec-tolerated, repairable.
-        seed_pin_only(&dirs, "bob", server, "pin-b").await;
+        seed_full(&dirs, "bob", server, "bob@example.com", "bob-tok").await;
+        {
+            let mut config = load_config(&dirs).await.unwrap();
+            config.profiles.get_mut(&name("bob")).unwrap().ca_pem = Some("pin-b".to_string());
+            save_config(&dirs, &config).await.unwrap();
+        }
 
         let outcome = write_login_result(
             &dirs,
@@ -3838,6 +3852,91 @@ mod login_write_on_success_tests {
             config.profiles[&outcome.target_name].ca_pem.as_deref(),
             Some("sibling-pin"),
             "a resolved pin (tofu-established or a sibling's) is written on creation"
+        );
+    }
+
+    /// A pin-only entry exists only while its server has no full profile: the
+    /// creating login takes over the pin and deletes the entry in one write.
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_creation_absorbs_pin_only_entry_under_another_key() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_pin_only(&dirs, "ctrl.example.com", server, "pin").await;
+        seed_pin_only(
+            &dirs,
+            "other.example.com",
+            "https://other.example.com",
+            "other-pin",
+        )
+        .await;
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("ci")),
+            "alice@example.com",
+            Some("pin"),
+            Some("pin"),
+            SecretString::new("tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert_eq!(outcome.target_name, name("ci"));
+        assert!(outcome.displaced.is_none());
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles.keys().cloned().collect::<Vec<_>>(),
+            vec![name("ci"), name("other.example.com")],
+            "only the pin-only entry of the login's own server is absorbed"
+        );
+        assert_eq!(
+            config.profiles[&name("ci")].ca_pem.as_deref(),
+            Some("pin"),
+            "the created profile is born pinned"
+        );
+    }
+
+    /// The stray token of an absorbed entry is live on the Controller, so it
+    /// must stay in the store, listed as an orphaned credential.
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_refresh_absorbs_pin_only_entry_and_keeps_its_stray_credential() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_full(&dirs, "mine", server, "alice@example.com", "old-tok").await;
+        seed_pin_only(&dirs, "ctrl.example.com", server, "pin").await;
+        seed_orphan_credential(&dirs, "ctrl.example.com", "leftover-tok").await;
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            None,
+            "alice@example.com",
+            Some("pin"),
+            Some("pin"),
+            SecretString::new("new-tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert_eq!(outcome.target_name, name("mine"));
+        assert!(
+            outcome.displaced.is_none(),
+            "no stored token was overwritten"
+        );
+
+        let config = load_config(&dirs).await.expect("load config");
+        let creds = load_credentials(&dirs).await.expect("load credentials");
+        assert_eq!(
+            config.profiles.keys().cloned().collect::<Vec<_>>(),
+            vec![name("mine")]
+        );
+        assert_eq!(
+            config.profiles[&name("mine")].ca_pem.as_deref(),
+            Some("pin")
+        );
+        assert_eq!(
+            classify_rows(&config, &creds).get(&name("ctrl.example.com")),
+            Some(&ProfileRowState::OrphanedCredential)
         );
     }
 
