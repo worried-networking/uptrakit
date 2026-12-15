@@ -1669,8 +1669,8 @@ pub(crate) fn resolve_ca_target(
     Ok(CaTarget { server, notices })
 }
 
-/// Shared-locked load plus [`resolve_ca_target`]; used by `ca status`,
-/// `ca trust`, and `ca forget`.
+/// Load `config.json` under a shared lock and resolve the CA target from it
+/// with [`resolve_ca_target`].
 pub(crate) async fn load_ca_target(
     dirs: &AppDirs,
     server_raw: Option<&str>,
@@ -1765,7 +1765,8 @@ pub(crate) fn ca_status_rows(config: &Config, target: Option<&str>) -> Result<Ca
             Some(pem) => (
                 CaPinState::Pinned,
                 Some(pem_fingerprint(pem).attach(format!(
-                    "stored CA PEM for profile '{name}' is unparseable; run 'uptrakit auth ca trust' to re-establish"
+                    "stored CA PEM for profile '{name}' is unparseable; run 'uptrakit auth ca trust --server {}' to re-establish",
+                    entry.server
                 ))?),
             ),
         };
@@ -4693,7 +4694,16 @@ mod ca_status_tests {
 
     #[test]
     fn target_invalid_server_fails_naming_its_source() {
-        for (so, expect_env) in [(ArgOrigin::Env, true), (ArgOrigin::Flag, false)] {
+        for (so, expected) in [
+            (
+                ArgOrigin::Env,
+                "environment-variable server URL could not be parsed: relative URL without a base",
+            ),
+            (
+                ArgOrigin::Flag,
+                "flag-supplied server URL could not be parsed: relative URL without a base",
+            ),
+        ] {
             let err = target(
                 &config(),
                 Some("not a url"),
@@ -4701,8 +4711,7 @@ mod ca_status_tests {
                 origins(so, ArgOrigin::Absent),
             )
             .expect_err("invalid");
-            let msg = err.current_context().to_string();
-            assert_eq!(msg.contains("environment-variable"), expect_env, "{msg}");
+            assert_eq!(err.current_context().to_string(), expected);
         }
     }
 
@@ -4765,15 +4774,23 @@ mod ca_status_tests {
     }
 
     #[test]
-    fn malformed_env_profile_without_server_flag_fails_naming_source() {
-        let err = target(
-            &config(),
-            None,
-            Some("bad name!"),
-            origins(ArgOrigin::Absent, ArgOrigin::Env),
-        )
-        .expect_err("malformed");
-        assert!(format!("{err}").contains("UPTRAKIT_PROFILE"), "{err}");
+    fn malformed_profile_selection_fails_naming_its_source() {
+        let cases = [
+            (
+                None,
+                origins(ArgOrigin::Absent, ArgOrigin::Env),
+                "invalid UPTRAKIT_PROFILE value: profile name must not contain whitespace",
+            ),
+            (
+                Some(A),
+                origins(ArgOrigin::Flag, ArgOrigin::Flag),
+                "invalid --profile value: profile name must not contain whitespace",
+            ),
+        ];
+        for (server, o, expected) in cases {
+            let err = target(&config(), server, Some("bad name!"), o).expect_err("malformed");
+            assert_eq!(err.current_context().to_string(), expected);
+        }
     }
 
     #[test]
@@ -4803,9 +4820,13 @@ mod ca_status_tests {
     fn agreeing_selectors_proceed_for_all_origin_combinations() {
         for po in [ArgOrigin::Flag, ArgOrigin::Env] {
             for so in [ArgOrigin::Flag, ArgOrigin::Env] {
-                let t = target(&config(), Some(A), Some("alice"), origins(so, po)).expect("ok");
-                assert_eq!(t.server.as_deref(), Some(A));
-                assert!(t.notices.is_empty());
+                // A non-canonical spelling of A normalizes to A and agrees.
+                for raw in [A, "https://a.example.com:443/"] {
+                    let t =
+                        target(&config(), Some(raw), Some("alice"), origins(so, po)).expect("ok");
+                    assert_eq!(t.server.as_deref(), Some(A), "{raw}");
+                    assert!(t.notices.is_empty());
+                }
             }
         }
     }
@@ -4838,12 +4859,16 @@ mod ca_status_tests {
 
     #[test]
     fn rows_unparseable_pin_fails_with_remediation() {
+        // bob is not the default profile and lives on B: the remedy must
+        // name B, not the default profile's server.
         let mut c = config();
-        c.profiles.get_mut(&name("alice")).expect("alice").ca_pem = Some("garbage".into());
-        let err = ca_status_rows(&c, Some(A)).expect_err("bad pin");
+        c.profiles.get_mut(&name("bob")).expect("bob").ca_pem = Some("garbage".into());
+        let err = ca_status_rows(&c, Some(B)).expect_err("bad pin");
         let dbg = format!("{err:?}");
         assert!(
-            dbg.contains("stored CA PEM for profile 'alice' is unparseable; run 'uptrakit auth ca trust' to re-establish"),
+            dbg.contains(
+                "stored CA PEM for profile 'bob' is unparseable; run 'uptrakit auth ca trust --server https://b.example.com' to re-establish"
+            ),
             "{dbg}"
         );
     }
