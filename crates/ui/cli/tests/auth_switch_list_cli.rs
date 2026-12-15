@@ -1,5 +1,6 @@
 //! Binary-level tests for `uptrakit auth switch`, `uptrakit auth list`,
-//! `uptrakit auth ca status` and the stdout/stderr stream discipline of
+//! `uptrakit auth ca status`, `uptrakit auth ca trust` over an unreadable
+//! stored pin, and the stdout/stderr stream discipline of
 //! `--output`.
 //!
 //! The real `uptrakit` binary is spawned against a throwaway home so the
@@ -328,5 +329,58 @@ fn ca_status_env_server_with_unknown_env_profile_fails_naming_known_profiles() {
     assert!(
         err.contains("unknown profile 'ci'") && err.contains("alice"),
         "{err}"
+    );
+}
+
+#[test]
+fn ca_trust_replaces_unreadable_pin_and_warns_on_stderr() {
+    use httpmock::prelude::*;
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("key pair");
+    let cert = rcgen::CertificateParams::default()
+        .self_signed(&key)
+        .expect("self-signed cert");
+    let pem = cert.pem();
+    let fingerprint =
+        Sha256::digest(cert.der().as_ref())
+            .iter()
+            .fold(String::new(), |mut acc, b| {
+                write!(acc, "{b:02x}").expect("write to string");
+                acc
+            });
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/api/v1/pki/ca.crt");
+        then.status(200).body(pem.as_str());
+    });
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {"alice": {"server": base, "email": "alice@e.com", "ca_pem": "garbage"}},
+        "default_profile": "alice"
+    })
+    .to_string();
+    env.seed(&config, CREDENTIALS_JSON);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "ca", "trust", "--server", &base, &tofu]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let err = text(&out.stderr);
+    assert!(err.contains("the stored CA pin is unreadable"), "{err}");
+    assert!(
+        err.contains("a change of the Controller CA cannot be detected"),
+        "{err}"
+    );
+
+    let saved = fs::read_to_string(env.config_dir().join("config.json")).expect("read config");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("config json");
+    assert_eq!(
+        saved["profiles"]["alice"]["ca_pem"].as_str(),
+        Some(pem.as_str())
     );
 }

@@ -121,13 +121,16 @@ async fn fetch_ca(server: &str) -> Result<(String, String)> {
 /// Used by both `auth login --tofu` and `auth ca trust`. `stored_pin` is the
 /// currently-pinned PEM (if any) the rotation gate compares against.
 /// `allow_rotation` controls whether a stored-pin mismatch is an error
-/// (login) or a warning (ca trust).
+/// (login) or a warning (ca trust). With `allow_rotation`, a stored pin that
+/// cannot be parsed is also a warning, so that `auth ca trust` can replace
+/// it; the fingerprint check or the confirmation still runs.
 ///
 /// # Errors
 ///
-/// Returns an error if the CA cannot be fetched, the PEM cannot be parsed,
-/// the fingerprint does not match, the user declines in interactive mode, or
-/// no fingerprint is provided in non-interactive mode.
+/// Returns an error if the CA cannot be fetched, the fetched PEM cannot be
+/// parsed, the stored pin cannot be parsed and `allow_rotation` is false, the
+/// fingerprint does not match, the user declines in interactive mode, or no
+/// fingerprint is provided in non-interactive mode.
 pub async fn establish_ca_trust(
     server: &str,
     fingerprint_hint: Option<&str>,
@@ -139,19 +142,27 @@ pub async fn establish_ca_trust(
     let (fetched_pem, fetched_fp) = fetch_ca(server).await?;
 
     if let Some(stored_pem) = stored_pin {
-        let stored_fp = pem_fingerprint(stored_pem)?;
-
-        if stored_fp != fetched_fp {
-            if !allow_rotation {
-                bail!(CliError::Other(format!(
-                    "Controller CA has changed (stored: {stored_fp}, fetched: {fetched_fp}). \
-                     Run 'uptrakit auth ca trust --tofu={fetched_fp}' to update."
-                )));
+        match pem_fingerprint(stored_pem) {
+            Ok(stored_fp) if stored_fp != fetched_fp => {
+                if !allow_rotation {
+                    bail!(CliError::Other(format!(
+                        "Controller CA has changed (stored: {stored_fp}, fetched: {fetched_fp}). \
+                         Run 'uptrakit auth ca trust --tofu={fetched_fp}' to update."
+                    )));
+                }
+                eprintln!(
+                    "Warning: CA fingerprint has changed (stored: {stored_fp}). \
+                     Proceeding will update stored trust."
+                );
             }
-            eprintln!(
-                "Warning: CA fingerprint has changed (stored: {stored_fp}). \
-                 Proceeding will update stored trust."
-            );
+            Ok(_) => {}
+            Err(_) if allow_rotation => {
+                eprintln!(
+                    "Warning: the stored CA pin is unreadable, so a change of the \
+                     Controller CA cannot be detected. Proceeding will replace it."
+                );
+            }
+            Err(e) => return Err(e),
         }
     }
 
@@ -2469,6 +2480,60 @@ mod ca_trust_tests {
             .await
             .expect("should succeed — rotation allowed");
         assert_eq!(returned, new_pem);
+    }
+
+    #[tokio::test]
+    async fn damaged_stored_pin_allow_rotation_true_replaces_it() {
+        let new_pem = make_test_cert_pem();
+        let new_fp = fingerprint_of_pem(&new_pem);
+
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(new_pem.as_str());
+        });
+
+        let returned = establish_ca_trust(&server.base_url(), Some(&new_fp), true, Some("garbage"))
+            .await
+            .expect("should succeed: a damaged pin may be replaced");
+        assert_eq!(returned, new_pem);
+    }
+
+    #[tokio::test]
+    async fn damaged_stored_pin_allow_rotation_true_still_checks_fingerprint() {
+        let new_pem = make_test_cert_pem();
+
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(new_pem.as_str());
+        });
+
+        let wrong_fp = "0".repeat(64);
+        let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), true, Some("garbage"))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("CA fingerprint mismatch"));
+    }
+
+    #[tokio::test]
+    async fn damaged_stored_pin_allow_rotation_false_fails_to_parse() {
+        let new_pem = make_test_cert_pem();
+        let new_fp = fingerprint_of_pem(&new_pem);
+
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(new_pem.as_str());
+        });
+
+        let err = establish_ca_trust(&server.base_url(), Some(&new_fp), false, Some("garbage"))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("failed to parse CA certificate PEM")
+        );
     }
 
     #[tokio::test]
