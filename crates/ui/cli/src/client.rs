@@ -70,7 +70,7 @@ pub(crate) fn server_scoped_pin(config: &Config, server: &str) -> Result<Option<
         names.dedup();
         bail!(CliError::Other(format!(
             "multiple stored profiles for server '{server}' disagree on CA pin: {}; resolve the \
-             conflict with `uptrakit auth ca trust` or `uptrakit auth remove`",
+             conflict with `uptrakit auth ca trust --server {server}` or `uptrakit auth remove`",
             names.join(", ")
         )));
     }
@@ -293,11 +293,12 @@ pub async fn authenticated_client_with_pin(
     )
     .map_err(|e| {
         if ca_pem.is_some() {
-            e.attach(
+            e.attach(format!(
                 "connection failed with a pinned CA; if the controller CA has rotated, run \
-                     'uptrakit auth ca trust' to re-establish trust; if the controller now uses \
-                     a public CA, run 'uptrakit auth ca forget' to return to system roots",
-            )
+                 'uptrakit auth ca trust --server {server}' to re-establish trust; if the \
+                 controller now uses a public CA, run 'uptrakit auth ca forget --server {server}' \
+                 to return to system roots"
+            ))
         } else {
             e
         }
@@ -531,6 +532,34 @@ mod tests {
         );
     }
 
+    /// The hint must name the failing profile's own server: a bare
+    /// `auth ca trust` would act on the default profile's server instead.
+    #[tokio::test(start_paused = true)]
+    async fn pinned_connection_failure_hint_names_the_resolved_server() {
+        let (_c, _s, dirs) = temp_dirs();
+        seed_logged_in_default(&dirs, "other", "https://b.example.com", "tok").await;
+        let mut config = crate::store::load_config(&dirs).await.expect("load");
+        for profile in config.profiles.values_mut() {
+            profile.ca_pem =
+                Some("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".into());
+        }
+        crate::store::save_config(&dirs, &config)
+            .await
+            .expect("save config");
+
+        let err = authenticated_client_with_pin(&dirs, None, None, None, no_origins(), false, None)
+            .await
+            .err()
+            .expect("a broken pin must fail the client build");
+        let dbg = format!("{err:?}");
+        for command in [
+            "'uptrakit auth ca trust --server https://b.example.com'",
+            "'uptrakit auth ca forget --server https://b.example.com'",
+        ] {
+            assert!(dbg.contains(command), "missing {command}: {dbg}");
+        }
+    }
+
     #[tokio::test]
     async fn case3_pin_only_selected_profile_is_not_logged_in() {
         let (_cfg, _state, dirs) = temp_dirs();
@@ -686,7 +715,12 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(err.to_string().contains("disagree"));
+        let msg = err.to_string();
+        assert!(msg.contains("disagree"), "{msg}");
+        assert!(
+            msg.contains("`uptrakit auth ca trust --server https://shared.example.com`"),
+            "the remedy must name the server whose pins disagree: {msg}"
+        );
     }
 
     #[tokio::test]

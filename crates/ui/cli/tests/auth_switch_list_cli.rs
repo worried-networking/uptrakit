@@ -172,9 +172,47 @@ fn auth_list_human_prints_rows_on_stdout_only() {
     assert!(out.status.success(), "stderr: {}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "* alice https://a.example.com alice@e.com\n  bob https://b.example.com bob@e.com\n"
+        "* alice https://a.example.com alice@e.com\n  bob https://b.example.com bob@e.com (no token)\n"
     );
     assert_eq!(text(&out.stderr), "");
+}
+
+/// `auth list` and `auth switch` are purely local: they ignore the global
+/// selectors, also when an exported `UPTRAKIT_PROFILE` is not a valid name.
+#[test]
+fn auth_list_and_switch_ignore_globals_from_flags_and_env() {
+    let vars = [
+        ("UPTRAKIT_SERVER", "https://other.example.com"),
+        ("UPTRAKIT_TOKEN", "x"),
+        ("UPTRAKIT_PROFILE", "not a valid name"),
+    ];
+    let flags = [
+        "--server",
+        "https://other.example.com",
+        "--token",
+        "x",
+        "--profile",
+        "zzz",
+    ];
+
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    for out in [
+        env.run_env(&["auth", "list", "--output", "json"], &vars),
+        env.run(&[&flags[..], &["auth", "list", "--output", "json"]].concat()),
+    ] {
+        assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+        let doc: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("json");
+        assert_eq!(doc, expected_rows());
+        assert_eq!(text(&out.stderr), "");
+    }
+
+    let out = env.run_env(&["auth", "switch", "bob"], &vars);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    assert_eq!(env.default_profile(), "bob");
+    let out = env.run(&[&flags[..], &["auth", "switch", "alice"]].concat());
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    assert_eq!(env.default_profile(), "alice");
 }
 
 #[test]
@@ -651,6 +689,80 @@ fn ca_trust_rotation_warning_uses_the_healthy_pin_when_a_damaged_one_sorts_first
             Some(new_pem.as_str())
         );
     }
+}
+
+/// The two selectors name different destructive targets, so `ca trust` must
+/// fail before it fetches a CA or writes the store.
+#[test]
+fn ca_trust_disagreeing_selectors_fail_before_any_fetch_or_write() {
+    use httpmock::prelude::*;
+
+    let (pem, fingerprint) = self_signed_ca();
+    let server = MockServer::start();
+    let ca = server.mock(|when, then| {
+        when.method(GET).path("/api/v1/pki/ca.crt");
+        then.status(200).body(&pem);
+    });
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {
+            "alice": {"server": "https://a.example.com", "email": "alice@e.com", "ca_pem": "PEM-A"},
+            "bob": {"server": base, "email": "bob@e.com", "ca_pem": "PEM-B"}
+        },
+        "default_profile": "alice"
+    });
+    env.seed(&config.to_string(), CREDENTIALS_JSON);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&[
+        "auth",
+        "ca",
+        "trust",
+        "--profile",
+        "alice",
+        "--server",
+        &base,
+        &tofu,
+    ]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    for part in ["--profile", "--server", "https://a.example.com", &base] {
+        assert!(stderr.contains(part), "missing {part}: {stderr}");
+    }
+    assert_eq!(ca.calls(), 0, "no CA fetch before the selector check");
+    assert_eq!(saved_config(&env), config);
+}
+
+/// Same rule for `ca forget`: neither server's trust may be cleared.
+#[test]
+fn ca_forget_disagreeing_selectors_fail_and_keep_the_store() {
+    let env = Env::new();
+    env.seed(&forget_config(), CREDENTIALS_JSON);
+    let before = saved_config(&env);
+    let out = env.run(&[
+        "auth",
+        "ca",
+        "forget",
+        "--profile",
+        "carol",
+        "--server",
+        "https://ctl.example.com",
+    ]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    for part in [
+        "--profile",
+        "--server",
+        "https://c.example.com",
+        "https://ctl.example.com",
+    ] {
+        assert!(stderr.contains(part), "missing {part}: {stderr}");
+    }
+    assert_eq!(saved_config(&env), before);
 }
 
 fn forget_config() -> String {

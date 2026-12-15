@@ -94,19 +94,24 @@ Changes to zeroconf settings require a controller restart to take effect.
 
 ## CLI Login Discovery
 
-`uptrakit auth login` (the CLI, not the agent/SSH-agent/MQTT services above) also uses zeroconf discovery, but
-only as a one-off browse at login time -- it does not persist a `discovery.json` cache. The CLI first looks for a
-server to offer at the `Server URL` prompt, and browses only when it has none:
+`uptrakit auth login` also uses zeroconf discovery, but only as a one-off browse
+at login time. This is the CLI, not the agent/SSH-agent/MQTT services above, and
+it does not persist a `discovery.json` cache. The CLI first looks for a server
+to offer at the `Server URL` prompt, and browses only when it has none:
 
 - `--server` given: discovery is skipped.
-- A profile is selected with `--profile <name>` and exists: the prompt offers that profile's server.
-- No `--profile`, and a default profile exists: the prompt offers the default profile's server.
-- No default profile, but the store holds exactly one entry (a profile or a pin-only CA entry): the prompt offers
-  that entry's server.
-- The store is empty, or holds more than one entry and none is the default: the CLI browses. An all-pin-only store
-  is treated like a bare login, so one pin-only entry is offered and several entries trigger discovery.
-- `--profile <name>` for a name that does not exist yet, in a store that already holds a full profile: no discovery.
-  The CLI asks for the `Server URL:` by hand, so a new profile name does not inherit another Controller's server.
+- A profile is selected with `--profile <name>` and exists: the prompt offers
+  that profile's server.
+- No `--profile`, and a default profile exists: the prompt offers the default
+  profile's server.
+- No default profile, but the store holds exactly one entry (a profile or a
+  pin-only CA entry): the prompt offers that entry's server.
+- The store is empty, or holds more than one entry and none is the default: the
+  CLI browses. An all-pin-only store is treated like a bare login, so one
+  pin-only entry is offered and several entries trigger discovery.
+- `--profile <name>` for a name that does not exist yet, in a store that already
+  holds a full profile: no discovery. The CLI asks for the `Server URL:` by
+  hand, so a new profile name does not inherit another Controller's server.
 
 When the CLI does browse:
 
@@ -122,17 +127,22 @@ When the CLI does browse:
 
 **Trust asymmetry.** Accepting a discovered controller and typing the same URL in by hand are not equivalent:
 
-- **Accept a discovered controller** -- the CLI automatically runs the interactive TOFU (trust-on-first-use)
-  ceremony: it fetches the controller's CA and cross-checks it against the mDNS-advertised fingerprint. Nothing is
-  saved at that point. The accepted CA pin is stored with the profile only after the login succeeds; if the login
-  fails or you abort, no profile or pin is stored. If the Controller had already granted the token, that token stays
-  live there. The CLI prints how to revoke it when a later step fails, but not when you abort or when the
-  connection drops while the CLI waits for the token: in that case, look for a leftover token with
-  `uptrakit auth token list` after the next login.
-- **Decline and type the URL manually** (even the exact same URL) -- no TOFU ceremony runs. The connection uses
-  the CA pin already stored for that server, if any, otherwise system trust roots, unless you pass `--tofu` on the
-  `login` command; without `--tofu` or `--insecure`, the CLI prints a hint about `--tofu` on this
-  path. The hint mentions only system trust roots, also when a stored pin applies.
+- **Accept a discovered controller** -- the CLI automatically runs the
+  interactive TOFU (trust-on-first-use) ceremony. It fetches the controller's CA
+  and cross-checks it against the mDNS-advertised fingerprint. Nothing is saved
+  at that point. The accepted CA pin is stored with the profile only after the
+  login succeeds. If the login fails or you abort, no profile or pin is stored.
+  If the Controller had already granted the token, that token stays live there.
+  The CLI prints how to revoke it when a later step fails. It does not when you
+  abort, or when the connection drops while the CLI waits for the token. In that
+  case, look for a leftover token with `uptrakit auth token list` after the next
+  login.
+- **Decline and type the URL manually** (even the exact same URL) -- no TOFU
+  ceremony runs unless you pass `--tofu` on the `login` command. The connection
+  uses the CA pin already stored for that server, if any, otherwise system trust
+  roots. Without `--tofu` or `--insecure`, the CLI prints a hint about `--tofu`
+  on this path. The hint mentions only system trust roots, also when a stored
+  pin applies.
 
 See [CLI Usage Guide](cli-usage.md#authentication) for the full flag reference and
 [Zero-Configuration Discovery Security: CLI Trust Flow](../security/zeroconf-discovery.md#cli-trust-flow) for the

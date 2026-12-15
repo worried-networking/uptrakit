@@ -153,7 +153,8 @@ pub async fn establish_ca_trust(
                 if !allow_rotation {
                     bail!(CliError::Other(format!(
                         "Controller CA has changed (stored: {stored_fp}, fetched: {fetched_fp}). \
-                         Run 'uptrakit auth ca trust --tofu={fetched_fp}' to update."
+                         Run 'uptrakit auth ca trust --server {server} --tofu={fetched_fp}' \
+                         to update."
                     )));
                 }
                 eprintln!(
@@ -420,8 +421,8 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                     ctx.profile.as_deref(),
                     ctx.origins,
                     ctx.format,
-                    &mut std::io::stdout().lock(),
-                    &mut std::io::stderr().lock(),
+                    &mut std::io::stdout(),
+                    &mut std::io::stderr(),
                 )
                 .await?;
             }
@@ -495,7 +496,8 @@ impl HumanOutput for AuthListOutput {
                 ProfileRowState::PinOnly => " (pin only)",
                 ProfileRowState::PinOnlyStrayCredential => " (pin only, stray credential)",
                 ProfileRowState::OrphanedCredential => " (orphaned credential)",
-                ProfileRowState::Ok | ProfileRowState::NoToken => "",
+                ProfileRowState::NoToken => " (no token)",
+                ProfileRowState::Ok => "",
             };
             out.push_str(&format!(
                 "{marker} {} {} {}{annotation}\n",
@@ -1414,9 +1416,10 @@ pub async fn status(
         match effective_pin.as_deref() {
             None => None,
             Some(pem) => Some(pem_fingerprint(pem).map_err(|e| {
-                e.attach(
-                    "stored CA PEM is unparseable; run 'uptrakit auth ca trust' to re-establish",
-                )
+                e.attach(format!(
+                    "stored CA PEM is unparseable; run 'uptrakit auth ca trust --server {server}' \
+                     to re-establish"
+                ))
             })?),
         }
     };
@@ -2582,7 +2585,13 @@ mod ca_trust_tests {
             msg.contains(&format!("stored: {old_fp}, fetched: {new_fp}")),
             "{msg}"
         );
-        assert!(msg.contains(&format!("--tofu={new_fp}")), "{msg}");
+        assert!(
+            msg.contains(&format!(
+                "Run 'uptrakit auth ca trust --server {} --tofu={new_fp}' to update.",
+                server.base_url()
+            )),
+            "{msg}"
+        );
     }
 
     #[tokio::test]
@@ -4368,7 +4377,7 @@ mod switch_and_list_tests {
         assert_eq!(
             text,
             "* alice https://a.example.com alice@e.com\n\
-             \x20 bob https://b.example.com bob@e.com\n\
+             \x20 bob https://b.example.com bob@e.com (no token)\n\
              \x20 ctl.example.com https://ctl.example.com - (pin only)\n\
              \x20 ghost - - (orphaned credential)\n\
              \x20 stray.example.com https://stray.example.com - (pin only, stray credential)\n"
@@ -4772,6 +4781,32 @@ mod remove_tests {
         let (config, _creds) = stores(&dirs).await;
         assert_eq!(config.profiles.len(), 1);
         assert!(config.profiles.contains_key(&name("bob")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pin_only_removal_also_deletes_its_stray_credential() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("ctl.example.com"), pin_only("https://ctl.example.com"));
+        config
+            .profiles
+            .insert(name("bob"), full("https://b.example.com", None));
+        config.default_profile = Some(name("bob"));
+        seed(&dirs, config, &["bob", "ctl.example.com"]).await;
+
+        let notices = remove(&dirs, name("ctl.example.com"))
+            .await
+            .expect("remove");
+        assert!(notices.is_empty());
+        let (config, creds) = stores(&dirs).await;
+        assert!(!config.profiles.contains_key(&name("ctl.example.com")));
+        assert!(
+            !creds.tokens.contains_key(&name("ctl.example.com")),
+            "the stray credential is a live token and must not stay behind as an orphan"
+        );
+        assert!(creds.tokens.contains_key(&name("bob")));
     }
 }
 

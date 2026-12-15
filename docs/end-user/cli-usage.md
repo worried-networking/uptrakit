@@ -32,9 +32,10 @@ rejects invalid values immediately with a descriptive error message.
 
 ## Environment Variables
 
-The CLI reads the following environment variables. For the same setting, a CLI flag takes precedence over its
-environment variable. A stored token is never combined with `--server` or `UPTRAKIT_SERVER`: see
-[Which profile a command uses](#which-profile-a-command-uses) for what happens when they meet.
+The CLI reads the following environment variables. For the same setting, a CLI
+flag takes precedence over its environment variable. A stored token is never
+combined with `--server` or `UPTRAKIT_SERVER`. [Which profile a command
+uses](#which-profile-a-command-uses) states what happens when they meet.
 
 | Variable           | Description                                                                                                                             |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,19 +44,23 @@ environment variable. A stored token is never combined with `--server` or `UPTRA
 | `UPTRAKIT_PROFILE` | Auth profile name (equivalent to `--profile`). `auth login` ignores it and prints a notice; pass `--profile` to choose a login target.  |
 | `UPTRAKIT_TIMEOUT` | API request timeout in seconds (equivalent to `--timeout`; default: 30). Useful for CI pipelines or long-running controller operations. |
 
-> **Breaking change: `UPTRAKIT_SERVER` in a shell profile.** Earlier versions let `--server` or `UPTRAKIT_SERVER`
-> replace the stored server while still sending the stored token. That combination is now an error for every
-> command that sends a token (see below). If your shell startup file exports `UPTRAKIT_SERVER` and you log in
-> with `auth login`, remove the export, or export `UPTRAKIT_TOKEN` as well to use a raw token.
+> **Breaking change: `UPTRAKIT_SERVER` in a shell profile.** Earlier versions
+> let `--server` or `UPTRAKIT_SERVER` replace the stored server while still
+> sending the stored token. That combination is now an error for every command
+> that sends a token (see below). This affects you when your shell startup file
+> exports `UPTRAKIT_SERVER` and you log in with `auth login`. Remove the export,
+> or export `UPTRAKIT_TOKEN` as well to use a raw token.
 
 ## Authentication
 
-> **Note:** `uptrakit-cli` authenticates with API tokens. For how API tokens are managed on the Controller, see
-> the [Profile and API Tokens](profile-tokens.md) page.
+> **Note:** `uptrakit-cli` authenticates with API tokens. For how API tokens are
+> managed on the Controller, see the [Profile and API Tokens](profile-tokens.md)
+> page.
 
-Before using most commands you must authenticate. The CLI uses a device authorization flow (RFC 8628): it
-prints a verification URL and code, opens the browser when it can, and polls the Controller until you approve
-the request.
+Before using most commands you must authenticate. The CLI uses a device
+authorization flow (RFC 8628). It prints a verification URL and code, and opens
+the browser when it can. Then it polls the Controller until you approve the
+request.
 
 ```sh
 # Log in via browser
@@ -72,46 +77,60 @@ uptrakit auth token revoke <TOKEN_ID>
 
 ### Auth profiles
 
-The CLI keeps any number of **auth profiles** at the same time. An auth profile binds a Controller URL, the
-login email, the CA pin for that Controller (see [TOFU and TLS Hardening](../security/tofu-tls.md#cli-ca-trust)),
-and an API token. One profile is the **default**. (An auth profile is unrelated to the user profile page in the
-web UI; see [Profile and API Tokens](profile-tokens.md).)
+The CLI keeps any number of **auth profiles** at the same time. An auth profile
+binds a Controller URL, the login email, the CA pin for that Controller, and an
+API token. [TOFU and TLS Hardening](../security/tofu-tls.md#cli-ca-trust)
+describes the CA pin. One profile is the **default**. An auth profile is
+unrelated to the user profile page in the web UI (see [Profile and API
+Tokens](profile-tokens.md)).
 
-Profile metadata is stored in `config.json` in the CLI config directory; tokens are stored separately in
-`credentials.json` in the CLI state directory (mode `0600`). The CLI does not read `UPTRAKIT_CONFIG_DIR` or
-`UPTRAKIT_STATE_DIR`; both files live in the platform default directories.
+Profile metadata is stored in `config.json` in the CLI config directory. Tokens
+are stored separately in `credentials.json` in the CLI state directory (mode
+`0600`). The CLI does not read `UPTRAKIT_CONFIG_DIR` or `UPTRAKIT_STATE_DIR`.
+Both files live in the platform default directories.
 
-**Naming.** A profile name is 1 to 128 characters with no whitespace, control characters, or Unicode format
-characters (such as a zero-width space). When you do not pass `--profile`, `auth login` names the profile
-`<email>@<host>`, with `:<port>` appended for a non-default port, for example `alice@example.com@uptrakit.example`
-or `alice@example.com@uptrakit.example:8443`. IPv6 hosts are bracketed and internationalized hostnames appear in
-punycode. Disallowed characters in the email are replaced with `_`, and a name that would exceed 128 characters
-is shortened and ends in a short hash.
+**Naming.** A profile name is 1 to 128 characters with no whitespace, control
+characters, or Unicode format characters (such as a zero-width space). When you
+do not pass `--profile`, `auth login` names the profile `<email>@<host>`. For a
+non-default port, `:<port>` is appended. Examples are
+`alice@example.com@uptrakit.example` and
+`alice@example.com@uptrakit.example:8443`. IPv6 hosts are bracketed and
+internationalized hostnames appear in punycode. Disallowed characters in the
+email are replaced with `_`. A name that would exceed 128 characters is
+shortened and ends in a short hash.
 
 **What `auth login` does with the target.**
 
-- Without `--profile`: if the identity you log in as already has a profile on that Controller, that profile is
-  refreshed in place (new token, same name). Otherwise a profile is created under the derived name. If the
-  derived name is already used by a different identity, login fails and asks for an explicit `--profile <name>`.
-- With `--profile <name>` naming a new profile: the profile is created under that name. The login fails if the
-  email is already stored under another profile name, also when that profile is for another Controller; in that
-  case, leave out `--profile` and use the derived name.
-- With `--profile <name>` naming an existing profile: the same identity on the same Controller is refreshed.
-  A different identity, or a different server given through `--server` or the prompt, fails without changing the
-  store; run `uptrakit auth remove <name>` first.
+- Without `--profile`, the CLI first looks for a profile of the same identity on
+  that Controller. If one exists, login refreshes it in place (new token, same
+  name). Otherwise login creates a profile under the derived name. If a
+  different identity already uses the derived name, login fails and asks for an
+  explicit `--profile <name>`.
+- With `--profile <name>` naming a new profile, login creates the profile under
+  that name. Login fails if the email is already stored under another profile
+  name, also when that profile is for another Controller. In that case, leave
+  out `--profile` and use the derived name.
+- With `--profile <name>` naming an existing profile, login refreshes the same
+  identity on the same Controller. A different identity, or a different server
+  given through `--server` or the prompt, fails without changing the store. Run
+  `uptrakit auth remove <name>` first.
 - A successful login makes the profile the default.
-- Nothing is written until the login succeeds. If reading the account or writing the store fails after the
-  Controller granted the token, the CLI prints a warning that names the token (`cli-<host>-<date>-<6 hex>`) and how
-  to revoke it. If you abort the login, or the connection drops while the CLI waits for the token, a token can also be left
-  on the Controller without a warning: after the next login, look for it with `uptrakit auth token list`.
+- Nothing is written until the login succeeds. After the Controller granted the
+  token, reading the account or writing the store can still fail. The CLI then
+  prints a warning that names the token (`cli-<host>-<date>-<6 hex>`) and how to
+  revoke it. A token can also be left on the Controller without a warning. This
+  happens if you abort the login, or if the connection drops while the CLI waits
+  for the token. After the next login, look for it with
+  `uptrakit auth token list`.
 
-> **Every login mints a new API token.** Logging in again, even to refresh an existing profile, creates a new
-> token on the Controller. The CLI replaces the stored token, but the previous token stays valid until you revoke
-> it with `uptrakit auth token revoke <TOKEN_ID>` (find the ID with `uptrakit auth token list`). `auth remove` does
-> not revoke tokens either.
+> **Every login mints a new API token.** Logging in again, even to refresh an
+> existing profile, creates a new token on the Controller. The CLI replaces the
+> stored token. The previous token stays valid until you revoke it with
+> `uptrakit auth token revoke <TOKEN_ID>`. Find the ID with
+> `uptrakit auth token list`. `auth remove` does not revoke tokens either.
 
-**Managing profiles.** These three commands only read or change the local store; they ignore `--server`,
-`--token`, and `--profile`.
+**Managing profiles.** These three commands only read or change the local store.
+They ignore `--server`, `--token`, and `--profile`.
 
 | Command                          | Effect                                                                                                                                                                                                                                                                       |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,22 +138,33 @@ is shortened and ends in a short hash.
 | `uptrakit auth switch <PROFILE>` | Makes `<PROFILE>` the default. Fails for an unknown name, a pin-only entry, or a token with no profile entry.                                                                                                                                                                |
 | `uptrakit auth remove <PROFILE>` | Deletes the profile and its stored token (local only). Removing the default profile fails while other full profiles exist: switch first. Removing the only full profile also clears the default.                                                                             |
 
-`auth list` annotates entries that are not ordinary profiles: `(pin only)` is an entry that holds only a CA pin, created
-by `auth ca trust` or kept by `auth remove`; `(pin only, stray credential)` is a pin-only entry that also has a
-token left over from an interrupted login; `(orphaned credential)` is a stored token with no profile. In the
-structured output these are the `state` values `pin_only`, `pin_only_stray_credential` and `orphaned_credential`;
-an ordinary profile is `ok`, and a profile with no stored token is `no_token`. Pin-only entries and orphaned
-credentials cannot be selected as a default; `auth remove <name>` deletes either.
+`auth list` annotates entries that are not ordinary profiles:
 
-If you remove the last profile for a Controller and that profile held a CA pin, the pin is kept as a pin-only entry
-instead of being lost; the CLI tells you its name and that `uptrakit auth ca forget --profile <name>` drops it.
+- `(pin only)` is an entry that holds only a CA pin. `auth ca trust` created it
+  or `auth remove` kept it. Its `state` value is `pin_only`.
+- `(pin only, stray credential)` is a pin-only entry that also has a token left
+  over from an interrupted login. Its `state` value is
+  `pin_only_stray_credential`.
+- `(no token)` is a profile with no stored token. Commands that use it fail
+  until you log in again. Its `state` value is `no_token`.
+- `(orphaned credential)` is a stored token with no profile. Its `state` value
+  is `orphaned_credential`.
+
+In the structured output, an ordinary profile has the `state` value `ok`.
+Pin-only entries and orphaned credentials cannot be selected as a default.
+`auth remove <name>` deletes either.
+
+If you remove the last profile for a Controller and that profile held a CA pin,
+the pin is kept as a pin-only entry. The CLI prints the name of that entry and
+the command `uptrakit auth ca forget --profile <name>`, which drops it.
 
 ### Which profile a command uses
 
-For a command that sends a token (everything except `auth login`, `auth switch`, `auth list`, `auth remove`, and
-the `auth ca` commands), the CLI resolves the server, token, and CA pin in this order. `UPTRAKIT_SERVER`,
-`UPTRAKIT_TOKEN`, and `UPTRAKIT_PROFILE` count the same as their flags, and the error message names which one it
-saw.
+Every command sends a token except `auth login`, `auth switch`, `auth list`,
+`auth remove`, and the `auth ca` commands. For a command that sends a token, the
+CLI resolves the server, token, and CA pin in this order. `UPTRAKIT_SERVER`,
+`UPTRAKIT_TOKEN`, and `UPTRAKIT_PROFILE` count the same as their flags. The
+error message names which one it saw.
 
 | `--token` | `--profile` | `--server` | Result                                                                                                                   |
 | --------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -146,41 +176,50 @@ saw.
 | not set   | not set     | not set    | Uses the default profile. Fails with `Not logged in` when none is set.                                                   |
 | not set   | not set     | set        | Error: `--server` cannot be combined with the default profile (when a default exists); drop `--server` or use `--token`. |
 
-A stored token is therefore never sent to a server other than the one it was issued for. To run one command against
-another Controller without touching the store, supply both `--server` and `--token` (or their environment
-variables). To run against another stored Controller, use `--profile <name>`.
+A stored token is therefore never sent to a server other than the one it was
+issued for. To run one command against another Controller without touching the
+store, supply both `--server` and `--token` (or their environment variables). To
+run against another stored Controller, use `--profile <name>`.
 
-`auth login` takes its target profile from the `--profile` flag only. `auth ca trust`, `auth ca status` and
-`auth ca forget` send no token, so `--server` selects the Controller they act on; see
-[TOFU and TLS Hardening](../security/tofu-tls.md#cli-ca-trust).
+`auth login` takes its target profile from the `--profile` flag only.
+`auth ca trust`, `auth ca status` and `auth ca forget` send no token, so
+`--server` selects the Controller they act on. See [TOFU and TLS
+Hardening](../security/tofu-tls.md#cli-ca-trust).
 
 ### Server URL rules (breaking change)
 
-Every Controller URL the CLI accepts, from `--server`, `UPTRAKIT_SERVER`, the login prompt, or discovery, must use
-`http` or `https`, include a host, and carry no query string or fragment. The CLI stores it in normalized form
+A Controller URL can come from `--server`, `UPTRAKIT_SERVER`, the login prompt,
+or discovery. Every Controller URL must use `http` or `https`, include a host,
+and carry no query string or fragment. The CLI stores it in normalized form
 (trailing slash removed, default port omitted).
 
-**Breaking change:** a URL that embeds Basic-auth credentials, such as `https://user:password@uptrakit.example/`,
-is now rejected. Earlier versions accepted it without validation and sent the credentials as HTTP Basic auth.
-Remove the credentials from the URL. The CLI cannot send Basic-auth credentials or a client certificate to a
-reverse proxy, so the proxy must let the CLI reach the Controller without them (for example, restrict access by network instead).
+**Breaking change:** a URL that embeds Basic-auth credentials, such as
+`https://user:password@uptrakit.example/`, is now rejected. Earlier versions
+accepted it without validation and sent the credentials as HTTP Basic auth.
+Remove the credentials from the URL. The CLI cannot send Basic-auth credentials
+or a client certificate to a reverse proxy. The proxy must let the CLI reach the
+Controller without them (for example, restrict access by network instead).
 
 ### Upgrading from a single-login CLI
 
-Earlier versions stored one server and one token. The new profile store does not migrate those values: the old
-`server`, `ca_pem`, and `token` fields are ignored, and the first command that needs authentication reports
-`Not logged in`. Run `uptrakit auth login` again. If the old setup pinned a private CA, see
-[the upgrade note](../security/tofu-tls.md#upgrading-from-a-single-ca-pin).
+Earlier versions stored one server and one token. The new profile store does not
+migrate those values. It ignores the old `server`, `ca_pem`, and `token` fields.
+The first command that needs authentication reports `Not logged in`. Run
+`uptrakit auth login` again. If the old setup pinned a private CA, see [the
+upgrade note](../security/tofu-tls.md#upgrading-from-a-single-ca-pin).
 
 ### `auth login` discovery and TOFU flags
 
-When `--server` is omitted, `uptrakit auth login` first looks for a server to offer at the `Server URL` prompt:
-the profile named by `--profile`, otherwise the default profile, otherwise the only stored entry. When none of
-those applies (an empty store, or several entries and no default), it browses the local network for an advertised
-controller (`_uptrakit._tcp.local.`) before falling back to a manual `Server URL:` prompt. A new `--profile` name in
-a store that already holds a full profile skips discovery and prompts for the URL. See
-[Zero-Configuration Discovery: CLI Login Discovery](zeroconf-discovery.md#cli-login-discovery) for the full
-discovery and selection flow.
+When `--server` is omitted, `uptrakit auth login` first looks for a server to
+offer at the `Server URL` prompt. It takes the profile named by `--profile`,
+otherwise the default profile, otherwise the only stored entry. None of those
+applies when the store is empty, or when it holds several entries and no
+default. The CLI then browses the local network for an advertised controller
+(`_uptrakit._tcp.local.`). If it finds none, it asks for the server URL by hand.
+A new `--profile` name in a store that already holds a full profile skips
+discovery and prompts for the URL. See [Zero-Configuration Discovery: CLI Login
+Discovery](zeroconf-discovery.md#cli-login-discovery) for the full discovery and
+selection flow.
 
 | Condition                                                           | Behavior                                                                                                               |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |

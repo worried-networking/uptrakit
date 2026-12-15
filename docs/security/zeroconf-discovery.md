@@ -108,46 +108,59 @@ CLI performs a one-off browse with no persisted discovery cache, and treats the 
   that fingerprint authoritative -- a mismatch against the mDNS-advertised value is logged as a warning, never a
   hard failure. A stale or forged TXT record therefore cannot be used to deny a login that is otherwise
   correctly pinned.
-- **Non-TTY logins with no server configured fail closed before browsing.** If stdin is not a terminal and
-  neither `--server` nor a stored profile whose server could be offered at the prompt is available, the CLI
-  refuses to start an mDNS browse at all --
-  including when `--insecure` is also passed. An unattended script can never silently accept whatever responds
-  on the LAN.
-- **The stored-CA rotation gate is not bypassed by discovery.** The CLI collects the CA pins of the stored
-  entries (full profiles and pin-only entries) whose server equals the discovered, normalized URL, and treats them
-  as the candidate pin: the pin of the profile being logged in under when it has one, otherwise the pin the
-  matching entries agree on. If a candidate pin exists and the server now presents a different CA, `auth login`
-  still hard-fails with the standard rotation error; a discovery-driven login carries no special permission to
-  overwrite stored trust. Before the login result is written, the CLI recomputes the candidate pin under the
-  store lock; if a concurrent `auth ca trust` or `auth ca forget` changed it, nothing is stored.
-- **A discovered URL passes the same structural gate as a typed one.** The TXT `url` property is adopted
-  verbatim by the zeroconf parser, and any responder on the LAN controls it, so the CLI does not use it as
-  received. `login()` runs it through `capture_server_url(&url, ServerUrlSource::Discovery)`, which requires an
-  `http` or `https` scheme and a host, rejects userinfo, a query string, and a fragment, and then normalizes the
-  URL (trailing slash removed, default port dropped). A discovered URL that fails the gate fails the login and
-  names discovery as the source. The normalized form is also what profile names, server matching, and CA pin
-  lookups use, so a Controller advertised as `https://host:443` and the same Controller typed as `https://host`
-  are one server.
+- **Non-TTY logins with no server configured fail closed before browsing.** The
+  rule applies when stdin is not a terminal, `--server` is not given, and no
+  stored profile offers a server for the prompt. The CLI then refuses to start
+  an mDNS browse at all, including when `--insecure` is also passed. An
+  unattended script can never silently accept whatever responds on the LAN.
+- **The stored-CA rotation gate is not bypassed by discovery.** The CLI collects
+  the CA pins of the stored entries (full profiles and pin-only entries) whose
+  server equals the discovered, normalized URL. The candidate pin is the pin of
+  the profile being logged in under when it has one, otherwise the pin the
+  matching entries agree on. If a candidate pin exists and the server now
+  presents a different CA, `auth login` still hard-fails with the standard
+  rotation error. A discovery-driven login carries no special permission to
+  overwrite stored trust. Before the login result is written, the CLI recomputes
+  the candidate pin under the store lock. If a concurrent `auth ca trust` or
+  `auth ca forget` changed it, nothing is stored.
+- **A discovered URL passes the same structural gate as a typed one.** The
+  zeroconf parser adopts the TXT `url` property verbatim, and any responder on
+  the LAN controls it. The CLI therefore does not use it as received. `login()`
+  runs it through `capture_server_url(&url, ServerUrlSource::Discovery)`. That
+  function requires an `http` or `https` scheme and a host, and rejects
+  userinfo, a query string, and a fragment. Then it normalizes the URL (trailing
+  slash removed, default port dropped). A discovered URL that fails the gate
+  fails the login and names discovery as the source. Profile names, server
+  matching, and CA pin lookups also use the normalized form. A Controller
+  advertised as `https://host:443` and the same Controller typed as
+  `https://host` are therefore one server.
 
 ### Interrupted logins and discovery re-entry
 
-A login writes nothing to the CLI store until it succeeds. The CA pin that the confirmation ceremony accepted, the
-profile, and the token are persisted together in one locked write after the Controller has granted the token and
-the CLI has read the account email. If the operator approves the CA prompt but closes the terminal before
-authorizing in the browser, or a step before the write fails, the store is exactly as it was: there is no half-pinned state
-for the next discovery to collide with. The write covers two files, credentials first, so a crash or a write error between
-the two files can leave the new token stored without the matching profile update (for a new profile, an orphaned
-credential). It never adds a pin or a profile. On the next run the CLI discovers again, and a different responder
-is judged against the pins that were stored before, not against anything the interrupted run established.
+A login writes nothing to the CLI store until it succeeds. The CLI persists the
+profile, the token, and the CA pin that the confirmation ceremony accepted
+together, in one locked write. That write happens after the Controller has
+granted the token and the CLI has read the account email. The operator can
+approve the CA prompt but close the terminal before authorizing in the browser,
+or a step before the write can fail. The store is then exactly as it was: there
+is no half-pinned state for the next discovery to collide with.
 
-If a stored pin for that server differs from the CA the responder presents, the rotation gate above bails with the
-standard "Controller CA has changed" error rather than silently re-pinning. To recover:
+The write covers two files, credentials first. A crash or a write error between
+the two files can leave the new token stored without the matching profile
+update. For a new profile, that token is an orphaned credential. Such a failure
+never adds a pin or a profile. On the next run the CLI discovers again. A
+different responder is judged against the pins that were stored before, not
+against anything the interrupted run established.
 
-- Run `uptrakit auth ca trust --tofu=<fingerprint>` -- the error message's own remediation, with
-  `--server <url>` added when the Controller is not the default profile's -- to explicitly accept the new CA for
-  every stored entry of that server, or
-- Run `uptrakit auth ca forget --server <url>` to clear the stored pins for that server and start over from an
-  unpinned state.
+A stored pin for that server can differ from the CA the responder presents. The
+rotation gate above then bails with the standard "Controller CA has changed"
+error rather than silently re-pinning. To recover, do one of these:
+
+- To accept the new CA for every stored entry of that server, run
+  `uptrakit auth ca trust --server <url> --tofu=<fingerprint>`. The error
+  message names this command with the URL and the fingerprint filled in.
+- To clear the stored pins for that server and start over from an unpinned
+  state, run `uptrakit auth ca forget --server <url>`.
 
 ## Recommendations for High-Security Environments
 

@@ -241,18 +241,25 @@ TLS certificate during bootstrap and on reconnects when no CA bundle has been pe
 _Avoid_: TOFU enabled (ambiguous — every mode is "enabled" in some sense).
 
 **CLI CA Trust**:
-The mechanism by which the `uptrakit` CLI establishes and persists trust in a Controller's
-self-managed CA certificate. The CLI fetches the CA from `GET /api/v1/pki/ca.crt`, verifies
-the SHA-256 fingerprint interactively or against a supplied value, and stores the PEM as the
-per-profile `ca_pem`, which then becomes the sole TLS trust anchor for connections made as that profile.
-`auth login` stores it on the profile it writes; `auth ca trust` stores it on every **auth profile** (full or
-pin-only) for that Controller.
-Deliberate first-contact entry points are three: `uptrakit auth login --tofu` (bootstrap),
-`uptrakit auth ca trust --server <url> --tofu[=<fingerprint>]` (also a bootstrap path: creates a
-pin-only entry), and a discovery-accepted `uptrakit auth login` that carries no flag (the
-interactive ceremony is implied). `uptrakit auth ca trust` is also the rotation tool and re-pins
-every profile on the Controller in one command; without `--tofu` it also sets the first pin of a stored
-profile that has none.
+The mechanism by which the `uptrakit` CLI establishes and persists trust in a
+Controller's self-managed CA certificate. The CLI fetches the CA from
+`GET /api/v1/pki/ca.crt` and verifies the SHA-256 fingerprint interactively or
+against a supplied value. It stores the PEM as the per-profile `ca_pem`. That
+PEM then becomes the sole TLS trust anchor for connections made as that profile.
+`auth login` stores it on the profile it writes. `auth ca trust` stores it on
+every **auth profile** (full or pin-only) for that Controller. There are three
+deliberate first-contact entry points:
+
+- `uptrakit auth login --tofu` (bootstrap).
+- `uptrakit auth ca trust --server <url> --tofu[=<fingerprint>]` (also a
+  bootstrap path: creates a pin-only entry).
+- A discovery-accepted `uptrakit auth login` that carries no flag (the
+  interactive ceremony is implied).
+
+`uptrakit auth ca trust` is also the rotation tool and re-pins every profile on
+the Controller in one command. Without `--tofu` it also sets the first pin of a
+stored profile that has none.
+
 _Avoid_: TOFU mode (reserved for Service bootstrap flags).
 
 **Trust Domain**:
@@ -391,12 +398,18 @@ variants: `InvalidField { field, message }`, `InvalidIdentifier`, `Contract`.
 - **"release"** — means "available version to upgrade to." For Docker containers this maps to
   an image tag; for GitHub-based items it maps to a GitHub release. The term is canonical
   regardless of the underlying mechanism.
-- **"profile"** — four distinct concepts exist: an **auth profile** (a named, locally stored CLI login that
-  binds a Controller URL, an email, a CA pin, and an API token; one is the default; see **CLI CA Trust**), a
-  **user profile** (a user's account page and API tokens in the web UI), a `ServiceProfile` (the kind of
-  Service derived from its capabilities, never persisted), and a **plugin config profile** (a named
-  credential/endpoint configuration of a Plugin). Always qualify. In CLI code and flags, `server` (`--server`,
-  `ProfileConfig.server`, "server URL") is the established name for the Controller's base URL; prose otherwise
+- **"profile"** — four distinct concepts exist. Always qualify.
+  - An **auth profile** is a named, locally stored CLI login that binds a
+    Controller URL, an email, a CA pin, and an API token. One is the default.
+    See **CLI CA Trust**.
+  - A **user profile** is a user's account page and API tokens in the web UI.
+  - A `ServiceProfile` is the kind of Service derived from its capabilities. It
+    is never persisted.
+  - A **plugin config profile** is a named credential/endpoint configuration of
+    a Plugin.
+
+  In CLI code and flags, `server` (`--server`, `ProfileConfig.server`, "server
+  URL") is the established name for the Controller's base URL. Prose otherwise
   says **Controller**.
 - **"scope"** — two distinct concepts exist: **Scope (OAuth)** (action class on the MCP Resource
   Server) and **Action** (a `resource:verb` catalog string). Always qualify when ambiguous; the

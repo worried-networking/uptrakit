@@ -94,20 +94,24 @@ scoped to Services (Agents, MQTT, etc.).
 
 ### Where the pin is stored
 
-The CA pin is stored **per auth profile**: each entry in the CLI's `config.json` has its own optional `ca_pem`
-(a PEM certificate; absent means system roots). An entry is either a full profile (it has an email and a token) or
-a **pin-only entry** (a server and a pin, no email, no token). When a pin applies, the connection trusts only that
-pin and no system roots. When none applies, it uses system roots. See [Auth profiles](../end-user/cli-usage.md#auth-profiles)
-for the profile model.
+The CA pin is stored **per auth profile**. Each entry in the CLI's `config.json`
+has its own optional `ca_pem` (a PEM certificate, absent for system roots). A
+full profile is an entry with an email and a token. A **pin-only entry** has a
+server and a pin, but no email and no token. When a pin applies, the connection
+trusts only that pin and no system roots. When none applies, it uses system
+roots. See [Auth profiles](../end-user/cli-usage.md#auth-profiles) for the
+profile model.
 
-When several entries name the same server, the CLI treats the pin as a property of the server:
+When several entries name the same server, the CLI treats the pin as a property
+of the server:
 
 - A command that runs as a profile uses that profile's own pin when it has one.
-- Otherwise the CLI looks at the pins of all entries for that server. If they all agree, that pin applies. If two
-  entries for one server hold different pins, the command fails and names the entries; run `auth ca trust` for
-  the server to give them all the same pin, or `auth remove` one of them.
-- `auth ca trust` and `auth ca forget` always act on every entry for the server, so they cannot create such a
-  disagreement.
+- Otherwise the CLI looks at the pins of all entries for that server. If they
+  all agree, that pin applies. If two entries for one server hold different
+  pins, the command fails and names the entries. To recover, run `auth ca trust`
+  for the server to give them all the same pin, or `auth remove` one of them.
+- `auth ca trust` and `auth ca forget` always act on every entry for the server,
+  so they cannot create such a disagreement.
 
 ### Commands
 
@@ -121,38 +125,53 @@ When several entries name the same server, the CLI treats the pin as a property 
 | `uptrakit auth ca status`                             | Show the stored CA fingerprint of each entry for the target server (or of every entry when there is no selector and no default profile)                     |
 | `uptrakit auth ca forget`                             | Remove stored trust for a server: clears the pin of full profiles, deletes pin-only entries; fails when no entry for the server holds trust; needs a target |
 
-The three `auth ca` commands send no token. They pick the server from `--server <url>`, or from `--profile <name>`
-(the server of that entry), or from the default profile. `--server` together with a `--profile` that names an entry
-on a different server is an error. `UPTRAKIT_PROFILE` naming a profile that does not exist is ignored with a notice
-when `--server` is given as a flag. Without `--tofu`, `auth ca trust` fails when no entry matches the server,
-so first contact with an unknown server must be requested deliberately with `--tofu`. When an entry matches, it
-pins that entry after confirmation, also if the entry had no pin before.
+The three `auth ca` commands send no token. They pick the server from
+`--server <url>`, or from `--profile <name>` (the server of that entry), or from
+the default profile. `--server` together with a `--profile` that names an entry
+on a different server is an error. `UPTRAKIT_PROFILE` naming a profile that does
+not exist is ignored with a notice when `--server` is given as a flag. Without
+`--tofu`, `auth ca trust` fails when no entry matches the server. First contact
+with an unknown server must be requested deliberately with `--tofu`. When an
+entry matches, the command pins that entry after confirmation, also if the entry
+had no pin before.
 
-`auth ca trust` and `auth ca forget` print their notices and their success line to stderr and leave stdout empty.
+`auth ca trust` and `auth ca forget` print their notices and their success line
+to stderr and leave stdout empty.
 
 ### First-contact entry points
 
-Trust on first use happens through three deliberate entry points. A bare `auth ca trust` (without `--tofu`) also sets
-the first pin of a stored profile that has none, after the same confirmation.
+Trust on first use happens through three deliberate entry points. A bare
+`auth ca trust` (without `--tofu`) also sets the first pin of a stored profile
+that has none, after the same confirmation.
 
-1. `uptrakit auth login --tofu` or `--tofu=<fp>`: the CLI fetches the Controller CA, verifies or confirms the
-   fingerprint, and stores the pin in the profile that the login writes.
-2. `uptrakit auth ca trust --server <url> --tofu` or `--tofu=<fp>`: creates a pin-only entry when no entry matches
-   `<url>`. A later `auth login` to that server inherits the pin; logging in under the pin-only entry's own name
+1. `uptrakit auth login --tofu` or `--tofu=<fp>`: the CLI fetches the Controller
+   CA, verifies or confirms the fingerprint, and stores the pin in the profile
+   that the login writes.
+2. `uptrakit auth ca trust --server <url> --tofu` or `--tofu=<fp>`: creates a
+   pin-only entry when no entry matches `<url>`. A later `auth login` to that
+   server inherits the pin. Logging in under the pin-only entry's own name
    (`--profile <name>`) upgrades that entry in place.
-3. `uptrakit auth login` with a Controller that you accepted from zeroconf discovery. The CLI runs the same
-   interactive ceremony as `--tofu` even though you passed no flag, unless `--insecure` is set. See
-   [Zero-Configuration Discovery Security](zeroconf-discovery.md#cli-trust-flow).
+3. `uptrakit auth login` with a Controller that you accepted from zeroconf
+   discovery. The CLI runs the same interactive ceremony as `--tofu` even though
+   you passed no flag, unless `--insecure` is set. See [Zero-Configuration
+   Discovery Security](zeroconf-discovery.md#cli-trust-flow).
 
-A bare `--tofu` (no fingerprint) asks for confirmation on a terminal and fails without one:
-`--tofu requires interactive confirmation when no fingerprint is provided`. Unattended hosts pass
-`--tofu=<fp>`. The CA is fetched and confirmed before anything is written; if you decline, the fingerprint does not
-match, or the fetch fails, nothing is stored.
+A bare `--tofu` (no fingerprint) asks for confirmation on a terminal and fails
+without one:
 
-`auth ca trust` remains the **rotation** tool. It is server-scoped: one command re-pins every entry for the
-Controller whose CA rotated, whatever their profile names. If a stored pin cannot be parsed, `auth ca trust`
-prints a warning and replaces it (the rotation check cannot compare against a broken pin), after the usual
-fingerprint check or confirmation.
+```text
+--tofu requires interactive confirmation when no fingerprint is provided
+```
+
+Unattended hosts pass `--tofu=<fp>`. The CA is fetched and confirmed before
+anything is written. If you decline, the fingerprint does not match, or the
+fetch fails, nothing is stored.
+
+`auth ca trust` remains the **rotation** tool. It is server-scoped: one command
+re-pins every entry for the Controller whose CA rotated, whatever their profile
+names. If a stored pin cannot be parsed, the rotation check cannot compare
+against it. `auth ca trust` then prints a warning and replaces the pin, after
+the usual fingerprint check or confirmation.
 
 ### Fingerprint format
 
@@ -176,20 +195,27 @@ uptrakit auth ca trust --server https://uptrakit.example.com --tofu=<fingerprint
 uptrakit auth ca forget
 ```
 
-`auth ca trust` without `--server` or `--profile` acts on the default profile's server. `auth ca forget` also
-needs a target (`--server`, `--profile`, or a default profile) and fails with
-`no stored profile for server '<url>' holds CA trust; there is nothing to forget` when none of that server's
-entries holds a pin or is a pin-only entry.
+`auth ca trust` without `--server` or `--profile` acts on the default profile's
+server. `auth ca forget` also needs a target (`--server`, `--profile`, or a
+default profile). When none of that server's entries holds a pin or is a
+pin-only entry, it fails with:
 
-`auth login --tofu` deliberately fails when a stored pin for the server differs from the fetched CA,
-even when an explicit fingerprint is supplied. Use `auth ca trust` for rotation.
+```text
+no stored profile for server '<url>' holds CA trust; there is nothing to forget
+```
+
+`auth login --tofu` deliberately fails when a stored pin for the server differs
+from the fetched CA, even when an explicit fingerprint is supplied. Use
+`auth ca trust` for rotation.
 
 ### Upgrading from a single CA pin
 
-Earlier versions kept one CA pin for the whole CLI. The per-profile store does not migrate it: the old
-`ca_pem` and `server` values in `config.json` are dropped, and so is the stored token. After the upgrade, a command
-that you give `--server` and `--token` fails TLS verification against a private-CA Controller, and any other
-command that sends a token reports `Not logged in`. Re-establish trust on purpose:
+Earlier versions kept one CA pin for the whole CLI. The per-profile store does
+not migrate it. The old `ca_pem` and `server` values in `config.json` are
+dropped, and so is the stored token. After the upgrade, a command that you give
+`--server` and `--token` fails TLS verification against a private-CA Controller.
+Any other command that sends a token reports `Not logged in`. Re-establish trust
+on purpose:
 
 ```sh
 # Interactive: log in again and confirm the fingerprint

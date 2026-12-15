@@ -58,36 +58,45 @@ If no controller is found within the timeout, the service exits with an error in
 `uptrakit auth login` (`crates/ui/cli/src/discovery.rs` + `crates/ui/cli/src/commands/auth.rs`) is a distinct
 discovery consumer with its own flow, not a reuse of `service-sdk::discovery`:
 
-1. `determine_login_seed()` (`crates/ui/cli/src/commands/auth.rs`) decides whether to discover at all. An
-   explicit `--server`/`UPTRAKIT_SERVER` skips it. Otherwise the `Server URL` prompt is seeded from the first of
-   these that applies, and a seed (`LoginSeed::Seeded`) short-circuits discovery:
-   1. the selected profile: the entry the `--profile` flag names (login reads the flag only and ignores
-      `UPTRAKIT_PROFILE`), else the default profile;
+1. `determine_login_seed()` (`crates/ui/cli/src/commands/auth.rs`) decides
+   whether to discover at all. An explicit `--server`/`UPTRAKIT_SERVER` skips
+   it. Otherwise the first of these that applies seeds the `Server URL` prompt,
+   and a seed (`LoginSeed::Seeded`) short-circuits discovery:
+   1. the selected profile: the entry the `--profile` flag names, else the
+      default profile. Login reads the flag only and ignores `UPTRAKIT_PROFILE`.
    2. the sole entry of the store, of either kind (a lone pin-only entry seeds).
 
-   Only `LoginSeed::NoSeedDiscover` leads the CLI to browse: an empty store, or more than one entry with no
-   default profile (`bare_login_seed`). One exception sits in front of the order: a `--profile` name that is not
-   stored, in a store that holds at least one full profile, yields `LoginSeed::NoSeedManual` -- a manual
-   `Server URL:` prompt with no discovery, so a new profile name cannot silently inherit another Controller's
-   server. When the store is empty or holds only pin-only entries, a new `--profile` name behaves like a bare
-   login.
+   Only `LoginSeed::NoSeedDiscover` leads the CLI to browse: an empty store, or
+   more than one entry with no default profile (`bare_login_seed`). One
+   exception sits in front of the order: a `--profile` name that is not stored,
+   in a store that holds at least one full profile. It yields
+   `LoginSeed::NoSeedManual` -- a manual `Server URL:` prompt with no discovery.
+   A new profile name therefore cannot silently inherit another Controller's
+   server. When the store is empty or holds only pin-only entries, a new
+   `--profile` name behaves like a bare login.
 
-2. `discover_server_interactive()` calls `uptrakit_zeroconf::browse_all(BROWSE_WINDOW, BROWSE_SETTLE)` with
-   `BROWSE_WINDOW = 10s` and `BROWSE_SETTLE = 2s` -- the shared adaptive-settle collector, not the services'
-   first-match `browse_first()`. A browse failure (no multicast, sandboxed socket) is swallowed and falls back
+2. `discover_server_interactive()` calls
+   `uptrakit_zeroconf::browse_all(BROWSE_WINDOW, BROWSE_SETTLE)` with
+   `BROWSE_WINDOW = 10s` and `BROWSE_SETTLE = 2s`. This is the shared
+   adaptive-settle collector, not the services' first-match `browse_first()`. A
+   browse failure (no multicast, sandboxed socket) is swallowed and falls back
    to manual entry rather than aborting login.
-3. Zero, one, or multiple results drive the interactive prompt (single-hit confirm, multi-hit numbered menu,
-   `parse_selection()` for input validation).
-4. The accepted URL passes `capture_server_url(&url, ServerUrlSource::Discovery)` like every other server
-   source.
-5. If the operator accepted a discovered controller, `login()` synthesizes an implicit TOFU ceremony
-   (`effective_tofu = Some(String::new())`) unless `--insecure` was passed or `--tofu` was already given
-   explicitly. Nothing is persisted at this point: the pin returned by `establish_ca_trust()` and the profile are
-   written together only after the token grant (see the CLI Trust Flow).
-6. Before `establish_ca_trust()` runs, `cross_check_advertised()` compares the mDNS-advertised `ca_fp` against
-   the fingerprint of the CA actually fetched from `/api/v1/pki/ca.crt` -- see
-   [Zero-Configuration Discovery Security: CLI Trust Flow](../security/zeroconf-discovery.md#cli-trust-flow) for
-   the semantics of that cross-check.
+3. Zero, one, or multiple results drive the interactive prompt (single-hit
+   confirm, multi-hit numbered menu, `parse_selection()` for input validation).
+4. The accepted URL passes
+   `capture_server_url(&url, ServerUrlSource::Discovery)` like every other
+   server source.
+5. If the operator accepted a discovered controller, `login()` synthesizes an
+   implicit TOFU ceremony (`effective_tofu = Some(String::new())`). It does not
+   when `--insecure` was passed or `--tofu` was already given explicitly.
+   Nothing is persisted at this point. The pin returned by
+   `establish_ca_trust()` and the profile are written together only after the
+   token grant (see the CLI Trust Flow).
+6. Before `establish_ca_trust()` runs, `cross_check_advertised()` compares the
+   mDNS-advertised `ca_fp` against the fingerprint of the CA actually fetched
+   from `/api/v1/pki/ca.crt`. See [Zero-Configuration Discovery Security: CLI
+   Trust Flow](../security/zeroconf-discovery.md#cli-trust-flow) for the
+   semantics of that cross-check.
 
 No cache is written or read: every login without a resolved server re-browses from scratch.
 

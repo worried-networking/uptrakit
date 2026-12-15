@@ -2437,6 +2437,51 @@ mod tests {
         assert_eq!(survivor.server, server);
     }
 
+    /// Runs the real mutation and fails only its credentials write: a directory
+    /// sits at the temp path of the atomic `credentials.json` replacement.
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_failed_credentials_write_leaves_orphan_under_old_key() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let name: ProfileName = "victim".parse().expect("valid name");
+        let server = "https://victim.example.com";
+        let mut config = Config::default();
+        config.profiles.insert(
+            name.clone(),
+            ProfileConfig::new(
+                server.to_string(),
+                Some("victim@example.com".to_string()),
+                Some("pem-data".to_string()),
+            ),
+        );
+        let mut credentials = Credentials::default();
+        credentials
+            .tokens
+            .insert(name.clone(), cred("victim-token"));
+        save_config(&dirs, &config).await.expect("save config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+        let blocker = dirs
+            .state_path(".credentials.json.tmp")
+            .expect("state path");
+        std::fs::create_dir(&blocker).expect("block the credentials write");
+
+        remove_profile(&dirs, name.clone())
+            .await
+            .expect_err("the blocked credentials write must fail the removal");
+
+        let (config, credentials) = read_store_unlocked(&dirs).expect("read after failure");
+        let rows = classify_rows(&config, &credentials);
+        let survivor: ProfileName = "victim.example.com".parse().expect("valid name");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(
+            rows.get(&name),
+            Some(&ProfileRowState::OrphanedCredential),
+            "config.json is written first, so the residue is the old key's credential"
+        );
+        assert_eq!(rows.get(&survivor), Some(&ProfileRowState::PinOnly));
+    }
+
     #[tokio::test]
     async fn degradation_order_crash_surfaces_orphan_under_old_key() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
