@@ -413,7 +413,16 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                 ca_trust(&ctx.dirs, ctx.server.as_deref(), ctx.origins, tofu).await?;
             }
             CaCommands::Status => {
-                ca_status(&ctx.dirs).await?;
+                run_ca_status(
+                    &ctx.dirs,
+                    ctx.server.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
+                    ctx.format,
+                    &mut std::io::stdout().lock(),
+                    &mut std::io::stderr().lock(),
+                )
+                .await?;
             }
             CaCommands::Forget => {
                 ca_forget(&ctx.dirs).await?;
@@ -1576,17 +1585,220 @@ pub async fn ca_trust(
     Ok(())
 }
 
-/// `auth ca status` — print stored CA fingerprint or "system roots".
-pub async fn ca_status(dirs: &AppDirs) -> Result<()> {
-    let config = load_config(dirs).await?;
-    let (_stored_server, ca_pem) = crate::client::default_profile_server_and_ca(&config);
-    match &ca_pem {
-        None => println!("CA trust:    system roots"),
-        Some(pem) => {
-            let fp = pem_fingerprint(pem)?;
-            println!("CA trust:    {fp}");
+/// Server-scoped target of the CA verbs.
+#[derive(Debug)]
+pub(crate) struct CaTarget {
+    /// Normalized target server; `None` when no selector is given and no
+    /// default profile exists.
+    pub server: Option<String>,
+    /// Notice lines for stderr (the Server-wins ignored-env notice).
+    pub notices: Vec<String>,
+}
+
+/// Resolve the server the CA verbs act on from `--server` / `--profile` /
+/// the default profile. Pure: callers pass the `Config` they loaded. These
+/// verbs send no token, so `--server` is always a selector here.
+pub(crate) fn resolve_ca_target(
+    config: &Config,
+    server_raw: Option<&str>,
+    profile_raw: Option<&str>,
+    origins: GlobalOrigins,
+) -> Result<CaTarget> {
+    let mut notices = Vec::new();
+
+    let server_sel = match server_raw {
+        Some(raw) => {
+            let source = if origins.server == ArgOrigin::Env {
+                ServerUrlSource::Env
+            } else {
+                ServerUrlSource::Flag
+            };
+            Some(
+                capture_server_url(raw, source)
+                    .map_err(|e| report!(CliError::Other(e.to_string())))?,
+            )
+        }
+        None => None,
+    };
+
+    let mut profile_sel: Option<(String, String)> = None;
+    if let Some(raw) = profile_raw
+        && origins.profile != ArgOrigin::Absent
+    {
+        if let Some((key, entry)) = config.profiles.iter().find(|(k, _)| k.as_str() == raw) {
+            profile_sel = Some((key.as_str().to_string(), entry.server.clone()));
+        } else if origins.profile == ArgOrigin::Env
+            && origins.server == ArgOrigin::Flag
+            && let Some(server) = &server_sel
+        {
+            // Server-wins: an unknown env-sourced profile name yields to an
+            // explicit --server flag (even a malformed env value).
+            notices.push(format!(
+                "Notice: ignoring UPTRAKIT_PROFILE={raw}: no stored profile has that name; \
+                 using the --server target {server}."
+            ));
+        } else if let Some(name) = parse_profile_selection(Some(raw), origins.profile)
+            .map_err(|e| report!(CliError::Other(e.to_string())))?
+        {
+            return Err(crate::store::unknown_profile_error(config, &name));
         }
     }
+
+    let server = match (profile_sel, server_sel) {
+        (Some((name, profile_server)), Some(server)) => {
+            if profile_server != server {
+                let profile_source =
+                    crate::client::origin_label(origins.profile, "--profile", "UPTRAKIT_PROFILE");
+                let server_source =
+                    crate::client::origin_label(origins.server, "--server", "UPTRAKIT_SERVER");
+                bail!(CliError::Other(format!(
+                    "{profile_source} selects profile '{name}' on server '{profile_server}', \
+                     but {server_source} selects server '{server}'; drop one selector or make \
+                     both name the same server"
+                )));
+            }
+            Some(server)
+        }
+        (Some((_, profile_server)), None) => Some(profile_server),
+        (None, Some(server)) => Some(server),
+        (None, None) => config
+            .default_profile
+            .as_ref()
+            .and_then(|name| config.profiles.get(name))
+            .map(|p| p.server.clone()),
+    };
+
+    Ok(CaTarget { server, notices })
+}
+
+/// Shared-locked load plus [`resolve_ca_target`]; used by `ca status`,
+/// `ca trust`, and `ca forget`.
+pub(crate) async fn load_ca_target(
+    dirs: &AppDirs,
+    server_raw: Option<&str>,
+    profile_raw: Option<&str>,
+    origins: GlobalOrigins,
+) -> Result<(Config, CaTarget)> {
+    let config = load_config(dirs).await?;
+    let target = resolve_ca_target(&config, server_raw, profile_raw, origins)?;
+    Ok((config, target))
+}
+
+/// Pin state of one profile in `auth ca status`.
+#[non_exhaustive]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaPinState {
+    /// The profile pins a controller CA.
+    Pinned,
+    /// The profile pins nothing; system roots are used.
+    SystemRoots,
+}
+
+/// One `auth ca status` row.
+#[derive(Debug, Serialize)]
+pub struct CaStatusRow {
+    /// Profile key (full or pin-only).
+    pub name: ProfileName,
+    /// Stored server of the profile.
+    pub server: String,
+    /// Whether the profile pins a CA.
+    pub state: CaPinState,
+    /// SHA-256 fingerprint of the pinned CA; absent for system roots.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+}
+
+/// `auth ca status` output. Serializes as the bare row array; `target` is
+/// for the human rendering only.
+#[derive(Debug)]
+pub struct CaStatusOutput {
+    /// Rows in profile-key order.
+    pub rows: Vec<CaStatusRow>,
+    /// Resolved target server, if any.
+    pub target: Option<String>,
+}
+
+impl Serialize for CaStatusOutput {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.rows.serialize(serializer)
+    }
+}
+
+impl HumanOutput for CaStatusOutput {
+    fn to_human_string(&self) -> String {
+        if self.rows.is_empty() {
+            return match &self.target {
+                Some(server) => format!(
+                    "No stored profile matches {server}; connections to it use system roots.\n"
+                ),
+                None => "CA trust:    system roots\n".to_string(),
+            };
+        }
+        let mut out = String::new();
+        for row in &self.rows {
+            out.push_str(&format!(
+                "{}  {}  {}\n",
+                row.name,
+                row.server,
+                row.fingerprint.as_deref().unwrap_or("system roots"),
+            ));
+        }
+        out
+    }
+}
+
+/// Rows of `auth ca status` for `target`: every profile on that server, or
+/// every profile when `target` is `None`. Divergent pins are reported per
+/// row, never as an error.
+pub(crate) fn ca_status_rows(config: &Config, target: Option<&str>) -> Result<CaStatusOutput> {
+    let mut rows = Vec::new();
+    for (name, entry) in &config.profiles {
+        if let Some(server) = target
+            && entry.server != server
+        {
+            continue;
+        }
+        let (state, fingerprint) = match &entry.ca_pem {
+            None => (CaPinState::SystemRoots, None),
+            Some(pem) => (
+                CaPinState::Pinned,
+                Some(pem_fingerprint(pem).attach(format!(
+                    "stored CA PEM for profile '{name}' is unparseable; run 'uptrakit auth ca trust' to re-establish"
+                ))?),
+            ),
+        };
+        rows.push(CaStatusRow {
+            name: name.clone(),
+            server: entry.server.clone(),
+            state,
+            fingerprint,
+        });
+    }
+    Ok(CaStatusOutput {
+        rows,
+        target: target.map(str::to_string),
+    })
+}
+
+/// Full `auth ca status` run: load the target, write its notices to `err`
+/// at once, then write the report to `out`.
+pub async fn run_ca_status<O: std::io::Write, E: std::io::Write>(
+    dirs: &AppDirs,
+    server_raw: Option<&str>,
+    profile_raw: Option<&str>,
+    origins: GlobalOrigins,
+    format: crate::output::OutputFormat,
+    out: &mut O,
+    err: &mut E,
+) -> Result<()> {
+    let (config, target) = load_ca_target(dirs, server_raw, profile_raw, origins).await?;
+    crate::output::emit_notices(&target.notices, err)?;
+    let output = ca_status_rows(&config, target.server.as_deref())?;
+    crate::output::write_output(format, &output, out)?;
     Ok(())
 }
 
@@ -4366,5 +4578,522 @@ mod remove_tests {
         let (config, _creds) = stores(&dirs).await;
         assert_eq!(config.profiles.len(), 1);
         assert!(config.profiles.contains_key(&name("bob")));
+    }
+}
+
+#[cfg(test)]
+mod ca_status_tests {
+    use super::*;
+    use crate::output::OutputFormat;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn pem() -> String {
+        let key_pair =
+            rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("key pair");
+        rcgen::CertificateParams::default()
+            .self_signed(&key_pair)
+            .expect("self-signed cert")
+            .pem()
+    }
+
+    fn origins(server: ArgOrigin, profile: ArgOrigin) -> GlobalOrigins {
+        GlobalOrigins {
+            server,
+            token: ArgOrigin::Absent,
+            profile,
+        }
+    }
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid name")
+    }
+
+    const A: &str = "https://a.example.com";
+    const B: &str = "https://b.example.com";
+
+    /// alice (full, A), bob (full, B), carol (pin-only, A, no pin); default alice.
+    fn config() -> Config {
+        let mut c = Config::default();
+        c.profiles.insert(
+            name("alice"),
+            ProfileConfig::new(A.into(), Some("a@e.com".into()), None),
+        );
+        c.profiles.insert(
+            name("bob"),
+            ProfileConfig::new(B.into(), Some("b@e.com".into()), None),
+        );
+        c.profiles
+            .insert(name("carol"), ProfileConfig::new(A.into(), None, None));
+        c.default_profile = Some(name("alice"));
+        c
+    }
+
+    fn target(
+        c: &Config,
+        server: Option<&str>,
+        profile: Option<&str>,
+        o: GlobalOrigins,
+    ) -> Result<CaTarget> {
+        resolve_ca_target(c, server, profile, o)
+    }
+
+    #[test]
+    fn target_no_selector_uses_default_profile_server() {
+        let t = target(
+            &config(),
+            None,
+            None,
+            origins(ArgOrigin::Absent, ArgOrigin::Absent),
+        )
+        .expect("ok");
+        assert_eq!(t.server.as_deref(), Some(A));
+        assert!(t.notices.is_empty());
+    }
+
+    #[test]
+    fn target_none_without_default_or_with_dangling_default() {
+        let o = origins(ArgOrigin::Absent, ArgOrigin::Absent);
+        let mut c = config();
+        c.default_profile = None;
+        assert_eq!(target(&c, None, None, o).expect("ok").server, None);
+        c.default_profile = Some(name("ghost"));
+        assert_eq!(target(&c, None, None, o).expect("ok").server, None);
+    }
+
+    #[test]
+    fn target_profile_selects_full_and_pin_only_entries() {
+        let flag = origins(ArgOrigin::Absent, ArgOrigin::Flag);
+        let t = target(&config(), None, Some("bob"), flag).expect("full");
+        assert_eq!(t.server.as_deref(), Some(B));
+        let mut c = config();
+        c.profiles.insert(
+            name("pinned"),
+            ProfileConfig::new(B.into(), None, Some("x".into())),
+        );
+        let t = target(&c, None, Some("pinned"), flag).expect("pin-only");
+        assert_eq!(t.server.as_deref(), Some(B));
+    }
+
+    #[test]
+    fn target_server_alone_ignores_default_profile() {
+        let t = target(
+            &config(),
+            Some(B),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+        )
+        .expect("ok");
+        assert_eq!(t.server.as_deref(), Some(B));
+    }
+
+    #[test]
+    fn target_invalid_server_fails_naming_its_source() {
+        for (so, expect_env) in [(ArgOrigin::Env, true), (ArgOrigin::Flag, false)] {
+            let err = target(
+                &config(),
+                Some("not a url"),
+                None,
+                origins(so, ArgOrigin::Absent),
+            )
+            .expect_err("invalid");
+            let msg = err.current_context().to_string();
+            assert_eq!(msg.contains("environment-variable"), expect_env, "{msg}");
+        }
+    }
+
+    #[test]
+    fn unknown_profile_flag_fails_with_or_without_server() {
+        for (server, so) in [(None, ArgOrigin::Absent), (Some(A), ArgOrigin::Flag)] {
+            let err = target(&config(), server, Some("ci"), origins(so, ArgOrigin::Flag))
+                .expect_err("unknown");
+            assert!(matches!(
+                err.current_context(),
+                CliError::UnknownProfile { name, known }
+                    if name == "ci" && known == "alice, bob, carol"
+            ));
+        }
+    }
+
+    #[test]
+    fn server_wins_ignores_unknown_env_profile_with_notice() {
+        let t = target(
+            &config(),
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+        )
+        .expect("ok");
+        assert_eq!(t.server.as_deref(), Some(A));
+        assert_eq!(
+            t.notices,
+            vec![
+                "Notice: ignoring UPTRAKIT_PROFILE=ci: no stored profile has that name; using the --server target https://a.example.com."
+                    .to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn server_wins_also_ignores_malformed_env_profile() {
+        let t = target(
+            &config(),
+            Some(A),
+            Some("bad name!"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+        )
+        .expect("ok");
+        assert_eq!(t.server.as_deref(), Some(A));
+        assert!(t.notices[0].contains("UPTRAKIT_PROFILE=bad name!"));
+    }
+
+    #[test]
+    fn unknown_env_profile_fails_unless_server_is_a_flag() {
+        for so in [ArgOrigin::Env, ArgOrigin::Absent] {
+            let server = (so == ArgOrigin::Env).then_some(A);
+            let err = target(&config(), server, Some("ci"), origins(so, ArgOrigin::Env))
+                .expect_err("unknown");
+            assert!(matches!(
+                err.current_context(),
+                CliError::UnknownProfile { name, .. } if name == "ci"
+            ));
+        }
+    }
+
+    #[test]
+    fn malformed_env_profile_without_server_flag_fails_naming_source() {
+        let err = target(
+            &config(),
+            None,
+            Some("bad name!"),
+            origins(ArgOrigin::Absent, ArgOrigin::Env),
+        )
+        .expect_err("malformed");
+        assert!(format!("{err}").contains("UPTRAKIT_PROFILE"), "{err}");
+    }
+
+    #[test]
+    fn matching_env_profile_keeps_selector_force_with_server_flag() {
+        let err = target(
+            &config(),
+            Some(B),
+            Some("alice"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+        )
+        .expect_err("disagree");
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("UPTRAKIT_PROFILE") && msg.contains("--server"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn disagreeing_selectors_abort_for_all_origin_combinations() {
+        for (po, pl) in [
+            (ArgOrigin::Flag, "--profile"),
+            (ArgOrigin::Env, "UPTRAKIT_PROFILE"),
+        ] {
+            for (so, sl) in [
+                (ArgOrigin::Flag, "--server"),
+                (ArgOrigin::Env, "UPTRAKIT_SERVER"),
+            ] {
+                let err = target(&config(), Some(B), Some("alice"), origins(so, po))
+                    .expect_err("disagree");
+                assert_eq!(
+                    err.current_context().to_string(),
+                    format!(
+                        "{pl} selects profile 'alice' on server '{A}', but {sl} selects server '{B}'; drop one selector or make both name the same server"
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn agreeing_selectors_proceed_for_all_origin_combinations() {
+        for po in [ArgOrigin::Flag, ArgOrigin::Env] {
+            for so in [ArgOrigin::Flag, ArgOrigin::Env] {
+                let t = target(&config(), Some(A), Some("alice"), origins(so, po)).expect("ok");
+                assert_eq!(t.server.as_deref(), Some(A));
+                assert!(t.notices.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn rows_filter_by_server_and_report_each_pin() {
+        let (p1, p2) = (pem(), pem());
+        let mut c = config();
+        c.profiles.get_mut(&name("alice")).expect("alice").ca_pem = Some(p1.clone());
+        c.profiles.get_mut(&name("bob")).expect("bob").ca_pem = Some(p2.clone());
+        // carol shares A with alice but has no pin.
+        let out = ca_status_rows(&c, Some(A)).expect("rows");
+        let names: Vec<&str> = out.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["alice", "carol"]);
+        assert_eq!(
+            out.rows[0].fingerprint,
+            Some(pem_fingerprint(&p1).expect("fp"))
+        );
+        assert!(matches!(out.rows[0].state, CaPinState::Pinned));
+        assert!(matches!(out.rows[1].state, CaPinState::SystemRoots));
+        assert_eq!(out.rows[1].fingerprint, None);
+        // no target lists everything
+        let all = ca_status_rows(&c, None).expect("rows");
+        assert_eq!(all.rows.len(), 3);
+        assert_eq!(
+            all.rows[1].fingerprint,
+            Some(pem_fingerprint(&p2).expect("fp"))
+        );
+    }
+
+    #[test]
+    fn rows_unparseable_pin_fails_with_remediation() {
+        let mut c = config();
+        c.profiles.get_mut(&name("alice")).expect("alice").ca_pem = Some("garbage".into());
+        let err = ca_status_rows(&c, Some(A)).expect_err("bad pin");
+        let dbg = format!("{err:?}");
+        assert!(
+            dbg.contains("stored CA PEM for profile 'alice' is unparseable; run 'uptrakit auth ca trust' to re-establish"),
+            "{dbg}"
+        );
+    }
+
+    #[test]
+    fn human_rendering_rows_no_match_and_empty_store() {
+        let p = pem();
+        let mut c = config();
+        c.profiles.get_mut(&name("alice")).expect("alice").ca_pem = Some(p.clone());
+        let fp = pem_fingerprint(&p).expect("fp");
+        let out = ca_status_rows(&c, Some(A)).expect("rows");
+        assert_eq!(
+            out.to_human_string(),
+            format!("alice  {A}  {fp}\ncarol  {A}  system roots\n")
+        );
+        let none = ca_status_rows(&c, Some("https://z.example.com")).expect("rows");
+        assert_eq!(
+            none.to_human_string(),
+            "No stored profile matches https://z.example.com; connections to it use system roots.\n"
+        );
+        let empty = ca_status_rows(&Config::default(), None).expect("rows");
+        assert_eq!(empty.to_human_string(), "CA trust:    system roots\n");
+    }
+
+    #[test]
+    fn structured_rows_shape_and_empty_array() {
+        let p = pem();
+        let mut c = config();
+        c.profiles.get_mut(&name("alice")).expect("alice").ca_pem = Some(p.clone());
+        let fp = pem_fingerprint(&p).expect("fp");
+        let out = ca_status_rows(&c, Some(A)).expect("rows");
+        assert_eq!(
+            serde_json::to_value(&out).expect("json"),
+            serde_json::json!([
+                {"name": "alice", "server": A, "state": "pinned", "fingerprint": fp},
+                {"name": "carol", "server": A, "state": "system_roots"},
+            ])
+        );
+        for o in [
+            ca_status_rows(&c, Some("https://z.example.com")).expect("rows"),
+            ca_status_rows(&Config::default(), None).expect("rows"),
+        ] {
+            assert_eq!(serde_json::to_string(&o).expect("json"), "[]");
+        }
+    }
+
+    async fn run(
+        dirs: &AppDirs,
+        server: Option<&str>,
+        profile: Option<&str>,
+        o: GlobalOrigins,
+        format: OutputFormat,
+    ) -> (Result<()>, Vec<u8>, Vec<u8>) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let r = run_ca_status(dirs, server, profile, o, format, &mut out, &mut err).await;
+        (r, out, err)
+    }
+
+    async fn seed(dirs: &AppDirs, c: &Config) {
+        save_config(dirs, c).await.expect("save");
+    }
+
+    fn alice_only() -> Config {
+        let mut c = Config::default();
+        c.profiles.insert(
+            name("alice"),
+            ProfileConfig::new(A.into(), Some("a@e.com".into()), None),
+        );
+        c
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_server_wins_flag_proceeds_and_env_server_fails() {
+        let (_c, _s, dirs) = temp_dirs();
+        seed(&dirs, &alice_only()).await;
+        let (r, out, err) = run(
+            &dirs,
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+            OutputFormat::Json,
+        )
+        .await;
+        r.expect("run 1 ok");
+        let rows: serde_json::Value = serde_json::from_slice(&out).expect("stdout is exactly JSON");
+        assert_eq!(rows[0]["name"], "alice");
+        assert_eq!(rows.as_array().expect("array").len(), 1);
+        let err = String::from_utf8(err).expect("utf8");
+        assert!(err.contains("UPTRAKIT_PROFILE=ci"), "{err}");
+        assert!(err.ends_with('\n'));
+
+        let (r, out, err) = run(
+            &dirs,
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Env, ArgOrigin::Env),
+            OutputFormat::Human,
+        )
+        .await;
+        let e = r.expect_err("run 2 fails");
+        assert!(matches!(
+            e.current_context(),
+            CliError::UnknownProfile { name, known } if name == "ci" && known == "alice"
+        ));
+        assert!(out.is_empty() && err.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_unknown_profile_flag_with_server_prints_no_rows() {
+        let (_c, _s, dirs) = temp_dirs();
+        seed(&dirs, &alice_only()).await;
+        let (r, out, _err) = run(
+            &dirs,
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Flag),
+            OutputFormat::Human,
+        )
+        .await;
+        let e = r.expect_err("fails");
+        assert!(matches!(
+            e.current_context(),
+            CliError::UnknownProfile { name, known } if name == "ci" && known == "alice"
+        ));
+        assert!(out.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_disagreeing_selectors_fail_and_agreeing_report() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut c = alice_only();
+        c.profiles
+            .insert(name("bob"), ProfileConfig::new(B.into(), None, None));
+        seed(&dirs, &c).await;
+        let o = origins(ArgOrigin::Flag, ArgOrigin::Flag);
+        let (r, out, _) = run(&dirs, Some(B), Some("alice"), o, OutputFormat::Human).await;
+        let msg = format!("{}", r.expect_err("disagree"));
+        for needle in ["--profile", "--server", A, B] {
+            assert!(msg.contains(needle), "{msg}");
+        }
+        assert!(out.is_empty());
+        let (r, out, _) = run(&dirs, Some(A), Some("alice"), o, OutputFormat::Human).await;
+        r.expect("agree");
+        assert_eq!(
+            String::from_utf8(out).expect("utf8"),
+            format!("alice  {A}  system roots\n")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_divergent_pins_reported_per_profile_as_json() {
+        let (_c, _s, dirs) = temp_dirs();
+        let (p1, p2) = (pem(), pem());
+        let mut c = Config::default();
+        c.profiles.insert(
+            name("alice"),
+            ProfileConfig::new(A.into(), Some("a@e.com".into()), Some(p1.clone())),
+        );
+        c.profiles.insert(
+            name("bob"),
+            ProfileConfig::new(A.into(), Some("b@e.com".into()), Some(p2.clone())),
+        );
+        seed(&dirs, &c).await;
+        let (r, out, _) = run(
+            &dirs,
+            Some(A),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            OutputFormat::Json,
+        )
+        .await;
+        r.expect("ok");
+        let (f1, f2) = (
+            pem_fingerprint(&p1).expect("fp"),
+            pem_fingerprint(&p2).expect("fp"),
+        );
+        assert_ne!(f1, f2);
+        let got: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(
+            got,
+            serde_json::json!([
+                {"name": "alice", "server": A, "state": "pinned", "fingerprint": f1},
+                {"name": "bob", "server": A, "state": "pinned", "fingerprint": f2},
+            ])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_no_match_and_empty_store_emit_empty_json_array() {
+        let (_c, _s, dirs) = temp_dirs();
+        let (r, out, _) = run(
+            &dirs,
+            None,
+            None,
+            origins(ArgOrigin::Absent, ArgOrigin::Absent),
+            OutputFormat::Json,
+        )
+        .await;
+        r.expect("empty store ok");
+        assert_eq!(out, b"[]\n");
+        seed(&dirs, &alice_only()).await;
+        let (r, out, _) = run(
+            &dirs,
+            Some("https://z.example.com"),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            OutputFormat::Json,
+        )
+        .await;
+        r.expect("no match ok");
+        assert_eq!(out, b"[]\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_server_wins_notice_precedes_report_failure() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut c = alice_only();
+        c.profiles.get_mut(&name("alice")).expect("alice").ca_pem = Some("garbage".into());
+        seed(&dirs, &c).await;
+        let (r, out, err) = run(
+            &dirs,
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+            OutputFormat::Json,
+        )
+        .await;
+        assert!(r.is_err());
+        assert!(out.is_empty());
+        assert!(
+            String::from_utf8(err)
+                .expect("utf8")
+                .contains("UPTRAKIT_PROFILE=ci")
+        );
     }
 }

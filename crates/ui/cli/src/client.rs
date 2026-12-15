@@ -30,7 +30,7 @@ pub(crate) fn default_profile_server_and_ca(
 /// Render an [`ArgOrigin`] as the concrete source text (flag or env var
 /// name) for use in error messages that must name the source, never speak
 /// generically about "the value".
-fn origin_label(origin: ArgOrigin, flag: &str, env: &str) -> String {
+pub(crate) fn origin_label(origin: ArgOrigin, flag: &str, env: &str) -> String {
     match origin {
         ArgOrigin::Flag => flag.to_string(),
         ArgOrigin::Env => env.to_string(),
