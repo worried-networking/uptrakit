@@ -188,6 +188,16 @@ pub enum StoreError {
     /// `config.json` nor `credentials.json` is written when this fires.
     #[error("cannot rename the surviving pinned profile: {reason}")]
     DegradationRenameExhausted { reason: String },
+
+    /// `ca trust` found no entry for the server under the lock and could not
+    /// name the pin-only entry it would create. Nothing is written.
+    #[error("cannot name the new pin-only entry: {reason}")]
+    PinOnlyNameExhausted { reason: String },
+
+    /// `ca forget` found no entry for the server that holds CA trust (under
+    /// the lock). Nothing is written.
+    #[error("no stored profile for server '{server}' holds CA trust; there is nothing to forget")]
+    NothingToForget { server: String },
 }
 
 /// Result alias for the shape-gate and key-pre-pass helpers below, whose
@@ -603,8 +613,8 @@ where
 /// Exclusive locked read-modify-write that writes only `config.json`.
 ///
 /// Used for mutations that never touch `credentials.json` at all — a
-/// pin-only creation, a default-profile repoint, or a bulk CA-pin field
-/// update. Since only one file is ever written, there is no crash window
+/// pin-only creation, a default-profile repoint, or a server-scoped CA-pin
+/// rotation or clearing. Since only one file is ever written, there is no crash window
 /// between two writes to reason about.
 async fn with_locked_config_only<F, Out>(dirs: &AppDirs, delta: F) -> Result<Out>
 where
@@ -885,32 +895,102 @@ pub(crate) fn unknown_profile_error(
     })
 }
 
-/// Apply `mutate` to every `config.json` entry whose `(name, profile)`
-/// matches `predicate`, in a single locked, config-only write. Returns the
-/// number of entries mutated.
+/// Outcome of [`apply_server_trust`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustOutcome {
+    /// Every entry whose server matched got the new pin.
+    Rotated { names: Vec<ProfileName> },
+    /// No entry matched: a pin-only entry was created.
+    CreatedPinOnly { name: ProfileName },
+}
+
+/// Pin `pem` on every entry (full and pin-only) whose stored server equals
+/// `server`, or create a pin-only entry when none matches. One exclusive,
+/// config-only locked write; the match decision is made on the state re-read
+/// under the lock, never on any earlier load.
 ///
-/// The intended callers are the server-scoped CA-pin bulk operations
-/// (`ca trust`/`ca forget`), wired in a later task in the series — config-only
-/// since CA-pin fields live entirely in `ProfileConfig`, never in
-/// `credentials.json`.
-pub async fn update_matching_profiles<P, M>(
+/// `server` is a normalized server URL (the `capture_server_url` output).
+/// Fails with [`StoreError::PinOnlyNameExhausted`], writing nothing, when the
+/// new entry cannot be named.
+pub async fn apply_server_trust(
     dirs: &AppDirs,
-    predicate: P,
-    mutate: M,
-) -> Result<usize>
-where
-    P: Fn(&ProfileName, &ProfileConfig) -> bool,
-    M: Fn(&mut ProfileConfig),
-{
-    with_locked_config_only(dirs, move |mut config, _credentials| {
-        let mut count = 0usize;
+    server: String,
+    pem: String,
+) -> Result<TrustOutcome> {
+    with_locked_config_only(dirs, move |mut config, credentials| {
+        let mut names = Vec::new();
         for (name, profile) in config.profiles.iter_mut() {
-            if predicate(name, profile) {
-                mutate(profile);
-                count += 1;
+            if profile.server == server {
+                profile.ca_pem = Some(pem.clone());
+                names.push(name.clone());
             }
         }
-        Ok((config, count))
+        if !names.is_empty() {
+            return Ok((config, TrustOutcome::Rotated { names }));
+        }
+
+        let (host, port) = parse_host_port(&server)?;
+        let config_keys: BTreeSet<ProfileName> = config.profiles.keys().cloned().collect();
+        let credential_keys: BTreeSet<ProfileName> = credentials.tokens.keys().cloned().collect();
+        let name =
+            derive_host_form_name(&config_keys, &credential_keys, &host, port, &server, None)
+                .map_err(|e| {
+                    report!(CliError::Store(StoreError::PinOnlyNameExhausted {
+                        reason: e.to_string(),
+                    }))
+                })?;
+        config
+            .profiles
+            .insert(name.clone(), ProfileConfig::new(server, None, Some(pem)));
+        Ok((config, TrustOutcome::CreatedPinOnly { name }))
+    })
+    .await
+}
+
+/// Outcome of [`forget_server_trust`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgetOutcome {
+    /// Full profiles whose pin was cleared.
+    pub cleared: Vec<ProfileName>,
+    /// Pin-only entries deleted outright.
+    pub deleted: Vec<ProfileName>,
+}
+
+/// Whether `profile` holds CA trust that `ca forget` can remove: a pin, or a
+/// pin-only entry (`email: None`).
+pub(crate) fn holds_forgettable_trust(profile: &ProfileConfig) -> bool {
+    profile.ca_pem.is_some() || profile.email.is_none()
+}
+
+/// Clear the pin of every full profile on `server` and delete every pin-only
+/// entry on it, in one exclusive, config-only locked write. The match set is
+/// re-derived from the state re-read under the lock; an empty set fails with
+/// [`StoreError::NothingToForget`] and writes nothing. `default_profile` is
+/// never changed.
+pub async fn forget_server_trust(dirs: &AppDirs, server: String) -> Result<ForgetOutcome> {
+    with_locked_config_only(dirs, move |mut config, _credentials| {
+        let mut cleared = Vec::new();
+        let mut deleted = Vec::new();
+        for (name, profile) in config.profiles.iter_mut() {
+            if profile.server != server || !holds_forgettable_trust(profile) {
+                continue;
+            }
+            if profile.email.is_none() {
+                deleted.push(name.clone());
+            } else {
+                profile.ca_pem = None;
+                cleared.push(name.clone());
+            }
+        }
+        if cleared.is_empty() && deleted.is_empty() {
+            bail!(CliError::Store(StoreError::NothingToForget { server }));
+        }
+        for name in &deleted {
+            config.profiles.remove(name);
+        }
+        Ok((config, ForgetOutcome { cleared, deleted }))
     })
     .await
 }
@@ -2171,52 +2251,6 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn update_matching_profiles_mutates_only_matches_and_is_config_only() {
-        let (_cfg_dir, _state_dir, dirs) = test_dirs();
-        let matching: ProfileName = "match".parse().expect("valid name");
-        let other: ProfileName = "no-match".parse().expect("valid name");
-        let mut config = Config::default();
-        config.profiles.insert(
-            matching.clone(),
-            pin_only_profile("https://match.example.com"),
-        );
-        config
-            .profiles
-            .insert(other.clone(), pin_only_profile("https://other.example.com"));
-        save_config(&dirs, &config).await.expect("save config");
-
-        let count = update_matching_profiles(
-            &dirs,
-            |_name, profile| profile.server == "https://match.example.com",
-            |profile| profile.ca_pem = Some("updated-pem".to_string()),
-        )
-        .await
-        .expect("bulk update must succeed");
-        assert_eq!(count, 1);
-
-        let loaded = load_config(&dirs).await.expect("load config");
-        assert_eq!(
-            loaded
-                .profiles
-                .get(&matching)
-                .expect("present")
-                .ca_pem
-                .as_deref(),
-            Some("updated-pem")
-        );
-        assert_eq!(
-            loaded
-                .profiles
-                .get(&other)
-                .expect("present")
-                .ca_pem
-                .as_deref(),
-            Some("pem-data"),
-            "non-matching entries must be untouched"
-        );
-    }
-
     // -- remove_profile: plain delete, orphan removal, defaults --------------
 
     #[tokio::test(start_paused = true)]
@@ -2511,5 +2545,306 @@ mod tests {
             creds_bytes_before, creds_bytes_after,
             "credentials.json must be byte-unchanged when the naming helper exhausts"
         );
+    }
+    // -- apply_server_trust / forget_server_trust ----------------------------
+
+    const SRV_A: &str = "https://a.example.com";
+
+    fn pname(s: &str) -> ProfileName {
+        s.parse().expect("valid name")
+    }
+
+    fn full(server: &str, pem: Option<&str>) -> ProfileConfig {
+        ProfileConfig::new(
+            server.to_string(),
+            Some("u@e.com".to_string()),
+            pem.map(str::to_string),
+        )
+    }
+
+    fn pinned_only(server: &str, pem: &str) -> ProfileConfig {
+        ProfileConfig::new(server.to_string(), None, Some(pem.to_string()))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_rotates_every_match_and_only_matches() {
+        let (_c, _s, dirs) = test_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(pname("alice"), full(SRV_A, Some("PEM-OLD")));
+        config.profiles.insert(pname("bob"), full(SRV_A, None));
+        config
+            .profiles
+            .insert(pname("a.example.com"), pinned_only(SRV_A, "PEM-OLD"));
+        config
+            .profiles
+            .insert(pname("carol"), full("https://c.example.com", Some("PEM-C")));
+        config.default_profile = Some(pname("carol"));
+        save_config(&dirs, &config).await.expect("save");
+
+        let outcome = apply_server_trust(&dirs, SRV_A.to_string(), "PEM-NEW".to_string())
+            .await
+            .expect("rotate");
+        assert_eq!(
+            outcome,
+            TrustOutcome::Rotated {
+                names: vec![pname("a.example.com"), pname("alice"), pname("bob")]
+            }
+        );
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles.len(), 4);
+        for key in ["alice", "bob", "a.example.com"] {
+            assert_eq!(
+                loaded.profiles[&pname(key)].ca_pem.as_deref(),
+                Some("PEM-NEW"),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            loaded.profiles[&pname("carol")].ca_pem.as_deref(),
+            Some("PEM-C")
+        );
+        assert_eq!(
+            loaded.profiles[&pname("bob")].email.as_deref(),
+            Some("u@e.com")
+        );
+        assert_eq!(loaded.profiles[&pname("a.example.com")].email, None);
+        assert_eq!(loaded.default_profile, Some(pname("carol")));
+    }
+
+    async fn trust_new_entry(
+        config: Config,
+        credentials: Option<Credentials>,
+    ) -> (tempfile::TempDir, tempfile::TempDir, AppDirs, ProfileName) {
+        let (c, s, dirs) = test_dirs();
+        save_config(&dirs, &config).await.expect("save");
+        if let Some(creds) = credentials {
+            save_credentials(&dirs, &creds).await.expect("save creds");
+        }
+        let outcome = apply_server_trust(
+            &dirs,
+            "https://ctl.example.com".to_string(),
+            "PEM-C".to_string(),
+        )
+        .await
+        .expect("create pin-only");
+        match outcome {
+            TrustOutcome::CreatedPinOnly { name } => (c, s, dirs, name),
+            other => panic!("expected CreatedPinOnly, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_creates_bare_host_form_pin_only_entry() {
+        let (_c, _s, dirs, name) = trust_new_entry(Config::default(), None).await;
+        assert_eq!(name, pname("ctl.example.com"));
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles.len(), 1);
+        let entry = &loaded.profiles[&name];
+        assert_eq!(entry.server, "https://ctl.example.com");
+        assert_eq!(entry.email, None);
+        assert_eq!(entry.ca_pem.as_deref(), Some("PEM-C"));
+        assert_eq!(loaded.default_profile, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_suffixes_against_a_config_holder_of_the_bare_name() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            pname("ctl.example.com"),
+            full("https://other.example.com", None),
+        );
+        let (_c, _s, dirs, name) = trust_new_entry(config, None).await;
+        assert_eq!(name, pname("ctl.example.com-a73286"));
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles.len(), 2);
+        assert_eq!(
+            loaded.profiles[&pname("ctl.example.com")].server,
+            "https://other.example.com"
+        );
+        assert_eq!(loaded.profiles[&name].ca_pem.as_deref(), Some("PEM-C"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_suffixes_against_an_orphan_credentials_key() {
+        let mut creds = Credentials::default();
+        creds
+            .tokens
+            .insert(pname("ctl.example.com"), cred("tok-orphan"));
+        let (_c, _s, dirs, name) = trust_new_entry(Config::default(), Some(creds)).await;
+        assert_eq!(name, pname("ctl.example.com-a73286"));
+
+        let config = load_config(&dirs).await.expect("load");
+        let credentials = load_credentials(&dirs).await.expect("load creds");
+        assert_eq!(credentials.tokens.len(), 1, "credentials.json unchanged");
+        assert!(credentials.tokens.contains_key(&pname("ctl.example.com")));
+        let rows = classify_rows(&config, &credentials);
+        assert_eq!(
+            rows[&pname("ctl.example.com")],
+            ProfileRowState::OrphanedCredential
+        );
+        assert_eq!(rows[&name], ProfileRowState::PinOnly);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_widens_the_suffix_when_the_short_one_is_taken() {
+        let mut config = Config::default();
+        config.profiles.insert(
+            pname("ctl.example.com"),
+            full("https://other.example.com", None),
+        );
+        config.profiles.insert(
+            pname("ctl.example.com-a73286"),
+            full("https://other2.example.com", None),
+        );
+        let (_c, _s, _dirs, name) = trust_new_entry(config, None).await;
+        let digest = {
+            use sha2::{Digest as _, Sha256};
+            Sha256::digest(b"https://ctl.example.com")
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(
+            name.as_str(),
+            format!(
+                "ctl.example.com-{}",
+                digest.chars().take(7).collect::<String>()
+            )
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_exhaustion_fails_naming_the_key_and_writes_nothing() {
+        let (_c, _s, dirs) = test_dirs();
+        let server = "https://ctl.example.com";
+        let digest = {
+            use sha2::{Digest as _, Sha256};
+            Sha256::digest(server.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        let mut config = Config::default();
+        config.profiles.insert(
+            pname("ctl.example.com"),
+            full("https://other.example.com", None),
+        );
+        for width in 6..=64 {
+            config.profiles.insert(
+                pname(&format!(
+                    "ctl.example.com-{}",
+                    digest.chars().take(width).collect::<String>()
+                )),
+                full("https://other.example.com", None),
+            );
+        }
+        save_config(&dirs, &config).await.expect("save");
+        let before = std::fs::read(dirs.config_path("config.json").expect("path")).expect("read");
+
+        let err = apply_server_trust(&dirs, server.to_string(), "PEM-C".to_string())
+            .await
+            .expect_err("exhausted");
+        match err.current_context() {
+            CliError::Store(StoreError::PinOnlyNameExhausted { reason }) => {
+                assert!(
+                    reason.contains(&format!("ctl.example.com-{digest}")),
+                    "{reason}"
+                );
+                assert!(reason.contains("uptrakit auth remove"), "{reason}");
+            }
+            other => panic!("expected PinOnlyNameExhausted, got {other:?}"),
+        }
+        assert!(
+            err.current_context()
+                .to_string()
+                .starts_with("cannot name the new pin-only entry: "),
+            "{err}"
+        );
+        let after = std::fs::read(dirs.config_path("config.json").expect("path")).expect("read");
+        assert_eq!(before, after);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_server_trust_clears_full_deletes_pin_only_and_keeps_others() {
+        let (_c, _s, dirs) = test_dirs();
+        let ctl = "https://ctl.example.com";
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(pname("alice"), full(ctl, Some("PEM-C")));
+        config.profiles.insert(pname("zed"), full(ctl, None));
+        config
+            .profiles
+            .insert(pname("ctl.example.com"), pinned_only(ctl, "PEM-C"));
+        config
+            .profiles
+            .insert(pname("carol"), full("https://c.example.com", Some("PEM-K")));
+        config.default_profile = Some(pname("alice"));
+        save_config(&dirs, &config).await.expect("save");
+
+        let outcome = forget_server_trust(&dirs, ctl.to_string())
+            .await
+            .expect("forget");
+        assert_eq!(outcome.cleared, vec![pname("alice")]);
+        assert_eq!(outcome.deleted, vec![pname("ctl.example.com")]);
+
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles[&pname("alice")].ca_pem, None);
+        assert!(loaded.profiles[&pname("alice")].email.is_some());
+        assert!(!loaded.profiles.contains_key(&pname("ctl.example.com")));
+        assert!(loaded.profiles.contains_key(&pname("zed")));
+        assert_eq!(
+            loaded.profiles[&pname("carol")].ca_pem.as_deref(),
+            Some("PEM-K")
+        );
+        assert_eq!(loaded.default_profile, Some(pname("alice")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_server_trust_deletes_a_pin_only_entry_without_a_pin() {
+        let (_c, _s, dirs) = test_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(
+            pname("a.example.com"),
+            ProfileConfig::new(SRV_A.to_string(), None, None),
+        );
+        save_config(&dirs, &config).await.expect("save");
+        let outcome = forget_server_trust(&dirs, SRV_A.to_string())
+            .await
+            .expect("forget");
+        assert_eq!(outcome.deleted, vec![pname("a.example.com")]);
+        assert!(outcome.cleared.is_empty());
+        assert!(load_config(&dirs).await.expect("load").profiles.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_server_trust_with_only_unpinned_full_profiles_fails_and_writes_nothing() {
+        let (_c, _s, dirs) = test_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(pname("alice"), full(SRV_A, None));
+        config
+            .profiles
+            .insert(pname("carol"), full("https://c.example.com", Some("PEM-K")));
+        save_config(&dirs, &config).await.expect("save");
+        let before = std::fs::read(dirs.config_path("config.json").expect("path")).expect("read");
+
+        let err = forget_server_trust(&dirs, SRV_A.to_string())
+            .await
+            .expect_err("nothing to forget");
+        match err.current_context() {
+            CliError::Store(StoreError::NothingToForget { server }) => assert_eq!(server, SRV_A),
+            other => panic!("expected NothingToForget, got {other:?}"),
+        }
+        assert!(
+            err.to_string().contains(
+                "no stored profile for server 'https://a.example.com' holds CA trust; \
+                 there is nothing to forget"
+            ),
+            "{err}"
+        );
+        let after = std::fs::read(dirs.config_path("config.json").expect("path")).expect("read");
+        assert_eq!(before, after);
     }
 }

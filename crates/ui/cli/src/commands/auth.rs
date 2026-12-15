@@ -5,15 +5,21 @@ use crate::error::{CliError, Result};
 use crate::output::HumanOutput;
 use crate::profile::{
     ArgOrigin, GlobalOrigins, ProfileName, ServerUrlSource, capture_server_url,
-    derive_default_profile_name, derive_host_form_name, parse_profile_selection,
+    derive_default_profile_name, parse_profile_selection,
 };
 use crate::store::{
-    Config, Credentials, ProfileConfig, ProfileCredential, ProfileRowState, WriteOrder,
-    classify_rows, load_config, load_credentials, save_config, with_locked_store,
+    Config, ProfileConfig, ProfileCredential, ProfileRowState, TrustOutcome, WriteOrder,
+    classify_rows, load_config, with_locked_store,
 };
+// The test modules below reach these through `use super::*`.
+#[cfg(test)]
+use crate::profile::derive_host_form_name;
+#[cfg(test)]
+use crate::store::{Credentials, load_credentials, save_config};
 use clap::Subcommand;
 use rootcause::prelude::*;
 use serde::Serialize;
+#[cfg(test)]
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -202,42 +208,6 @@ pub async fn establish_ca_trust(
     Ok(fetched_pem)
 }
 
-/// Resolve the [`ProfileName`] to use for `server`, reusing the store's
-/// existing `default_profile` when present (so a full login flow keeps a
-/// single consistent name across CA-trust establishment and token storage),
-/// else deriving a fresh host-form name.
-///
-/// // SHIM(cli-auth-profiles Plan 2): host-form naming only — the full
-/// identity-derived naming flow (`derive_default_profile_name`) lands in
-/// Plan 2 alongside `--profile <name>` selection.
-fn profile_name_for_server(
-    config: &Config,
-    creds: &Credentials,
-    server: &str,
-) -> Result<ProfileName> {
-    if let Some(name) = &config.default_profile {
-        return Ok(name.clone());
-    }
-
-    let parsed = url::Url::parse(server).map_err(|e| {
-        report!(CliError::Other(format!(
-            "invalid server URL '{server}': {e}"
-        )))
-    })?;
-    let host = parsed.host_str().ok_or_else(|| {
-        report!(CliError::Other(format!(
-            "server URL '{server}' has no host"
-        )))
-    })?;
-    let port = parsed.port();
-
-    let config_keys: BTreeSet<ProfileName> = config.profiles.keys().cloned().collect();
-    let credential_keys: BTreeSet<ProfileName> = creds.tokens.keys().cloned().collect();
-
-    derive_host_form_name(&config_keys, &credential_keys, host, port, server, None)
-        .map_err(|e| report!(CliError::Other(e.to_string())))
-}
-
 #[non_exhaustive]
 #[derive(Debug, Subcommand)]
 pub enum AuthCommands {
@@ -421,7 +391,15 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
         },
         AuthCommands::Ca { command } => match command {
             CaCommands::Trust { tofu } => {
-                ca_trust(&ctx.dirs, ctx.server.as_deref(), ctx.origins, tofu).await?;
+                run_ca_trust(
+                    &ctx.dirs,
+                    ctx.server.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
+                    tofu,
+                    &mut std::io::stderr().lock(),
+                )
+                .await?;
             }
             CaCommands::Status => {
                 run_ca_status(
@@ -436,7 +414,14 @@ pub async fn dispatch(command: AuthCommands, ctx: &CliContext) -> Result<()> {
                 .await?;
             }
             CaCommands::Forget => {
-                ca_forget(&ctx.dirs).await?;
+                run_ca_forget(
+                    &ctx.dirs,
+                    ctx.server.as_deref(),
+                    ctx.profile.as_deref(),
+                    ctx.origins,
+                    &mut std::io::stderr().lock(),
+                )
+                .await?;
             }
         },
     }
@@ -1544,35 +1529,41 @@ pub async fn token_revoke(
     })
 }
 
-/// `auth ca trust` — establish or update stored CA trust.
-pub async fn ca_trust(
-    dirs: &AppDirs,
-    server_override: Option<&str>,
-    origins: GlobalOrigins,
-    tofu: Option<String>,
-) -> Result<()> {
-    let mut config = load_config(dirs).await?;
-    let (stored_server, _stored_ca_pem) = crate::client::default_profile_server_and_ca(&config);
+/// Pre-lock result of `auth ca trust`: the target and the confirmed pin.
+/// Carries no match information; the write branch is re-derived under the
+/// store lock by [`commit_ca_trust`].
+#[derive(Debug)]
+pub(crate) struct StagedCaTrust {
+    /// Normalized target server.
+    pub server: String,
+    /// The CA PEM that the confirmation ceremony accepted.
+    pub pem: String,
+}
 
-    let server = match server_override {
-        Some(raw) => {
-            let source = match origins.server {
-                ArgOrigin::Env => ServerUrlSource::Env,
-                _ => ServerUrlSource::Flag,
-            };
-            Some(
-                capture_server_url(raw, source)
-                    .map_err(|e| report!(CliError::Other(e.to_string())))?,
-            )
-        }
-        None => None,
-    }
-    .or(stored_server)
-    .ok_or_else(|| {
+/// Pre-lock half of `auth ca trust`: validate the target, fetch the CA and
+/// run the confirmation. Reads only `config`; writes nothing.
+pub(crate) async fn stage_ca_trust(
+    config: &Config,
+    target: Option<String>,
+    tofu: Option<String>,
+) -> Result<StagedCaTrust> {
+    let server = target.ok_or_else(|| {
         report!(CliError::Other(
             "no server URL configured; run 'uptrakit auth login' first or supply --server".into(),
         ))
     })?;
+
+    let matches: Vec<&ProfileConfig> = config
+        .profiles
+        .values()
+        .filter(|p| p.server == server)
+        .collect();
+    if matches.is_empty() && tofu.is_none() {
+        bail!(CliError::Other(format!(
+            "no stored profile matches server '{server}', so there is no CA pin to rotate; \
+             pass --tofu (or --tofu=<fingerprint>) to establish first-contact trust"
+        )));
+    }
 
     let fp_hint = match tofu {
         None => None,
@@ -1580,19 +1571,60 @@ pub async fn ca_trust(
         Some(s) => Some(parse_fingerprint(&s)?),
     };
 
-    let creds = load_credentials(dirs).await?;
-    let name = profile_name_for_server(&config, &creds, &server)?;
-    let stored_pin = config.profiles.get(&name).and_then(|p| p.ca_pem.clone());
+    // The first pin that parses feeds the rotation warning, so a damaged pin
+    // sorting first cannot hide a healthy one; with none parseable, the first
+    // pin lets `establish_ca_trust` give its unreadable-pin warning.
+    let pins: Vec<&str> = matches.iter().filter_map(|p| p.ca_pem.as_deref()).collect();
+    let stored_pin = pins
+        .iter()
+        .find(|pem| pem_fingerprint(pem).is_ok())
+        .or_else(|| pins.first())
+        .copied();
 
-    let pem = establish_ca_trust(&server, fp_hint.as_deref(), true, stored_pin.as_deref()).await?;
+    let pem = establish_ca_trust(&server, fp_hint.as_deref(), true, stored_pin).await?;
+    Ok(StagedCaTrust { server, pem })
+}
 
-    let profile_entry = config
-        .profiles
-        .entry(name)
-        .or_insert_with(|| ProfileConfig::new(server.clone(), None, None));
-    profile_entry.ca_pem = Some(pem);
-    save_config(dirs, &config).await?;
-    eprintln!("Controller CA trusted and stored. Future connections will use the pinned CA.");
+/// Locked half of `auth ca trust`: write the confirmed pin and return the
+/// success line (built after the write).
+pub(crate) async fn commit_ca_trust(dirs: &AppDirs, staged: StagedCaTrust) -> Result<Vec<String>> {
+    let outcome = crate::store::apply_server_trust(dirs, staged.server.clone(), staged.pem).await?;
+    let line = match outcome {
+        TrustOutcome::Rotated { names } => {
+            let joined = names
+                .iter()
+                .map(ProfileName::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Controller CA trusted and stored for {} profile(s) on {}: {joined}.",
+                names.len(),
+                staged.server
+            )
+        }
+        TrustOutcome::CreatedPinOnly { name } => format!(
+            "Controller CA trusted and stored as pin-only entry '{name}' for {}.",
+            staged.server
+        ),
+    };
+    Ok(vec![line])
+}
+
+/// Full `auth ca trust` run: notices and the success line go to `err`;
+/// stdout stays empty.
+pub async fn run_ca_trust<E: std::io::Write>(
+    dirs: &AppDirs,
+    server_raw: Option<&str>,
+    profile_raw: Option<&str>,
+    origins: GlobalOrigins,
+    tofu: Option<String>,
+    err: &mut E,
+) -> Result<()> {
+    let (config, target) = load_ca_target(dirs, server_raw, profile_raw, origins).await?;
+    crate::output::emit_notices(&target.notices, err)?;
+    let staged = stage_ca_trust(&config, target.server, tofu).await?;
+    let lines = commit_ca_trust(dirs, staged).await?;
+    crate::output::emit_notices(&lines, err)?;
     Ok(())
 }
 
@@ -1812,16 +1844,65 @@ pub async fn run_ca_status<O: std::io::Write, E: std::io::Write>(
     Ok(())
 }
 
-/// `auth ca forget` — clear stored CA trust, revert to system roots.
-pub async fn ca_forget(dirs: &AppDirs) -> Result<()> {
-    let mut config = load_config(dirs).await?;
-    if let Some(name) = config.default_profile.clone()
-        && let Some(profile) = config.profiles.get_mut(&name)
-    {
-        profile.ca_pem = None;
+/// Pre-lock half of `auth ca forget`: validate the target and that `config`
+/// holds something to forget there. Returns the server.
+pub(crate) fn stage_ca_forget(config: &Config, target: Option<String>) -> Result<String> {
+    let server = target.ok_or_else(|| {
+        report!(CliError::Other(
+            "no CA trust target; supply --server <url> (or --profile <name>) to choose which \
+             server's CA trust to forget"
+                .into()
+        ))
+    })?;
+    let any = config
+        .profiles
+        .values()
+        .any(|p| p.server == server && crate::store::holds_forgettable_trust(p));
+    if !any {
+        bail!(CliError::Store(crate::store::StoreError::NothingToForget {
+            server
+        }));
     }
-    save_config(dirs, &config).await?;
-    eprintln!("Stored CA trust removed. System roots will be used for future connections.");
+    Ok(server)
+}
+
+/// Locked half of `auth ca forget`: clear or delete every match and return
+/// the success line (built after the write).
+pub(crate) async fn commit_ca_forget(dirs: &AppDirs, server: String) -> Result<Vec<String>> {
+    let outcome = crate::store::forget_server_trust(dirs, server.clone()).await?;
+    let list = |names: &[ProfileName]| {
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names
+                .iter()
+                .map(ProfileName::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    Ok(vec![format!(
+        "Stored CA trust removed for {server} (cleared: {}; pin-only entries deleted: {}). \
+         System roots will be used for future connections to it.",
+        list(&outcome.cleared),
+        list(&outcome.deleted)
+    )])
+}
+
+/// Full `auth ca forget` run: notices and the success line go to `err`;
+/// stdout stays empty.
+pub async fn run_ca_forget<E: std::io::Write>(
+    dirs: &AppDirs,
+    server_raw: Option<&str>,
+    profile_raw: Option<&str>,
+    origins: GlobalOrigins,
+    err: &mut E,
+) -> Result<()> {
+    let (config, target) = load_ca_target(dirs, server_raw, profile_raw, origins).await?;
+    crate::output::emit_notices(&target.notices, err)?;
+    let server = stage_ca_forget(&config, target.server)?;
+    let lines = commit_ca_forget(dirs, server).await?;
+    crate::output::emit_notices(&lines, err)?;
     Ok(())
 }
 
@@ -5204,5 +5285,670 @@ mod ca_status_tests {
                 .expect("utf8")
                 .contains("UPTRAKIT_PROFILE=ci")
         );
+    }
+}
+
+#[cfg(test)]
+mod ca_write_tests {
+    use super::*;
+    use crate::store::{StoreError, upsert_profile};
+    use httpmock::prelude::*;
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("temp config dir");
+        let state_dir = tempfile::tempdir().expect("temp state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve AppDirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    fn make_pem() -> String {
+        let key_pair =
+            rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("key pair");
+        rcgen::CertificateParams::default()
+            .self_signed(&key_pair)
+            .expect("self-signed cert")
+            .pem()
+    }
+
+    fn origins(server: ArgOrigin, profile: ArgOrigin) -> GlobalOrigins {
+        GlobalOrigins {
+            server,
+            token: ArgOrigin::Absent,
+            profile,
+        }
+    }
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid name")
+    }
+
+    fn full(server: &str, pem: Option<&str>) -> ProfileConfig {
+        ProfileConfig::new(
+            server.to_string(),
+            Some("u@e.com".to_string()),
+            pem.map(str::to_string),
+        )
+    }
+
+    fn pin_only(server: &str, pem: &str) -> ProfileConfig {
+        ProfileConfig::new(server.to_string(), None, Some(pem.to_string()))
+    }
+
+    fn serve_ca<'a>(server: &'a MockServer, pem: &str) -> httpmock::Mock<'a> {
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(pem);
+        })
+    }
+
+    async fn seed(dirs: &AppDirs, config: &Config) {
+        save_config(dirs, config).await.expect("save");
+    }
+
+    async fn config_text(dirs: &AppDirs) -> String {
+        std::fs::read_to_string(dirs.config_path("config.json").expect("path")).expect("read")
+    }
+
+    fn lines(err: Vec<u8>) -> String {
+        String::from_utf8(err).expect("utf8")
+    }
+
+    const A: &str = "https://a.example.com";
+
+    // Plain `#[tokio::test]`: the CA fetch is a live reqwest round-trip that a
+    // paused clock would break (see `login_seeding_tests`).
+    #[tokio::test]
+    async fn trust_rotates_every_matching_profile_and_leaves_other_servers_alone() {
+        let (_c, _s, dirs) = temp_dirs();
+        let old = make_pem();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        let ca = serve_ca(&mock, &new);
+        let base = mock.base_url();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("alice"), full(&base, Some(&old)));
+        config.profiles.insert(name("bob"), full(&base, Some(&old)));
+        config
+            .profiles
+            .insert(name("a.example.com"), pin_only(&base, &old));
+        config
+            .profiles
+            .insert(name("carol"), full("https://c.example.com", Some("PEM-C")));
+        config.default_profile = Some(name("carol"));
+        seed(&dirs, &config).await;
+
+        let mut err = Vec::new();
+        run_ca_trust(
+            &dirs,
+            Some(&base),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            Some(fp),
+            &mut err,
+        )
+        .await
+        .expect("trust");
+
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles.len(), 4, "no new config key");
+        for key in ["alice", "bob", "a.example.com"] {
+            assert_eq!(
+                loaded.profiles[&name(key)].ca_pem.as_deref(),
+                Some(new.as_str()),
+                "{key}"
+            );
+        }
+        assert_eq!(loaded.profiles[&name("a.example.com")].email, None);
+        assert_eq!(
+            loaded.profiles[&name("carol")].ca_pem.as_deref(),
+            Some("PEM-C")
+        );
+        assert_eq!(loaded.default_profile, Some(name("carol")));
+        let text = lines(err);
+        assert!(
+            text.ends_with(&format!(
+                "Controller CA trusted and stored for 3 profile(s) on {base}: a.example.com, alice, bob.\n"
+            )),
+            "{text}"
+        );
+        assert_eq!(ca.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn trust_with_profile_selector_rotates_its_whole_server_not_the_default() {
+        let (_c, _s, dirs) = temp_dirs();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        serve_ca(&mock, &new);
+        let base = mock.base_url();
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(&base, None));
+        config.profiles.insert(name("bob"), full(&base, None));
+        config
+            .profiles
+            .insert(name("dave"), full("https://d.example.com", Some("PEM-D")));
+        config.default_profile = Some(name("dave"));
+        seed(&dirs, &config).await;
+
+        let mut err = Vec::new();
+        run_ca_trust(
+            &dirs,
+            None,
+            Some("bob"),
+            origins(ArgOrigin::Absent, ArgOrigin::Flag),
+            Some(fp),
+            &mut err,
+        )
+        .await
+        .expect("trust");
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            loaded.profiles[&name("alice")].ca_pem.as_deref(),
+            Some(new.as_str())
+        );
+        assert_eq!(
+            loaded.profiles[&name("bob")].ca_pem.as_deref(),
+            Some(new.as_str())
+        );
+        assert_eq!(
+            loaded.profiles[&name("dave")].ca_pem.as_deref(),
+            Some("PEM-D")
+        );
+        assert!(lines(err).contains(&format!("2 profile(s) on {base}: alice, bob.")));
+    }
+
+    #[tokio::test]
+    async fn trust_for_a_non_default_server_never_touches_the_default_profile_pin() {
+        let (_c, _s, dirs) = temp_dirs();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        serve_ca(&mock, &new);
+        let base = mock.base_url();
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("main"),
+            full("https://main.example.com", Some("PEM-M")),
+        );
+        config.default_profile = Some(name("main"));
+        seed(&dirs, &config).await;
+
+        let mut err = Vec::new();
+        run_ca_trust(
+            &dirs,
+            Some(&base),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            Some(fp),
+            &mut err,
+        )
+        .await
+        .expect("trust");
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            loaded.profiles[&name("main")].ca_pem.as_deref(),
+            Some("PEM-M")
+        );
+        assert_eq!(loaded.profiles.len(), 2);
+        let created = loaded
+            .profiles
+            .iter()
+            .find(|(k, _)| k.as_str() != "main")
+            .expect("pin-only entry");
+        assert_eq!(created.1.server, base);
+        assert_eq!(created.1.email, None);
+        assert_eq!(created.1.ca_pem.as_deref(), Some(new.as_str()));
+        assert!(lines(err).ends_with(&format!(
+            "Controller CA trusted and stored as pin-only entry '{}' for {base}.\n",
+            created.0
+        )));
+    }
+
+    #[tokio::test]
+    async fn trust_without_tofu_and_no_match_fails_before_any_fetch() {
+        let (_c, _s, dirs) = temp_dirs();
+        let new = make_pem();
+        let mock = MockServer::start_async().await;
+        let ca = serve_ca(&mock, &new);
+        let base = mock.base_url();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("carol"), full("https://c.example.com", Some("PEM-C")));
+        config.default_profile = Some(name("carol"));
+        seed(&dirs, &config).await;
+        let before = config_text(&dirs).await;
+
+        let mut err = Vec::new();
+        let e = run_ca_trust(
+            &dirs,
+            Some(&base),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            None,
+            &mut err,
+        )
+        .await
+        .expect_err("no match");
+        assert_eq!(
+            e.current_context().to_string(),
+            format!(
+                "no stored profile matches server '{base}', so there is no CA pin to rotate; \
+                 pass --tofu (or --tofu=<fingerprint>) to establish first-contact trust"
+            )
+        );
+        assert_eq!(ca.calls(), 0, "no CA fetch");
+        assert_eq!(config_text(&dirs).await, before);
+        assert!(err.is_empty());
+    }
+
+    #[tokio::test]
+    async fn trust_with_tofu_on_an_empty_store_bootstraps_a_pin_only_entry() {
+        let (_c, _s, dirs) = temp_dirs();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        serve_ca(&mock, &new);
+        let base = mock.base_url();
+
+        let mut err = Vec::new();
+        run_ca_trust(
+            &dirs,
+            Some(&base),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            Some(fp),
+            &mut err,
+        )
+        .await
+        .expect("trust");
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles.len(), 1);
+        let (key, entry) = loaded.profiles.iter().next().expect("entry");
+        assert_eq!(entry.server, base);
+        assert_eq!(entry.email, None);
+        assert_eq!(entry.ca_pem.as_deref(), Some(new.as_str()));
+        assert_eq!(loaded.default_profile, None);
+        assert_eq!(
+            lines(err),
+            format!("Controller CA trusted and stored as pin-only entry '{key}' for {base}.\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn trust_race_login_between_load_and_lock_rotates_instead_of_creating_pin_only() {
+        let (_c, _s, dirs) = temp_dirs();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        serve_ca(&mock, &new);
+        let base = mock.base_url();
+
+        let (config, target) = load_ca_target(
+            &dirs,
+            Some(&base),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+        )
+        .await
+        .expect("target");
+        let staged = stage_ca_trust(&config, target.server, Some(fp))
+            .await
+            .expect("stage");
+        // A login lands between the load and the lock.
+        upsert_profile(
+            &dirs,
+            name("alice"),
+            full(&base, None),
+            Some(ProfileCredential::new(SecretString::new("tok"))),
+            false,
+        )
+        .await
+        .expect("login");
+
+        let lines_out = commit_ca_trust(&dirs, staged).await.expect("commit");
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles.len(), 1, "no pin-only entry beside alice");
+        assert_eq!(
+            loaded.profiles[&name("alice")].ca_pem.as_deref(),
+            Some(new.as_str())
+        );
+        assert_eq!(
+            lines_out,
+            vec![format!(
+                "Controller CA trusted and stored for 1 profile(s) on {base}: alice."
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn trust_race_remove_between_stage_and_lock_creates_pin_only_with_confirmed_pin() {
+        let (_c, _s, dirs) = temp_dirs();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        serve_ca(&mock, &new);
+        let base = mock.base_url();
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(&base, None));
+        seed(&dirs, &config).await;
+
+        let (loaded, target) = load_ca_target(
+            &dirs,
+            Some(&base),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+        )
+        .await
+        .expect("target");
+        let staged = stage_ca_trust(&loaded, target.server, Some(fp))
+            .await
+            .expect("stage");
+        seed(&dirs, &Config::default()).await;
+
+        let out = commit_ca_trust(&dirs, staged).await.expect("commit");
+        let after = load_config(&dirs).await.expect("load");
+        assert!(!after.profiles.contains_key(&name("alice")));
+        assert_eq!(after.profiles.len(), 1);
+        let (key, entry) = after.profiles.iter().next().expect("entry");
+        assert_eq!(entry.email, None);
+        assert_eq!(entry.ca_pem.as_deref(), Some(new.as_str()));
+        assert_eq!(
+            out,
+            vec![format!(
+                "Controller CA trusted and stored as pin-only entry '{key}' for {base}."
+            )]
+        );
+    }
+
+    // No fetch: a commit on a hand-built stage is the path a no-`--tofu`
+    // rotation takes after its confirmation ceremony.
+    #[tokio::test(start_paused = true)]
+    async fn trust_commit_without_tofu_after_remove_keeps_the_confirmed_pin() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(A, None));
+        seed(&dirs, &config).await;
+        let (loaded, target) = load_ca_target(
+            &dirs,
+            Some(A),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+        )
+        .await
+        .expect("target");
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(target.server.as_deref(), Some(A));
+        // Concurrent `auth remove alice` (plain delete of an unpinned entry).
+        seed(&dirs, &Config::default()).await;
+
+        let out = commit_ca_trust(
+            &dirs,
+            StagedCaTrust {
+                server: A.to_string(),
+                pem: "PEM-NEW".to_string(),
+            },
+        )
+        .await
+        .expect("commit");
+        let after = load_config(&dirs).await.expect("load");
+        assert_eq!(after.profiles.len(), 1);
+        let entry = &after.profiles[&name("a.example.com")];
+        assert_eq!(entry.server, A);
+        assert_eq!(entry.email, None);
+        assert_eq!(entry.ca_pem.as_deref(), Some("PEM-NEW"));
+        assert_eq!(
+            out,
+            vec![format!(
+                "Controller CA trusted and stored as pin-only entry 'a.example.com' for {A}."
+            )]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn trust_commit_names_the_suffixed_entry_when_an_orphan_credential_holds_the_host_form() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut creds = Credentials::default();
+        creds.tokens.insert(
+            name("ctl.example.com"),
+            ProfileCredential::new(SecretString::new("tok")),
+        );
+        crate::store::save_credentials(&dirs, &creds)
+            .await
+            .expect("save creds");
+        let out = commit_ca_trust(
+            &dirs,
+            StagedCaTrust {
+                server: "https://ctl.example.com".to_string(),
+                pem: "PEM-C".to_string(),
+            },
+        )
+        .await
+        .expect("commit");
+        assert_eq!(
+            out,
+            vec![
+                "Controller CA trusted and stored as pin-only entry 'ctl.example.com-a73286' \
+                 for https://ctl.example.com."
+                    .to_string()
+            ]
+        );
+        let after = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            after
+                .profiles
+                .keys()
+                .map(ProfileName::as_str)
+                .collect::<Vec<_>>(),
+            vec!["ctl.example.com-a73286"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn trust_and_forget_without_a_target_fail_with_their_hints() {
+        let config = Config::default();
+        let e = stage_ca_trust(&config, None, Some("sha256:x".into()))
+            .await
+            .expect_err("no target");
+        assert_eq!(
+            e.current_context().to_string(),
+            "no server URL configured; run 'uptrakit auth login' first or supply --server"
+        );
+        let e = stage_ca_forget(&config, None).expect_err("no target");
+        assert_eq!(
+            e.current_context().to_string(),
+            "no CA trust target; supply --server <url> (or --profile <name>) to choose which \
+             server's CA trust to forget"
+        );
+    }
+
+    #[tokio::test]
+    async fn trust_server_wins_notice_survives_a_later_failure() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut err = Vec::new();
+        let e = run_ca_trust(
+            &dirs,
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+            None,
+            &mut err,
+        )
+        .await
+        .expect_err("no match, no tofu");
+        assert!(
+            e.current_context()
+                .to_string()
+                .contains("no stored profile matches server 'https://a.example.com'"),
+            "{e}"
+        );
+        let text = lines(err);
+        assert!(
+            text.contains("UPTRAKIT_PROFILE=ci") && text.contains(A),
+            "{text}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_clears_every_match_deletes_pin_only_and_reports_names() {
+        let (_c, _s, dirs) = temp_dirs();
+        let ctl = "https://ctl.example.com";
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("alice"), full(ctl, Some("PEM-C")));
+        config
+            .profiles
+            .insert(name("ctl.example.com"), pin_only(ctl, "PEM-C"));
+        config
+            .profiles
+            .insert(name("carol"), full("https://c.example.com", Some("PEM-K")));
+        config.default_profile = Some(name("carol"));
+        seed(&dirs, &config).await;
+
+        let mut err = Vec::new();
+        run_ca_forget(
+            &dirs,
+            Some(ctl),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            &mut err,
+        )
+        .await
+        .expect("forget");
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(loaded.profiles[&name("alice")].ca_pem, None);
+        assert!(!loaded.profiles.contains_key(&name("ctl.example.com")));
+        assert_eq!(
+            loaded.profiles[&name("carol")].ca_pem.as_deref(),
+            Some("PEM-K")
+        );
+        assert_eq!(loaded.default_profile, Some(name("carol")));
+        assert_eq!(
+            lines(err),
+            "Stored CA trust removed for https://ctl.example.com (cleared: alice; pin-only \
+             entries deleted: ctl.example.com). System roots will be used for future \
+             connections to it.\n"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_lists_none_when_a_group_is_empty() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(A, Some("PEM")));
+        seed(&dirs, &config).await;
+        let out = commit_ca_forget(&dirs, A.to_string())
+            .await
+            .expect("forget");
+        assert_eq!(
+            out,
+            vec![
+                "Stored CA trust removed for https://a.example.com (cleared: alice; pin-only \
+                 entries deleted: none). System roots will be used for future connections to it."
+                    .to_string()
+            ]
+        );
+        let mut config = Config::default();
+        config.profiles.insert(name("zed"), pin_only(A, "PEM"));
+        seed(&dirs, &config).await;
+        let out = commit_ca_forget(&dirs, A.to_string())
+            .await
+            .expect("forget");
+        assert_eq!(
+            out,
+            vec![
+                "Stored CA trust removed for https://a.example.com (cleared: none; pin-only \
+                 entries deleted: zed). System roots will be used for future connections to it."
+                    .to_string()
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_on_unpinned_full_profiles_fails_with_nothing_to_forget() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(A, None));
+        seed(&dirs, &config).await;
+        let before = config_text(&dirs).await;
+        let mut err = Vec::new();
+        let e = run_ca_forget(
+            &dirs,
+            Some(A),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            &mut err,
+        )
+        .await
+        .expect_err("nothing to forget");
+        assert!(matches!(
+            e.current_context(),
+            CliError::Store(StoreError::NothingToForget { server }) if server == A
+        ));
+        assert!(err.is_empty());
+        assert_eq!(config_text(&dirs).await, before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_race_emptied_match_set_fails_typed_and_prints_no_success_line() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config.profiles.insert(name("alice"), full(A, Some("PEM")));
+        seed(&dirs, &config).await;
+        let (loaded, target) = load_ca_target(
+            &dirs,
+            Some(A),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+        )
+        .await
+        .expect("target");
+        let server = stage_ca_forget(&loaded, target.server).expect("stage");
+        assert_eq!(server, A);
+        // Every entry for the server disappears before the lock.
+        let mut other = Config::default();
+        other
+            .profiles
+            .insert(name("carol"), full("https://c.example.com", Some("PEM-K")));
+        seed(&dirs, &other).await;
+        let before = config_text(&dirs).await;
+
+        let e = commit_ca_forget(&dirs, server)
+            .await
+            .expect_err("emptied set");
+        assert!(matches!(
+            e.current_context(),
+            CliError::Store(StoreError::NothingToForget { server }) if server == A
+        ));
+        assert!(e.to_string().contains(A));
+        assert_eq!(config_text(&dirs).await, before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_server_wins_notice_survives_the_nothing_to_forget_failure() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut err = Vec::new();
+        let e = run_ca_forget(
+            &dirs,
+            Some(A),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Env),
+            &mut err,
+        )
+        .await
+        .expect_err("nothing to forget");
+        assert!(matches!(
+            e.current_context(),
+            CliError::Store(StoreError::NothingToForget { .. })
+        ));
+        let text = lines(err);
+        assert!(text.contains("UPTRAKIT_PROFILE=ci"), "{text}");
+        assert!(!text.contains("Stored CA trust removed"), "{text}");
     }
 }

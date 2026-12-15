@@ -426,3 +426,355 @@ fn ca_trust_rotation_warns_with_the_stored_fingerprint() {
         Some(pem.as_str())
     );
 }
+
+/// Parsed `config.json` of the child's home.
+fn saved_config(env: &Env) -> serde_json::Value {
+    let text = fs::read_to_string(env.config_dir().join("config.json")).expect("read config");
+    serde_json::from_str(&text).expect("config json")
+}
+
+/// A mock Controller serving `pem` as its CA.
+fn mock_ca(pem: &str) -> httpmock::MockServer {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/api/v1/pki/ca.crt");
+        then.status(200).body(pem);
+    });
+    server
+}
+
+#[test]
+fn ca_trust_server_flag_rotates_every_match_and_leaves_stdout_empty() {
+    let (new_pem, fingerprint) = self_signed_ca();
+    let (old_pem, _) = self_signed_ca();
+    let server = mock_ca(&new_pem);
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {
+            "alice": {"server": base, "email": "alice@e.com", "ca_pem": old_pem},
+            "bob": {"server": base, "email": "bob@e.com"},
+            "a.example.com": {"server": base, "ca_pem": old_pem},
+            "carol": {"server": "https://c.example.com", "email": "c@e.com", "ca_pem": "PEM-C"}
+        },
+        "default_profile": "carol"
+    })
+    .to_string();
+    env.seed(&config, CREDENTIALS_JSON);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "ca", "trust", "--server", &base, &tofu]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).ends_with(&format!(
+            "Controller CA trusted and stored for 3 profile(s) on {base}: a.example.com, alice, bob.\n"
+        )),
+        "{}",
+        text(&out.stderr)
+    );
+    let saved = saved_config(&env);
+    for key in ["alice", "bob", "a.example.com"] {
+        assert_eq!(
+            saved["profiles"][key]["ca_pem"].as_str(),
+            Some(new_pem.as_str()),
+            "{key}"
+        );
+    }
+    assert_eq!(saved["profiles"]["carol"]["ca_pem"], "PEM-C");
+    assert_eq!(saved["profiles"].as_object().expect("map").len(), 4);
+    assert_eq!(saved["default_profile"], "carol");
+}
+
+#[test]
+fn ca_trust_profile_flag_selects_its_server() {
+    let (new_pem, fingerprint) = self_signed_ca();
+    let server = mock_ca(&new_pem);
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {
+            "alice": {"server": base, "email": "alice@e.com"},
+            "bob": {"server": "https://b.example.com", "email": "bob@e.com"}
+        },
+        "default_profile": "bob"
+    })
+    .to_string();
+    env.seed(&config, CREDENTIALS_JSON);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "ca", "trust", "--profile", "alice", &tofu]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains(&format!("1 profile(s) on {base}: alice.")),
+        "{}",
+        text(&out.stderr)
+    );
+    let saved = saved_config(&env);
+    assert_eq!(
+        saved["profiles"]["alice"]["ca_pem"].as_str(),
+        Some(new_pem.as_str())
+    );
+    assert!(saved["profiles"]["bob"]["ca_pem"].is_null());
+}
+
+#[test]
+fn ca_trust_origins_flag_server_beats_env_profile_but_env_server_does_not() {
+    let (new_pem, fingerprint) = self_signed_ca();
+    let server = mock_ca(&new_pem);
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {"alice": {"server": base, "email": "alice@e.com"}},
+        "default_profile": "alice"
+    })
+    .to_string();
+    env.seed(&config, CREDENTIALS_JSON);
+    let tofu = format!("--tofu={fingerprint}");
+
+    // Env profile that names no stored profile loses to the --server flag.
+    let out = env.run_env(
+        &["auth", "ca", "trust", "--server", &base, &tofu],
+        &[("UPTRAKIT_PROFILE", "ci")],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let err = text(&out.stderr);
+    assert!(err.contains("ignoring UPTRAKIT_PROFILE=ci"), "{err}");
+    assert!(
+        err.contains(&format!("using the --server target {base}")),
+        "{err}"
+    );
+    assert_eq!(
+        saved_config(&env)["profiles"]["alice"]["ca_pem"].as_str(),
+        Some(new_pem.as_str())
+    );
+
+    // The same names from the environment: the unknown profile fails.
+    let out = env.run_env(
+        &["auth", "ca", "trust", &tofu],
+        &[
+            ("UPTRAKIT_SERVER", base.as_str()),
+            ("UPTRAKIT_PROFILE", "ci"),
+        ],
+    );
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("unknown profile 'ci'") && err.contains("alice"),
+        "{err}"
+    );
+}
+
+#[test]
+fn ca_trust_env_server_selects_the_server() {
+    let (new_pem, fingerprint) = self_signed_ca();
+    let server = mock_ca(&new_pem);
+    let base = server.base_url();
+
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run_env(
+        &["auth", "ca", "trust", &tofu],
+        &[("UPTRAKIT_SERVER", base.as_str())],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains("as pin-only entry '127.0.0.1:"),
+        "{}",
+        text(&out.stderr)
+    );
+    let saved = saved_config(&env);
+    assert_eq!(saved["profiles"].as_object().expect("map").len(), 3);
+    assert!(saved["profiles"]["alice"]["ca_pem"].is_null());
+}
+
+#[test]
+fn ca_trust_without_tofu_and_no_match_fails_with_the_hint() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let before = saved_config(&env);
+    let out = env.run(&["auth", "ca", "trust", "--server", "https://z.example.com"]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains(
+            "no stored profile matches server 'https://z.example.com', so there is no CA pin \
+             to rotate; pass --tofu (or --tofu=<fingerprint>) to establish first-contact trust"
+        ),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(saved_config(&env), before);
+}
+
+#[test]
+fn ca_trust_rotation_warning_uses_the_healthy_pin_when_a_damaged_one_sorts_first() {
+    let (new_pem, fingerprint) = self_signed_ca();
+    let (old_pem, old_fingerprint) = self_signed_ca();
+    let server = mock_ca(&new_pem);
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {
+            "aaa": {"server": base, "email": "a@e.com", "ca_pem": "garbage"},
+            "bbb": {"server": base, "email": "b@e.com", "ca_pem": old_pem}
+        },
+        "default_profile": "aaa"
+    })
+    .to_string();
+    env.seed(&config, CREDENTIALS_JSON);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "ca", "trust", "--server", &base, &tofu]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains(&format!("stored: {old_fingerprint}")), "{err}");
+    let saved = saved_config(&env);
+    for key in ["aaa", "bbb"] {
+        assert_eq!(
+            saved["profiles"][key]["ca_pem"].as_str(),
+            Some(new_pem.as_str())
+        );
+    }
+}
+
+fn forget_config() -> String {
+    json!({
+        "profiles": {
+            "alice": {"server": "https://ctl.example.com", "email": "alice@e.com", "ca_pem": "PEM-C"},
+            "ctl.example.com": {"server": "https://ctl.example.com", "ca_pem": "PEM-C"},
+            "carol": {"server": "https://c.example.com", "email": "c@e.com", "ca_pem": "PEM-K"}
+        },
+        "default_profile": "carol"
+    })
+    .to_string()
+}
+
+const FORGET_LINE: &str = "Stored CA trust removed for https://ctl.example.com (cleared: alice; \
+                           pin-only entries deleted: ctl.example.com). System roots will be used \
+                           for future connections to it.\n";
+
+fn assert_forgotten(env: &Env) {
+    let saved = saved_config(env);
+    let at = |pointer: &str| saved.pointer(pointer).cloned();
+    assert_eq!(at("/profiles/alice/ca_pem"), Some(serde_json::Value::Null));
+    assert!(at("/profiles/alice/email").is_some());
+    assert_eq!(at("/profiles/ctl.example.com"), None);
+    assert_eq!(at("/profiles/carol/ca_pem"), Some(json!("PEM-K")));
+    assert_eq!(at("/default_profile"), Some(json!("carol")));
+}
+
+#[test]
+fn ca_forget_server_flag_clears_matches_and_leaves_stdout_empty() {
+    let env = Env::new();
+    env.seed(&forget_config(), CREDENTIALS_JSON);
+    let out = env.run(&[
+        "auth",
+        "ca",
+        "forget",
+        "--server",
+        "https://ctl.example.com",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), FORGET_LINE);
+    assert_forgotten(&env);
+}
+
+#[test]
+fn ca_forget_profile_flag_selects_its_server() {
+    let env = Env::new();
+    env.seed(&forget_config(), CREDENTIALS_JSON);
+    let out = env.run(&["auth", "ca", "forget", "--profile", "alice"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), FORGET_LINE);
+    assert_forgotten(&env);
+}
+
+#[test]
+fn ca_forget_env_server_selects_the_server_and_flag_server_beats_env_profile() {
+    let env = Env::new();
+    env.seed(&forget_config(), CREDENTIALS_JSON);
+    let out = env.run_env(
+        &["auth", "ca", "forget"],
+        &[("UPTRAKIT_SERVER", "https://ctl.example.com")],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), FORGET_LINE);
+    assert_forgotten(&env);
+
+    let env = Env::new();
+    env.seed(&forget_config(), CREDENTIALS_JSON);
+    let out = env.run_env(
+        &[
+            "auth",
+            "ca",
+            "forget",
+            "--server",
+            "https://ctl.example.com",
+        ],
+        &[("UPTRAKIT_PROFILE", "ci")],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains("ignoring UPTRAKIT_PROFILE=ci"), "{err}");
+    assert!(err.ends_with(FORGET_LINE), "{err}");
+
+    let env = Env::new();
+    env.seed(&forget_config(), CREDENTIALS_JSON);
+    let out = env.run_env(
+        &["auth", "ca", "forget"],
+        &[
+            ("UPTRAKIT_SERVER", "https://ctl.example.com"),
+            ("UPTRAKIT_PROFILE", "ci"),
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("unknown profile 'ci'"));
+}
+
+#[test]
+fn ca_forget_without_target_or_without_trust_fails() {
+    let env = Env::new();
+    env.seed(r#"{"profiles": {}}"#, r#"{"tokens": {}}"#);
+    let out = env.run(&["auth", "ca", "forget"]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains(
+            "no CA trust target; supply --server <url> (or --profile <name>) to choose which \
+             server's CA trust to forget"
+        ),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let before = saved_config(&env);
+    let out = env.run(&["auth", "ca", "forget", "--server", "https://a.example.com"]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains(
+            "no stored profile for server 'https://a.example.com' holds CA trust; there is \
+             nothing to forget"
+        ),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(saved_config(&env), before);
+}

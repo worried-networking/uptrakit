@@ -9,24 +9,6 @@ use uptrakit_directories::AppDirs;
 
 pub use uptrakit_openapi_client::UptrakitClient;
 
-/// Resolve `server`/`ca_pem` from the store's default profile, if any.
-///
-/// Survives the four-case resolver rewrite (`resolve_server_and_token_with`)
-/// because `login`, `auth ca trust`, and `auth ca status` still consult the
-/// default profile directly rather than through the resolver.
-pub(crate) fn default_profile_server_and_ca(
-    config: &crate::store::Config,
-) -> (Option<String>, Option<String>) {
-    match config
-        .default_profile
-        .as_ref()
-        .and_then(|name| config.profiles.get(name))
-    {
-        Some(profile) => (Some(profile.server.clone()), profile.ca_pem.clone()),
-        None => (None, None),
-    }
-}
-
 /// Render an [`ArgOrigin`] as the concrete source text (flag or env var
 /// name) for use in error messages that must name the source, never speak
 /// generically about "the value".
