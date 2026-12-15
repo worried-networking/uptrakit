@@ -1617,11 +1617,12 @@ Do **not** use `add_root_certificate` — deprecated in reqwest 0.13 because it 
 `crates/ui/cli/src/commands/auth.rs`.
 
 `establish_ca_trust(server: &str, fingerprint_hint: Option<&str>, allow_rotation: bool, stored_pin: Option<&str>) -> Result<String>` — shared
-bootstrap function used by `auth login --tofu` and `auth ca trust`. Fetches `GET /api/v1/pki/ca.crt`, verifies the SHA-256 fingerprint (or asks for
-interactive confirmation), compares against `stored_pin` for the rotation gate, and **returns the accepted PEM without persisting it**. The caller
-stores the returned PEM in its own locked store write and prints the "trusted and stored" line there, so a failure before the write announces and
-stores nothing. `allow_rotation` makes a differing or unreadable stored pin a warning (`auth ca trust`) instead of an error (`auth login`). Located in
-`crates/ui/cli/src/commands/auth.rs`.
+bootstrap function used by `auth login --tofu` and `auth ca trust`. Fetches `GET /api/v1/pki/ca.crt`, compares against
+`stored_pin` for the rotation gate, then verifies the SHA-256 fingerprint (or asks for interactive confirmation), and
+**returns the accepted PEM without persisting it**. The caller stores the returned PEM in its own locked store write and
+prints the "trusted and stored" line there, so a failure before the write announces and stores nothing.
+`allow_rotation` makes a differing or unreadable stored pin a warning (`auth ca trust`) instead of an error
+(`auth login`). Located in `crates/ui/cli/src/commands/auth.rs`.
 
 ## Constant-Time Secret Comparison
 

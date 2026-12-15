@@ -70,7 +70,8 @@ pub struct Config {
     /// Every stored entry (full profiles and pin-only entries), keyed by name.
     #[serde(default)]
     pub profiles: BTreeMap<ProfileName, ProfileConfig>,
-    /// The profile used when no `--profile` or `--token` is given. Never a
+    /// The profile used when no `--profile` or `--token` is given; it also
+    /// supplies the server for `--token` without `--server`. Never a
     /// pin-only entry; `None` when no profile is the default.
     #[serde(default)]
     pub default_profile: Option<ProfileName>,
@@ -80,7 +81,7 @@ pub struct Config {
 #[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileCredential {
-    /// The API token minted by the login that created this profile.
+    /// The API token minted by the most recent login to this profile.
     pub token: SecretString,
 }
 

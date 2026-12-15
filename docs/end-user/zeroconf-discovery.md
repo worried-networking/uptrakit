@@ -125,9 +125,11 @@ When the CLI does browse:
 - **Accept a discovered controller** -- the CLI automatically runs the interactive TOFU (trust-on-first-use)
   ceremony: it fetches the controller's CA and cross-checks it against the mDNS-advertised fingerprint. Nothing is
   saved at that point. The accepted CA pin is stored with the profile only after the login succeeds; if the login
-  fails or you abort, no profile, pin, or token is left behind.
+  fails or you abort, no profile or pin is stored. If the Controller had already granted the token, that token stays
+  live there, and the CLI prints how to revoke it.
 - **Decline and type the URL manually** (even the exact same URL) -- no TOFU ceremony runs. The connection uses
-  system trust roots unless you separately pass `--tofu` on the `login` command; the CLI prints a hint on this
+  the CA pin already stored for that server, if any, otherwise system trust roots, unless you pass `--tofu` on the
+  `login` command; the CLI prints a hint on this
   fallback path reminding you of that.
 
 See [CLI Usage Guide](cli-usage.md#authentication) for the full flag reference and

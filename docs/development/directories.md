@@ -5,7 +5,7 @@ overrides, and secure file/directory permissions provided by the `uptrakit-direc
 
 ## Cross-Platform Directory Resolution
 
-All binaries (controller, agent, MQTT service, scheduler) use the `uptrakit-directories` crate for
+All binaries (controller, agent, MQTT service, scheduler, CLI) use the `uptrakit-directories` crate for
 cross-platform directory resolution. The crate uses the `directories` crate (`ProjectDirs`) to
 follow platform conventions:
 
@@ -15,7 +15,7 @@ follow platform conventions:
 | macOS    | `~/Library/Application Support/org.uptrakit.{app}/` | `~/Library/Application Support/org.uptrakit.{app}/` |
 | Windows  | `{FOLDERID_RoamingAppData}\uptrakit\{app}\`         | `{FOLDERID_LocalAppData}\uptrakit\{app}\`           |
 
-Where `{app}` is one of: `controller`, `agent`, `agent-ssh`, `mqtt`, `scheduler`.
+Where `{app}` is one of: `controller`, `agent`, `agent-ssh`, `mqtt`, `scheduler`, `cli`.
 
 ## Config vs State Separation
 

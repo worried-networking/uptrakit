@@ -244,13 +244,15 @@ _Avoid_: TOFU enabled (ambiguous — every mode is "enabled" in some sense).
 The mechanism by which the `uptrakit` CLI establishes and persists trust in a Controller's
 self-managed CA certificate. The CLI fetches the CA from `GET /api/v1/pki/ca.crt`, verifies
 the SHA-256 fingerprint interactively or against a supplied value, and stores the PEM as the
-per-profile `ca_pem` of every **auth profile** (full or pin-only) for that Controller, which
-then becomes the sole TLS trust anchor for connections made as those profiles.
+per-profile `ca_pem`, which then becomes the sole TLS trust anchor for connections made as that profile.
+`auth login` stores it on the profile it writes; `auth ca trust` stores it on every **auth profile** (full or
+pin-only) for that Controller.
 Deliberate first-contact entry points are three: `uptrakit auth login --tofu` (bootstrap),
 `uptrakit auth ca trust --server <url> --tofu[=<fingerprint>]` (also a bootstrap path: creates a
 pin-only entry), and a discovery-accepted `uptrakit auth login` that carries no flag (the
 interactive ceremony is implied). `uptrakit auth ca trust` is also the rotation tool and re-pins
-every profile on the Controller in one command.
+every profile on the Controller in one command; without `--tofu` it also sets the first pin of a stored
+profile that has none.
 _Avoid_: TOFU mode (reserved for Service bootstrap flags).
 
 **Trust Domain**:

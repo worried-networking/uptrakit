@@ -96,8 +96,8 @@ scoped to Services (Agents, MQTT, etc.).
 
 The CA pin is stored **per auth profile**: each entry in the CLI's `config.json` has its own optional `ca_pem`
 (a PEM certificate; absent means system roots). An entry is either a full profile (it has an email and a token) or
-a **pin-only entry** (a server and a pin, no email, no token). Every connection to a Controller trusts exactly the
-pin of the entry it resolves to and no system roots. See [Auth profiles](../end-user/cli-usage.md#auth-profiles)
+a **pin-only entry** (a server and a pin, no email, no token). When a pin applies, the connection trusts only that
+pin and no system roots. When none applies, it uses system roots. See [Auth profiles](../end-user/cli-usage.md#auth-profiles)
 for the profile model.
 
 When several entries name the same server, the CLI treats the pin as a property of the server:
@@ -118,20 +118,22 @@ When several entries name the same server, the CLI treats the pin as a property 
 | `uptrakit auth ca trust`                              | Rotate CA trust for a server that already has an entry: re-pins every entry for that server (interactive confirmation)                                      |
 | `uptrakit auth ca trust --tofu=<fp>`                  | Non-interactive rotation                                                                                                                                    |
 | `uptrakit auth ca trust --server <url> --tofu[=<fp>]` | First contact without logging in: when no entry matches the server, creates a pin-only entry that holds the pin (named after the host)                      |
-| `uptrakit auth ca status`                             | Show the stored CA fingerprint of each entry for the target server (or of every entry when no target is given)                                              |
+| `uptrakit auth ca status`                             | Show the stored CA fingerprint of each entry for the target server (or of every entry when there is no selector and no default profile)                     |
 | `uptrakit auth ca forget`                             | Remove stored trust for a server: clears the pin of full profiles, deletes pin-only entries; fails when no entry for the server holds trust; needs a target |
 
 The three `auth ca` commands send no token. They pick the server from `--server <url>`, or from `--profile <name>`
 (the server of that entry), or from the default profile. `--server` together with a `--profile` that names an entry
 on a different server is an error. `UPTRAKIT_PROFILE` naming a profile that does not exist is ignored with a notice
-when `--server` is given as a flag. Without `--tofu`, `auth ca trust` fails when no entry matches the server:
-a pin can be rotated only where one exists, and first contact must be requested deliberately with `--tofu`.
+when `--server` is given as a flag. Without `--tofu`, `auth ca trust` fails when no entry matches the server,
+so first contact with an unknown server must be requested deliberately with `--tofu`. When an entry matches, it
+pins that entry after confirmation, also if the entry had no pin before.
 
 `auth ca trust` and `auth ca forget` print their notices and their success line to stderr and leave stdout empty.
 
 ### First-contact entry points
 
-Trust on first use happens only through three deliberate actions. Nothing else pins a CA.
+Trust on first use happens through three deliberate entry points. A bare `auth ca trust` (without `--tofu`) also sets
+the first pin of a stored profile that has none, after the same confirmation.
 
 1. `uptrakit auth login --tofu` or `--tofu=<fp>`: the CLI fetches the Controller CA, verifies or confirms the
    fingerprint, and stores the pin in the profile that the login writes.
@@ -187,7 +189,7 @@ even when an explicit fingerprint is supplied. Use `auth ca trust` for rotation.
 Earlier versions kept one CA pin for the whole CLI. The per-profile store does not migrate it: the old
 `ca_pem` and `server` values in `config.json` are dropped, and so is the stored token. After the upgrade, a command
 that you give `--server` and `--token` fails TLS verification against a private-CA Controller, and any other
-command reports `Not logged in`. Re-establish trust on purpose:
+command that sends a token reports `Not logged in`. Re-establish trust on purpose:
 
 ```sh
 # Interactive: log in again and confirm the fingerprint

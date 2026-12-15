@@ -14,15 +14,15 @@ plugin configuration, autodiscovery management, and server settings management.
 
 Every command accepts these global flags:
 
-| Flag                      | Description                                                                                                                                           |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--server <URL>`          | Controller URL (overrides `UPTRAKIT_SERVER`). Never combined with a stored profile; see [Which profile a command uses](#which-profile-a-command-uses) |
-| `--token <TOKEN>`         | API token (overrides `UPTRAKIT_TOKEN`). Used instead of any stored token; cannot be combined with `--profile`                                         |
-| `--profile <NAME>`        | Auth profile to use for this invocation (overrides `UPTRAKIT_PROFILE` and the default profile)                                                        |
-| `--insecure`              | Skip TLS certificate verification (development only; prints a warning to stderr)                                                                      |
-| `--timeout <SECONDS>`     | API request timeout in seconds (overrides `UPTRAKIT_TIMEOUT`; default: 30)                                                                            |
-| `-o`, `--output <FORMAT>` | Output format: `human` (default), `json`, `yaml`                                                                                                      |
-| `--version`               | Show version and build metadata                                                                                                                       |
+| Flag                      | Description                                                                                                                                                                        |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--server <URL>`          | Controller URL (overrides `UPTRAKIT_SERVER`). Commands that send a token never combine it with a stored profile; see [Which profile a command uses](#which-profile-a-command-uses) |
+| `--token <TOKEN>`         | API token (overrides `UPTRAKIT_TOKEN`). Used instead of any stored token; cannot be combined with `--profile`                                                                      |
+| `--profile <NAME>`        | Auth profile to use for this invocation (overrides `UPTRAKIT_PROFILE` and the default profile)                                                                                     |
+| `--insecure`              | Skip TLS certificate verification (development only; prints a warning to stderr)                                                                                                   |
+| `--timeout <SECONDS>`     | API request timeout in seconds (overrides `UPTRAKIT_TIMEOUT`; default: 30)                                                                                                         |
+| `-o`, `--output <FORMAT>` | Output format: `human` (default), `json`, `yaml`                                                                                                                                   |
+| `--version`               | Show version and build metadata                                                                                                                                                    |
 
 ## Entity IDs
 
@@ -33,7 +33,7 @@ rejects invalid values immediately with a descriptive error message.
 ## Environment Variables
 
 The CLI reads the following environment variables. For the same setting, a CLI flag takes precedence over its
-environment variable. Neither a flag nor an environment variable is merged with a stored profile: see
+environment variable. A stored token is never combined with `--server` or `UPTRAKIT_SERVER`: see
 [Which profile a command uses](#which-profile-a-command-uses) for what happens when they meet.
 
 | Variable           | Description                                                                                                                             |
@@ -117,8 +117,8 @@ is shortened and ends in a short hash.
 | `uptrakit auth switch <PROFILE>` | Makes `<PROFILE>` the default. Fails for an unknown name, a pin-only entry, or a token with no profile entry.                                                                                                                                                                |
 | `uptrakit auth remove <PROFILE>` | Deletes the profile and its stored token (local only). Removing the default profile fails while other full profiles exist: switch first. Removing the only full profile also clears the default.                                                                             |
 
-`auth list` annotates entries that are not ordinary profiles: `(pin only)` is an entry that holds only a CA pin and
-was created by `auth ca trust` before any login; `(pin only, stray credential)` is a pin-only entry that also has a
+`auth list` annotates entries that are not ordinary profiles: `(pin only)` is an entry that holds only a CA pin, created
+by `auth ca trust` or kept by `auth remove`; `(pin only, stray credential)` is a pin-only entry that also has a
 token left over from an interrupted login; `(orphaned credential)` is a stored token with no profile. In the
 structured output these are the `state` values `pin_only`, `pin_only_stray_credential` and `orphaned_credential`;
 an ordinary profile is `ok`, and a profile with no stored token is `no_token`. Pin-only entries and orphaned
@@ -160,7 +160,8 @@ Every Controller URL the CLI accepts, from `--server`, `UPTRAKIT_SERVER`, the lo
 
 **Breaking change:** a URL that embeds Basic-auth credentials, such as `https://user:password@uptrakit.example/`,
 is now rejected. Earlier versions accepted it without validation and sent the credentials as HTTP Basic auth.
-Move the credentials out of the URL (for example into the reverse proxy configuration or a client certificate).
+Remove the credentials from the URL. The CLI cannot send proxy Basic-auth credentials or a client certificate, so
+the proxy must let the CLI reach the Controller without them (for example, restrict access by network instead).
 
 ### Upgrading from a single-login CLI
 

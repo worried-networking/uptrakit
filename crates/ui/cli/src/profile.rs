@@ -219,8 +219,11 @@ pub enum ArgOrigin {
 /// env var may carry the identical string.
 #[derive(Debug, Clone, Copy)]
 pub struct GlobalOrigins {
+    /// Where the global `--server` value came from.
     pub server: ArgOrigin,
+    /// Where the global `--token` value came from.
     pub token: ArgOrigin,
+    /// Where the global `--profile` value came from.
     pub profile: ArgOrigin,
 }
 

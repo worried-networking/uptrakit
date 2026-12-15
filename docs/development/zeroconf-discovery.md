@@ -78,11 +78,11 @@ discovery consumer with its own flow, not a reuse of `service-sdk::discovery`:
    to manual entry rather than aborting login.
 3. Zero, one, or multiple results drive the interactive prompt (single-hit confirm, multi-hit numbered menu,
    `parse_selection()` for input validation).
-4. If the operator accepts a discovered controller, `login()` synthesizes an implicit TOFU ceremony
+4. The accepted URL passes `capture_server_url(&url, ServerUrlSource::Discovery)` like every other server
+   source.
+5. If the operator accepted a discovered controller, `login()` synthesizes an implicit TOFU ceremony
    (`effective_tofu = Some(String::new())`) unless `--insecure` was passed or `--tofu` was already given
-   explicitly.
-5. The accepted URL passes `capture_server_url(&url, ServerUrlSource::Discovery)` like every other server
-   source. Nothing is persisted at this point: the pin returned by `establish_ca_trust()` and the profile are
+   explicitly. Nothing is persisted at this point: the pin returned by `establish_ca_trust()` and the profile are
    written together only after the token grant (see the CLI Trust Flow).
 6. Before `establish_ca_trust()` runs, `cross_check_advertised()` compares the mDNS-advertised `ca_fp` against
    the fingerprint of the CA actually fetched from `/api/v1/pki/ca.crt` -- see
