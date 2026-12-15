@@ -238,8 +238,7 @@ pub async fn resolve_server_and_token_with(
     profile_selection: Option<&str>,
     origins: GlobalOrigins,
 ) -> Result<(String, String, Option<String>)> {
-    let profile = parse_profile_selection(profile_selection, origins.profile)
-        .map_err(|e| report!(CliError::Other(e.to_string())))?;
+    let profile = parse_profile_selection(profile_selection, origins.profile).context_to()?;
 
     if token_override.is_some() && profile.is_some() {
         bail!(CliError::TokenProfileConflict {
@@ -293,9 +292,9 @@ pub async fn authenticated_client_with_pin(
     .map_err(|e| {
         if ca_pem.is_some() {
             e.attach(format!(
-                "connection failed with a pinned CA; if the controller CA has rotated, run \
+                "connection failed with a pinned CA; if the Controller CA has rotated, run \
                  'uptrakit auth ca trust --server {server}' to re-establish trust; if the \
-                 controller now uses a public CA, run 'uptrakit auth ca forget --server {server}' \
+                 Controller now uses a public CA, run 'uptrakit auth ca forget --server {server}' \
                  to return to system roots"
             ))
         } else {

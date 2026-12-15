@@ -1617,7 +1617,7 @@ Do **not** use `add_root_certificate` — deprecated in reqwest 0.13 because it 
 `crates/ui/cli/src/commands/auth.rs`.
 
 ```rust
-establish_ca_trust(
+pub async fn establish_ca_trust(
     server: &str,
     fingerprint_hint: Option<&str>,
     allow_rotation: bool,

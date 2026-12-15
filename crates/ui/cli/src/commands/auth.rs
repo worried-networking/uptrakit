@@ -511,7 +511,7 @@ impl HumanOutput for AuthListOutput {
 }
 
 /// List every stored profile key across both store files, in key order.
-/// Never reads or emits token material.
+/// Never emits token material.
 pub async fn list(dirs: &AppDirs) -> Result<AuthListOutput> {
     let (config, credentials) = crate::store::load_store_locked(dirs).await?;
     let rows = classify_rows(&config, &credentials)
@@ -739,7 +739,7 @@ fn compute_login_target(
             ArgOrigin::Absent
         },
     )
-    .map_err(|e| report!(CliError::Other(e.to_string())))
+    .context_to()
 }
 
 /// Pre-flight `--server` mismatch: when the login target names an existing
@@ -857,7 +857,7 @@ pub async fn login(
                             eprintln!(
                                 "Tip: manual entry uses the CA pin stored for that server, if \
                                  any, otherwise system trust roots; pass --tofu to pin a \
-                                 self-hosted controller's CA."
+                                 self-hosted Controller's CA."
                             );
                         }
                         let raw = prompt("Server URL: ")?;
@@ -1692,8 +1692,8 @@ pub(crate) fn resolve_ca_target(
                 "Notice: ignoring UPTRAKIT_PROFILE={raw}: no stored profile has that name; \
                  using the --server target {server}."
             ));
-        } else if let Some(name) = parse_profile_selection(Some(raw), origins.profile)
-            .map_err(|e| report!(CliError::Other(e.to_string())))?
+        } else if let Some(name) =
+            parse_profile_selection(Some(raw), origins.profile).context_to()?
         {
             return Err(crate::store::unknown_profile_error(config, &name));
         }
@@ -1744,7 +1744,7 @@ pub(crate) async fn load_ca_target(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaPinState {
-    /// The profile pins a controller CA.
+    /// The profile pins a Controller CA.
     Pinned,
     /// The profile pins nothing; system roots are used.
     SystemRoots,
@@ -3831,6 +3831,43 @@ mod login_write_on_success_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn write_login_result_upgrade_of_a_pin_only_entry_keeps_its_key_and_pin() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("ci"),
+            ProfileConfig::new(server.to_string(), None, Some("stored-pin".to_string())),
+        );
+        save_config(&dirs, &config).await.expect("seed config");
+
+        let outcome = write_login_result(
+            &dirs,
+            server,
+            Some(&name("ci")),
+            "alice@example.com",
+            Some("stored-pin"),
+            None,
+            SecretString::new("tok"),
+        )
+        .await
+        .expect("write must succeed");
+        assert_eq!(outcome.target_name, name("ci"));
+        assert_eq!(outcome.displaced, None);
+
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles.keys().cloned().collect::<Vec<_>>(),
+            vec![name("ci")]
+        );
+        let entry = &config.profiles[&name("ci")];
+        assert_eq!(entry.email.as_deref(), Some("alice@example.com"));
+        assert_eq!(entry.ca_pem.as_deref(), Some("stored-pin"));
+        let creds = load_credentials(&dirs).await.expect("load credentials");
+        assert!(creds.tokens.contains_key(&name("ci")));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn write_login_result_born_pinned_creation_via_sibling_pin() {
         let (_cfg, _state, dirs) = temp_dirs();
         let server = "https://ctrl.example.com";
@@ -4929,6 +4966,34 @@ mod remove_tests {
         );
     }
 
+    /// A pin-only entry already keeps the trust for the server, so the removal
+    /// must not write a second one.
+    #[tokio::test(start_paused = true)]
+    async fn pinned_with_a_pin_only_sibling_is_plain_delete() {
+        let (_c, _s, dirs) = temp_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("alice"), full("https://ctl.example.com", Some("pem")));
+        config
+            .profiles
+            .insert(name("trust"), pin_only("https://ctl.example.com"));
+        seed(&dirs, config, &["alice"]).await;
+
+        let notices = remove(&dirs, name("alice")).await.expect("remove");
+        assert!(notices.is_empty(), "{notices:?}");
+        let (config, creds) = stores(&dirs).await;
+        assert_eq!(
+            config.profiles.keys().cloned().collect::<Vec<_>>(),
+            vec![name("trust")]
+        );
+        assert_eq!(
+            config.profiles[&name("trust")].ca_pem.as_deref(),
+            Some("pem")
+        );
+        assert!(creds.tokens.is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn pin_only_removal_is_plain_delete() {
         let (_c, _s, dirs) = temp_dirs();
@@ -5194,6 +5259,10 @@ mod ca_status_tests {
         ];
         for (server, o, expected) in cases {
             let err = target(&config(), server, Some("bad name!"), o).expect_err("malformed");
+            assert!(matches!(
+                err.current_context(),
+                CliError::InvalidProfileSelection(_)
+            ));
             assert_eq!(err.current_context().to_string(), expected);
         }
     }

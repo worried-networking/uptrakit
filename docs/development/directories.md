@@ -71,8 +71,9 @@ The `uptrakit` CLI binary also supports:
 for the same setting are equivalent, and the flag wins over the variable:
 
 1. `--token` together with `--profile` is rejected.
-2. With `--token`, the server is `--server`, else the default profile's server
-   (a pin-only default does not count). When the default profile supplies the
+2. With `--token`, the server is `--server`, else the default profile's server.
+   Without a default profile, or when the default is a pin-only entry, the
+   command fails with `Not logged in`. When the default profile supplies the
    server and has its own CA pin, that pin applies. Otherwise the CA pin is the
    one stored for that server, and profiles with different pins for it are an
    error.

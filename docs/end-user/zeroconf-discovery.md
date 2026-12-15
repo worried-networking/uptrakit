@@ -127,8 +127,8 @@ When the CLI does browse:
 
 **Trust asymmetry.** Accepting a discovered controller and typing the same URL in by hand are not equivalent:
 
-- **Accept a discovered controller** -- the CLI automatically runs the
-  interactive TOFU (trust-on-first-use) ceremony. It fetches the controller's CA
+- **Accept a discovered Controller** -- the CLI automatically runs the
+  interactive TOFU (trust-on-first-use) ceremony. It fetches the Controller's CA
   and cross-checks it against the mDNS-advertised fingerprint. Nothing is saved
   at that point. The accepted CA pin is stored with the profile only after the
   login succeeds. If the login fails or you abort, no profile or pin is stored.

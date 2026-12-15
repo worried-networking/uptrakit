@@ -967,6 +967,44 @@ fn ca_trust_bare_tofu_without_a_terminal_fails_before_writing() {
     );
 }
 
+/// Without `--tofu`, a stored entry for the server is enough to start the
+/// confirmation ceremony. The missing terminal then stops it.
+#[test]
+fn ca_trust_without_tofu_and_with_a_match_reaches_the_confirmation() {
+    use httpmock::prelude::*;
+
+    let (pem, _) = self_signed_ca();
+    let server = MockServer::start();
+    let ca_endpoint = server.mock(|when, then| {
+        when.method(GET).path("/api/v1/pki/ca.crt");
+        then.status(200).body(pem.as_str());
+    });
+    let base = server.base_url();
+
+    let env = Env::new();
+    env.seed(
+        &format!(
+            r#"{{"profiles": {{"alice": {{"server": "{base}", "email": "alice@example.com"}}}}}}"#
+        ),
+        r#"{"tokens": {}}"#,
+    );
+    let before = fs::read(env.config_dir().join("config.json")).expect("read config");
+
+    let out = env.run(&["auth", "ca", "trust", "--server", &base]);
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("requires interactive confirmation when no fingerprint is provided"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no stored profile matches"), "{stderr}");
+    ca_endpoint.assert_calls(1);
+    assert_eq!(
+        fs::read(env.config_dir().join("config.json")).expect("read config"),
+        before
+    );
+}
+
 #[test]
 fn ca_trust_name_exhaustion_fails_with_the_reason_text_and_writes_nothing() {
     use sha2::{Digest as _, Sha256};

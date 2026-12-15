@@ -86,7 +86,7 @@ discovery consumer with its own flow, not a reuse of `service-sdk::discovery`:
 4. The accepted URL passes
    `capture_server_url(&url, ServerUrlSource::Discovery)` like every other
    server source.
-5. If the operator accepted a discovered controller, `login()` synthesizes an
+5. If the Operator accepted a discovered Controller, `login()` synthesizes an
    implicit TOFU ceremony (`effective_tofu = Some(String::new())`). It does not
    when `--insecure` was passed or `--tofu` was already given explicitly.
    Nothing is persisted at this point. The pin returned by

@@ -886,6 +886,29 @@ mod tests {
         assert_ne!(name, removed);
     }
 
+    /// The widened name must be free in `credentials.json` too: an orphaned
+    /// credential under the short suffix must not be taken over.
+    #[test]
+    fn host_form_width_six_collision_with_a_credential_key_widens_suffix() {
+        let host = "example.com";
+        let server = "https://server-x";
+        let digest = sha256_hex(server.as_bytes());
+        let suffixed = |width: usize| -> ProfileName {
+            let suffix: String = digest.chars().take(width).collect();
+            format!("{host}-{suffix}").parse().expect("valid")
+        };
+        let credential_keys: BTreeSet<ProfileName> = [
+            host.parse().expect("valid"),
+            suffixed(MIN_HOST_SUFFIX_WIDTH),
+        ]
+        .into();
+
+        let result =
+            derive_host_form_name(&BTreeSet::new(), &credential_keys, host, None, server, None)
+                .expect("widened");
+        assert_eq!(result, suffixed(MIN_HOST_SUFFIX_WIDTH + 1));
+    }
+
     #[test]
     fn host_form_width_six_collision_widens_suffix() {
         let host = "example.com";

@@ -153,7 +153,9 @@ They ignore `--server`, `--token`, and `--profile`.
 - `(orphaned credential)` is a stored token with no profile. Its `state` value
   is `orphaned_credential`.
 
-In the structured output, an ordinary profile has the `state` value `ok`.
+In the structured output, an ordinary profile has the `state` value `ok`. A row
+omits a field that has no value: a pin-only entry has no `email`, and an
+orphaned credential has no `server` and no `email`.
 Pin-only entries and orphaned credentials cannot be selected as a default.
 `auth remove <name>` deletes either.
 
@@ -173,7 +175,7 @@ error message names which one it saw.
 | --------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
 | set       | set         | any        | Error: `--token` and `--profile` cannot be combined.                                                                     |
 | set       | not set     | set        | Uses that server and token. The CA pin is the one stored for that server, if any.                                        |
-| set       | not set     | not set    | Uses the token with the default profile's server. Fails if there is no default profile.                                  |
+| set       | not set     | not set    | Uses the token with the default profile's server. Fails with `Not logged in` if there is none, or if it is pin-only.     |
 | not set   | set         | not set    | Uses the named profile's server, token, and CA pin. An unknown name fails and lists the stored profiles.                 |
 | not set   | set         | set        | Error: `--server` cannot be combined with a profile selection.                                                           |
 | not set   | not set     | not set    | Uses the default profile. Fails with `Not logged in` when none is set.                                                   |
@@ -217,7 +219,7 @@ When `--server` is omitted, `uptrakit auth login` first looks for a server to
 offer at the `Server URL` prompt. It takes the profile named by `--profile`,
 otherwise the default profile, otherwise the only stored entry. None of those
 applies when the store is empty, or when it holds several entries and no
-default. The CLI then browses the local network for an advertised controller
+default. The CLI then browses the local network for an advertised Controller
 (`_uptrakit._tcp.local.`). If it finds none, it asks for the server URL by hand.
 A new `--profile` name in a store that already holds a full profile skips
 discovery and prompts for the URL. See [Zero-Configuration Discovery: CLI Login
@@ -227,7 +229,7 @@ selection flow.
 | Condition                                                           | Behavior                                                                                                               |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `--server <url>` given, or a stored server is offered at the prompt | Discovery is skipped entirely; the given or offered URL is used.                                                       |
-| Discovery finds a controller and you accept it                      | The interactive TOFU (trust-on-first-use) pinning ceremony runs automatically, even without `--tofu`.                  |
+| Discovery finds a Controller and you accept it                      | The interactive TOFU (trust-on-first-use) pinning ceremony runs automatically, even without `--tofu`.                  |
 | `--insecure` combined with discovery                                | Discovery only supplies the server URL; no TOFU ceremony runs (`--insecure` and `--tofu` are mutually exclusive).      |
 | `--tofu=<fingerprint>`                                              | Always authoritative: a mismatch against the mDNS-advertised fingerprint is logged as a warning, never a hard failure. |
 
