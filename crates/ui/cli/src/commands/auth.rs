@@ -4694,14 +4694,15 @@ mod ca_status_tests {
 
     #[test]
     fn target_invalid_server_fails_naming_its_source() {
-        for (so, expected) in [
+        // Only the first-party prefix: the text after it is the `url` crate's.
+        for (so, expected_prefix) in [
             (
                 ArgOrigin::Env,
-                "environment-variable server URL could not be parsed: relative URL without a base",
+                "environment-variable server URL could not be parsed: ",
             ),
             (
                 ArgOrigin::Flag,
-                "flag-supplied server URL could not be parsed: relative URL without a base",
+                "flag-supplied server URL could not be parsed: ",
             ),
         ] {
             let err = target(
@@ -4711,7 +4712,8 @@ mod ca_status_tests {
                 origins(so, ArgOrigin::Absent),
             )
             .expect_err("invalid");
-            assert_eq!(err.current_context().to_string(), expected);
+            let msg = err.current_context().to_string();
+            assert!(msg.starts_with(expected_prefix), "{msg}");
         }
     }
 
