@@ -219,7 +219,8 @@ pub enum ForwardingGap {
     /// `supports_interactive()` returned `false` over an interactive-capable inner executor.
     #[cfg(feature = "interactive")]
     SupportsInteractive,
-    /// `execute_interactive()` did not reach the inner executor exactly once.
+    /// `execute_interactive()` did not reach the inner executor exactly once,
+    /// or returned `Ok` although the inner executor failed.
     #[cfg(feature = "interactive")]
     ExecuteInteractive,
     /// `supports_interactive()` returned `true` over an inner executor without PTY support.
@@ -283,7 +284,7 @@ where
             .execute_interactive(&CommandSpec::shell("true"), &output_tx)
             .await;
         // The probe always returns an error, so an `Ok` outcome means the
-        // decorator fabricated a result instead of forwarding the call.
+        // decorator replaced the inner result instead of returning it.
         if outcome.is_ok() || probe.interactive_specs().len() != 1 {
             gaps.push(ForwardingGap::ExecuteInteractive);
         }
@@ -526,6 +527,22 @@ mod tests {
             assert_eq!(received, expected);
         }
         assert!(probe.take_tunnel_peer().is_none());
+        assert_eq!(probe.tunnel_commands(), vec!["first", "second"]);
+    }
+
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn interactive_specs_are_recorded_in_call_order() {
+        let probe = CapabilityProbeExecutor::new();
+        let (output_tx, _output_rx) = mpsc::channel(1);
+        for command in ["first", "second"] {
+            let outcome = probe
+                .execute_interactive(&CommandSpec::shell(command), &output_tx)
+                .await;
+            assert!(outcome.is_err());
+        }
+        let recorded: Vec<String> = probe.interactive_specs().iter().map(shell_text).collect();
+        assert_eq!(recorded, vec!["first", "second"]);
     }
 
     /// Decorator whose tunnel is live and accepts writes, but is not connected
@@ -724,6 +741,85 @@ mod tests {
         ) -> crate::Result<crate::executor::InteractiveHandle> {
             self.inner.execute_interactive(spec, output_tx).await
         }
+    }
+
+    /// Decorator that reaches the inner `execute_interactive` once, discards
+    /// its result, and fabricates a successful handle.
+    #[cfg(feature = "interactive")]
+    struct FabricatesInteractiveSuccess {
+        inner: Arc<dyn CommandExecutor>,
+    }
+
+    #[cfg(feature = "interactive")]
+    #[async_trait]
+    impl CommandExecutor for FabricatesInteractiveSuccess {
+        async fn execute(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<CommandOutput> {
+            self.inner.execute(spec, output_tx).await
+        }
+
+        async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
+            self.inner.execute_quiet(spec).await
+        }
+
+        fn supports_stdio_tunnel(&self) -> bool {
+            self.inner.supports_stdio_tunnel()
+        }
+
+        async fn open_stdio_tunnel(&self, command: &str) -> crate::Result<Box<dyn StdioTunnel>> {
+            self.inner.open_stdio_tunnel(command).await
+        }
+
+        fn supports_interactive(&self) -> bool {
+            self.inner.supports_interactive()
+        }
+
+        async fn execute_interactive(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<crate::executor::InteractiveHandle> {
+            drop(self.inner.execute_interactive(spec, output_tx).await);
+            let (stdin_tx, _stdin_rx) = mpsc::channel(1);
+            let (signal_tx, _signal_rx) = mpsc::channel(1);
+            let (_attention_tx, attention_rx) = mpsc::channel(1);
+            Ok(crate::executor::InteractiveHandle {
+                child_pid: 0,
+                stdin_tx,
+                signal_tx,
+                completion: tokio::spawn(async {
+                    Ok(CommandOutput {
+                        output: String::new(),
+                        exit_code: 0,
+                    })
+                }),
+                attention_rx,
+            })
+        }
+    }
+
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn fabricated_interactive_success_is_flagged() {
+        let gaps = forwarding_gaps(|inner| {
+            Arc::new(FabricatesInteractiveSuccess { inner }) as Arc<dyn CommandExecutor>
+        })
+        .await;
+        assert!(
+            gaps.contains(&ForwardingGap::ExecuteInteractive),
+            "{gaps:?}"
+        );
+        assert!(
+            !gaps.contains(&ForwardingGap::SupportsInteractive),
+            "{gaps:?}"
+        );
+        assert!(
+            !gaps.contains(&ForwardingGap::PhantomInteractive),
+            "{gaps:?}"
+        );
     }
 
     #[cfg(feature = "interactive")]
