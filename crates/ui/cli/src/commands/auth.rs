@@ -199,13 +199,25 @@ pub async fn establish_ca_trust(
              confirm without this prompt."
         );
         let answer = prompt("Trust this CA? [y/N]: ")?;
-        if !matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes") {
-            bail!(CliError::Other(
-                "CA trust establishment aborted by user".into()
-            ));
-        }
+        return accept_confirmed_ca(&answer, fetched_pem);
     }
 
+    Ok(fetched_pem)
+}
+
+/// Return `fetched_pem` only when the Operator's `answer` is `y` or `yes`, in
+/// any letter case. The PEM is taken by value, so a caller that ignores a
+/// refusal has no PEM left to store.
+///
+/// # Errors
+///
+/// Returns an error for every other answer, the empty one included.
+fn accept_confirmed_ca(answer: &str, fetched_pem: String) -> Result<String> {
+    if !matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes") {
+        bail!(CliError::Other(
+            "CA trust establishment aborted by user".into()
+        ));
+    }
     Ok(fetched_pem)
 }
 
@@ -2522,6 +2534,30 @@ mod ca_trust_tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("non-interactive"));
+    }
+
+    #[test]
+    fn declined_confirmation_returns_the_abort_error_and_no_pem() {
+        for answer in ["n", ""] {
+            let err = accept_confirmed_ca(answer, "PEM-NEW".to_string())
+                .expect_err("only y and yes accept the CA");
+            assert!(
+                matches!(
+                    err.current_context(),
+                    CliError::Other(msg) if msg == "CA trust establishment aborted by user"
+                ),
+                "answer {answer:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepted_confirmation_returns_the_fetched_pem() {
+        for answer in ["y", "yes", "Y", "YES"] {
+            let pem = accept_confirmed_ca(answer, "PEM-NEW".to_string())
+                .expect("y and yes accept the CA in any letter case");
+            assert_eq!(pem, "PEM-NEW", "answer {answer:?}");
+        }
     }
 
     #[tokio::test]
