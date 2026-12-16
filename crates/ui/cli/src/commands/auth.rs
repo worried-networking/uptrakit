@@ -811,6 +811,70 @@ fn capture_discovered_url(controller: &uptrakit_zeroconf::DiscoveredController) 
     capture_server_url(&controller.url, ServerUrlSource::Discovery).context_to()
 }
 
+/// Resolve the server of a login, step 2 of [`login`]: the override, else
+/// the seeded or bare prompt, else zeroconf discovery through `discover`.
+/// Returns the server in its normalized form and the accepted discovery
+/// result, if any. `interactive` is whether stdin is a terminal.
+/// `show_tofu_tip` prints the manual-entry trust tip when discovery finds
+/// nothing.
+async fn resolve_login_server<D, Fut>(
+    server_override: Option<&str>,
+    origins: GlobalOrigins,
+    seed: LoginSeed,
+    show_tofu_tip: bool,
+    interactive: bool,
+    discover: D,
+) -> Result<(String, Option<uptrakit_zeroconf::DiscoveredController>)>
+where
+    D: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<uptrakit_zeroconf::DiscoveredController>>>,
+{
+    let mut discovered: Option<uptrakit_zeroconf::DiscoveredController> = None;
+    let server = if let Some(raw) = server_override {
+        let source = match origins.server {
+            ArgOrigin::Env => ServerUrlSource::Env,
+            _ => ServerUrlSource::Flag,
+        };
+        capture_server_url(raw, source).context_to()?
+    } else {
+        match seed {
+            LoginSeed::Seeded(stored) => prompt_server_url(Some(&stored))?,
+            LoginSeed::NoSeedManual => prompt_server_url(None)?,
+            LoginSeed::NoSeedDiscover => {
+                if !interactive {
+                    bail!(CliError::Other(
+                        "no server configured; pass --server <url> (and --tofu=<fingerprint> \
+                     for non-interactive CA pinning) — zeroconf discovery requires an \
+                     interactive terminal"
+                            .into()
+                    ));
+                }
+                match discover().await? {
+                    Some(controller) => {
+                        let normalized = capture_discovered_url(&controller)?;
+                        discovered = Some(controller);
+                        normalized
+                    }
+                    None => {
+                        // Hint only where its advice is actionable: --tofu is rejected
+                        // alongside --insecure at dispatch, and with --tofu the pin
+                        // already applies.
+                        if show_tofu_tip {
+                            eprintln!(
+                                "Tip: manual entry uses the CA pin stored for that server, if \
+                                 any, otherwise system trust roots; pass --tofu to pin a \
+                                 self-hosted Controller's CA."
+                            );
+                        }
+                        prompt_server_url(None)?
+                    }
+                }
+            }
+        }
+    };
+    Ok((server, discovered))
+}
+
 /// Interactive login flow using device authorization (RFC 8628).
 ///
 /// 1. Resolve the login target from `--profile` only (env is ignored).
@@ -846,49 +910,15 @@ pub async fn login(
 
     let seed = determine_login_seed(&config, login_target.as_ref());
 
-    let mut discovered: Option<uptrakit_zeroconf::DiscoveredController> = None;
-    let server = if let Some(raw) = server_override {
-        let source = match origins.server {
-            ArgOrigin::Env => ServerUrlSource::Env,
-            _ => ServerUrlSource::Flag,
-        };
-        capture_server_url(raw, source).context_to()?
-    } else {
-        match seed {
-            LoginSeed::Seeded(stored) => prompt_server_url(Some(&stored))?,
-            LoginSeed::NoSeedManual => prompt_server_url(None)?,
-            LoginSeed::NoSeedDiscover => {
-                if !std::io::stdin().is_terminal() {
-                    bail!(CliError::Other(
-                        "no server configured; pass --server <url> (and --tofu=<fingerprint> \
-                     for non-interactive CA pinning) — zeroconf discovery requires an \
-                     interactive terminal"
-                            .into()
-                    ));
-                }
-                match crate::discovery::discover_server_interactive().await? {
-                    Some(controller) => {
-                        let normalized = capture_discovered_url(&controller)?;
-                        discovered = Some(controller);
-                        normalized
-                    }
-                    None => {
-                        // Hint only where its advice is actionable: --tofu is rejected
-                        // alongside --insecure at dispatch, and with --tofu the pin
-                        // already applies.
-                        if tofu.is_none() && !insecure {
-                            eprintln!(
-                                "Tip: manual entry uses the CA pin stored for that server, if \
-                                 any, otherwise system trust roots; pass --tofu to pin a \
-                                 self-hosted Controller's CA."
-                            );
-                        }
-                        prompt_server_url(None)?
-                    }
-                }
-            }
-        }
-    };
+    let (server, discovered) = resolve_login_server(
+        server_override,
+        origins,
+        seed,
+        tofu.is_none() && !insecure,
+        std::io::stdin().is_terminal(),
+        crate::discovery::discover_server_interactive,
+    )
+    .await?;
 
     if server.is_empty() {
         bail!(CliError::Other("server URL is required".into()));
@@ -3530,6 +3560,72 @@ mod login_seeding_tests {
             assert_eq!(discovered, typed, "advertised {advertised}");
             assert_ne!(discovered, advertised, "advertised {advertised}");
         }
+    }
+
+    fn origins_absent() -> GlobalOrigins {
+        GlobalOrigins {
+            server: ArgOrigin::Absent,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Absent,
+        }
+    }
+
+    /// The server that login resolves from an accepted discovery result is
+    /// the normalized URL, and the result itself is kept for the TXT
+    /// fingerprint cross-check.
+    #[tokio::test]
+    async fn resolve_login_server_returns_the_normalized_discovered_url() {
+        let (server, discovered) = resolve_login_server(
+            None,
+            origins_absent(),
+            LoginSeed::NoSeedDiscover,
+            true,
+            true,
+            || async {
+                Result::Ok(Some(uptrakit_zeroconf::DiscoveredController::new(
+                    "https://ctrl.local:443/".into(),
+                    None,
+                    Some("ab".into()),
+                )))
+            },
+        )
+        .await
+        .expect("discovery accepted");
+        assert_eq!(server, "https://ctrl.local");
+        let discovered = discovered.expect("the result is kept");
+        assert_eq!(discovered.url, "https://ctrl.local:443/");
+        assert_eq!(discovered.ca_fingerprint.as_deref(), Some("ab"));
+    }
+
+    #[tokio::test]
+    async fn resolve_login_server_without_a_terminal_fails_before_discovery() {
+        let err = resolve_login_server(
+            None,
+            origins_absent(),
+            LoginSeed::NoSeedDiscover,
+            true,
+            false,
+            || async { panic!("discovery must not run without a terminal") },
+        )
+        .await
+        .expect_err("no terminal");
+        assert!(err.to_string().contains("interactive terminal"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn resolve_login_server_override_skips_discovery() {
+        let (server, discovered) = resolve_login_server(
+            Some("https://ctrl.local:443/"),
+            origins_absent(),
+            LoginSeed::NoSeedDiscover,
+            true,
+            true,
+            || async { panic!("an override skips discovery") },
+        )
+        .await
+        .expect("override");
+        assert_eq!(server, "https://ctrl.local");
+        assert!(discovered.is_none());
     }
 
     #[test]
@@ -6526,6 +6622,72 @@ mod ca_write_tests {
         ));
         assert!(err.is_empty());
         assert_eq!(config_text(&dirs).await, before);
+    }
+
+    /// The CA fetch of `ca trust` runs before the store lock: while the fetch
+    /// is in flight, another invocation can take the exclusive lock. Plain
+    /// `#[tokio::test]`: the fetch is a live reqwest round-trip that a paused
+    /// clock would break. The mock delays its answer by half a second, so the
+    /// check runs while the fetch waits; the mock counts the request before
+    /// the delay.
+    #[tokio::test]
+    async fn trust_holds_no_store_lock_while_the_ca_fetch_is_in_flight() {
+        let (_c, _s, dirs) = temp_dirs();
+        let old = make_pem();
+        let new = make_pem();
+        let fp = pem_fingerprint(&new).expect("fingerprint");
+        let mock = MockServer::start_async().await;
+        let ca = mock.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(reqwest::StatusCode::OK.as_u16())
+                .delay(std::time::Duration::from_millis(500))
+                .body(new.as_str());
+        });
+        let base = mock.base_url();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(name("alice"), full(&base, Some(&old)));
+        seed(&dirs, &config).await;
+
+        let lock_path = dirs
+            .config_path(crate::store::LOCK_FILE_NAME)
+            .expect("lock path");
+        let other = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .expect("open lock file");
+
+        let mut err = Vec::new();
+        {
+            let mut trust = std::pin::pin!(run_ca_trust(
+                &dirs,
+                Some(&base),
+                None,
+                origins(ArgOrigin::Flag, ArgOrigin::Absent),
+                Some(fp),
+                &mut err,
+            ));
+            while ca.calls_async().await == 0 {
+                tokio::select! {
+                    biased;
+                    res = trust.as_mut() => panic!("the trust ended before the check: {res:?}"),
+                    () = tokio::task::yield_now() => {}
+                }
+            }
+            other
+                .try_lock()
+                .expect("no store lock is held while the CA fetch is in flight");
+            other.unlock().expect("release the lock");
+            trust.await.expect("trust");
+        }
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            loaded.profiles[&name("alice")].ca_pem.as_deref(),
+            Some(new.as_str())
+        );
     }
 
     #[tokio::test(start_paused = true)]
