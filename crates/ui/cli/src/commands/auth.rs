@@ -811,70 +811,6 @@ fn capture_discovered_url(controller: &uptrakit_zeroconf::DiscoveredController) 
     capture_server_url(&controller.url, ServerUrlSource::Discovery).context_to()
 }
 
-/// Resolve the server of a login, step 2 of [`login`]: the override, else
-/// the seeded or bare prompt, else zeroconf discovery through `discover`.
-/// Returns the server in its normalized form and the accepted discovery
-/// result, if any. `interactive` is whether stdin is a terminal.
-/// `show_tofu_tip` prints the manual-entry trust tip when discovery finds
-/// nothing.
-async fn resolve_login_server<D, Fut>(
-    server_override: Option<&str>,
-    origins: GlobalOrigins,
-    seed: LoginSeed,
-    show_tofu_tip: bool,
-    interactive: bool,
-    discover: D,
-) -> Result<(String, Option<uptrakit_zeroconf::DiscoveredController>)>
-where
-    D: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<Option<uptrakit_zeroconf::DiscoveredController>>>,
-{
-    let mut discovered: Option<uptrakit_zeroconf::DiscoveredController> = None;
-    let server = if let Some(raw) = server_override {
-        let source = match origins.server {
-            ArgOrigin::Env => ServerUrlSource::Env,
-            _ => ServerUrlSource::Flag,
-        };
-        capture_server_url(raw, source).context_to()?
-    } else {
-        match seed {
-            LoginSeed::Seeded(stored) => prompt_server_url(Some(&stored))?,
-            LoginSeed::NoSeedManual => prompt_server_url(None)?,
-            LoginSeed::NoSeedDiscover => {
-                if !interactive {
-                    bail!(CliError::Other(
-                        "no server configured; pass --server <url> (and --tofu=<fingerprint> \
-                     for non-interactive CA pinning) — zeroconf discovery requires an \
-                     interactive terminal"
-                            .into()
-                    ));
-                }
-                match discover().await? {
-                    Some(controller) => {
-                        let normalized = capture_discovered_url(&controller)?;
-                        discovered = Some(controller);
-                        normalized
-                    }
-                    None => {
-                        // Hint only where its advice is actionable: --tofu is rejected
-                        // alongside --insecure at dispatch, and with --tofu the pin
-                        // already applies.
-                        if show_tofu_tip {
-                            eprintln!(
-                                "Tip: manual entry uses the CA pin stored for that server, if \
-                                 any, otherwise system trust roots; pass --tofu to pin a \
-                                 self-hosted Controller's CA."
-                            );
-                        }
-                        prompt_server_url(None)?
-                    }
-                }
-            }
-        }
-    };
-    Ok((server, discovered))
-}
-
 /// Interactive login flow using device authorization (RFC 8628).
 ///
 /// 1. Resolve the login target from `--profile` only (env is ignored).
@@ -1073,6 +1009,70 @@ pub async fn login(
     println!("Logged in to {} successfully.", server);
     println!("API token stored locally (name: {}).", client_name);
     Ok(())
+}
+
+/// Resolve the server of a login, step 2 of [`login`]: the override, else
+/// the seeded or bare prompt, else zeroconf discovery through `discover`.
+/// Returns the server in its normalized form and the accepted discovery
+/// result, if any. `interactive` is whether stdin is a terminal.
+/// `show_tofu_tip` prints the manual-entry trust tip when discovery finds
+/// nothing.
+async fn resolve_login_server<D, Fut>(
+    server_override: Option<&str>,
+    origins: GlobalOrigins,
+    seed: LoginSeed,
+    show_tofu_tip: bool,
+    interactive: bool,
+    discover: D,
+) -> Result<(String, Option<uptrakit_zeroconf::DiscoveredController>)>
+where
+    D: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<uptrakit_zeroconf::DiscoveredController>>>,
+{
+    let mut discovered: Option<uptrakit_zeroconf::DiscoveredController> = None;
+    let server = if let Some(raw) = server_override {
+        let source = match origins.server {
+            ArgOrigin::Env => ServerUrlSource::Env,
+            _ => ServerUrlSource::Flag,
+        };
+        capture_server_url(raw, source).context_to()?
+    } else {
+        match seed {
+            LoginSeed::Seeded(stored) => prompt_server_url(Some(&stored))?,
+            LoginSeed::NoSeedManual => prompt_server_url(None)?,
+            LoginSeed::NoSeedDiscover => {
+                if !interactive {
+                    bail!(CliError::Other(
+                        "no server configured; pass --server <url> (and --tofu=<fingerprint> \
+                     for non-interactive CA pinning) — zeroconf discovery requires an \
+                     interactive terminal"
+                            .into()
+                    ));
+                }
+                match discover().await? {
+                    Some(controller) => {
+                        let normalized = capture_discovered_url(&controller)?;
+                        discovered = Some(controller);
+                        normalized
+                    }
+                    None => {
+                        // Hint only where its advice is actionable: --tofu is rejected
+                        // alongside --insecure at dispatch, and with --tofu the pin
+                        // already applies.
+                        if show_tofu_tip {
+                            eprintln!(
+                                "Tip: manual entry uses the CA pin stored for that server, if \
+                                 any, otherwise system trust roots; pass --tofu to pin a \
+                                 self-hosted Controller's CA."
+                            );
+                        }
+                        prompt_server_url(None)?
+                    }
+                }
+            }
+        }
+    };
+    Ok((server, discovered))
 }
 
 fn print_browser_instructions(start_resp: &DeviceAuthorizationResponse, insecure: bool) {
