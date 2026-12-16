@@ -233,8 +233,10 @@ pub enum ForwardingGap {
 /// `wrap` builds the decorator under test around the inner executor it gets.
 /// The check wraps a [`CapabilityProbeExecutor`] (every capability on) and a
 /// [`NoopCommandExecutor`] (every capability off), calls each defaulted
-/// method through the decorator, and returns one [`ForwardingGap`] per
-/// method that did not reach the inner executor. An empty list means the
+/// method through the decorator, and returns one [`ForwardingGap`] per broken
+/// forwarding contract: a capability reported differently from the inner
+/// executor, a call that did not reach the inner executor or whose result was
+/// replaced, or tunnel bytes that did not arrive. An empty list means the
 /// decorator forwards everything. Call it from the tests of every decorator:
 ///
 /// ```ignore
@@ -806,6 +808,71 @@ mod tests {
     async fn fabricated_interactive_success_is_flagged() {
         let gaps = forwarding_gaps(|inner| {
             Arc::new(FabricatesInteractiveSuccess { inner }) as Arc<dyn CommandExecutor>
+        })
+        .await;
+        assert!(
+            gaps.contains(&ForwardingGap::ExecuteInteractive),
+            "{gaps:?}"
+        );
+        assert!(
+            !gaps.contains(&ForwardingGap::SupportsInteractive),
+            "{gaps:?}"
+        );
+        assert!(
+            !gaps.contains(&ForwardingGap::PhantomInteractive),
+            "{gaps:?}"
+        );
+    }
+
+    /// Decorator that calls the inner `execute_interactive` twice and returns
+    /// the second result, the shape of a retry-on-error decorator.
+    #[cfg(feature = "interactive")]
+    struct CallsInnerInteractiveTwice {
+        inner: Arc<dyn CommandExecutor>,
+    }
+
+    #[cfg(feature = "interactive")]
+    #[async_trait]
+    impl CommandExecutor for CallsInnerInteractiveTwice {
+        async fn execute(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<CommandOutput> {
+            self.inner.execute(spec, output_tx).await
+        }
+
+        async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
+            self.inner.execute_quiet(spec).await
+        }
+
+        fn supports_stdio_tunnel(&self) -> bool {
+            self.inner.supports_stdio_tunnel()
+        }
+
+        async fn open_stdio_tunnel(&self, command: &str) -> crate::Result<Box<dyn StdioTunnel>> {
+            self.inner.open_stdio_tunnel(command).await
+        }
+
+        fn supports_interactive(&self) -> bool {
+            self.inner.supports_interactive()
+        }
+
+        async fn execute_interactive(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<crate::executor::InteractiveHandle> {
+            drop(self.inner.execute_interactive(spec, output_tx).await);
+            self.inner.execute_interactive(spec, output_tx).await
+        }
+    }
+
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn inner_interactive_called_twice_is_flagged() {
+        let gaps = forwarding_gaps(|inner| {
+            Arc::new(CallsInnerInteractiveTwice { inner }) as Arc<dyn CommandExecutor>
         })
         .await;
         assert!(
