@@ -2428,6 +2428,57 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_blocks_a_pinned_default_while_another_full_profile_remains() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let a: ProfileName = "default-a".parse().expect("valid name");
+        let b: ProfileName = "other-full-b".parse().expect("valid name");
+        let mut config = Config::default();
+        // `a` also meets the rule that keeps the pin of a last entry. The
+        // default check comes first.
+        config.profiles.insert(
+            a.clone(),
+            ProfileConfig::new(
+                "https://j.example.com".to_string(),
+                Some("a@example.com".to_string()),
+                Some("pem-data".to_string()),
+            ),
+        );
+        config.profiles.insert(
+            b.clone(),
+            full_profile("https://k.example.com", "b@example.com"),
+        );
+        config.default_profile = Some(a.clone());
+        let mut credentials = Credentials::default();
+        credentials.tokens.insert(a.clone(), cred("tok-a"));
+        credentials.tokens.insert(b, cred("tok-b"));
+        save_config(&dirs, &config).await.expect("save config");
+        save_credentials(&dirs, &credentials)
+            .await
+            .expect("save credentials");
+        let files = [
+            dirs.config_path("config.json").expect("config path"),
+            dirs.state_path("credentials.json").expect("state path"),
+        ];
+        let before = files
+            .each_ref()
+            .map(|f| std::fs::read(f).expect("read store"));
+
+        let err = remove_profile(&dirs, a)
+            .await
+            .expect_err("a pin must not lift the default check");
+        match err.current_context() {
+            CliError::Store(StoreError::DefaultProfileRemovalBlocked { name }) => {
+                assert_eq!(name, "default-a");
+            }
+            other => panic!("expected DefaultProfileRemovalBlocked, got {other:?}"),
+        }
+        let after = files
+            .each_ref()
+            .map(|f| std::fs::read(f).expect("read store"));
+        assert_eq!(after, before, "both files are byte-for-byte the same");
+    }
+
     // -- degradation-rename mutation ------------------------------------------
 
     #[tokio::test(start_paused = true)]
@@ -3026,6 +3077,78 @@ mod tests {
         assert_eq!(outcome.deleted, vec![pname("a.example.com")]);
         assert!(outcome.cleared.is_empty());
         assert!(load_config(&dirs).await.expect("load").profiles.is_empty());
+    }
+
+    // -- two Controllers on one host at different subpaths --------------------
+
+    const SUB_A: &str = "https://h.example.com/a";
+    const SUB_B: &str = "https://h.example.com/b";
+
+    async fn subpath_store() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let (c, s, dirs) = test_dirs();
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(pname("alice"), full(SUB_A, Some("PEM-A")));
+        config
+            .profiles
+            .insert(pname("bob"), full(SUB_B, Some("PEM-B")));
+        save_config(&dirs, &config).await.expect("save");
+        (c, s, dirs)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_leaves_another_subpath_of_the_host_alone() {
+        let (_c, _s, dirs) = subpath_store().await;
+        let outcome = apply_server_trust(&dirs, SUB_B.to_string(), "PEM-NEW".to_string())
+            .await
+            .expect("rotate");
+        assert_eq!(
+            outcome,
+            TrustOutcome::Rotated {
+                names: vec![pname("bob")]
+            }
+        );
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            loaded.profiles[&pname("alice")].ca_pem.as_deref(),
+            Some("PEM-A")
+        );
+        assert_eq!(
+            loaded.profiles[&pname("bob")].ca_pem.as_deref(),
+            Some("PEM-NEW")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forget_server_trust_leaves_another_subpath_of_the_host_alone() {
+        let (_c, _s, dirs) = subpath_store().await;
+        let outcome = forget_server_trust(&dirs, SUB_B.to_string())
+            .await
+            .expect("forget");
+        assert_eq!(outcome.cleared, vec![pname("bob")]);
+        assert!(outcome.deleted.is_empty());
+        let loaded = load_config(&dirs).await.expect("load");
+        assert_eq!(
+            loaded.profiles[&pname("alice")].ca_pem.as_deref(),
+            Some("PEM-A")
+        );
+        assert_eq!(loaded.profiles[&pname("bob")].ca_pem, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remove_profile_keeps_the_pin_when_only_another_subpath_of_the_host_remains() {
+        let (_c, _s, dirs) = subpath_store().await;
+        let outcome = remove_profile(&dirs, pname("alice")).await.expect("remove");
+        let RemoveOutcome::Degraded { survivor_name, .. } = outcome else {
+            panic!("the last entry of its server must keep the pin, got {outcome:?}");
+        };
+        let loaded = load_config(&dirs).await.expect("load");
+        let survivor = &loaded.profiles[&survivor_name];
+        assert_eq!(survivor.server, SUB_A);
+        assert_eq!(survivor.email, None);
+        assert_eq!(survivor.ca_pem.as_deref(), Some("PEM-A"));
+        assert_eq!(loaded.profiles[&pname("bob")].server, SUB_B);
     }
 
     /// Only a hand-edited store can name a pin-only entry as the default.
