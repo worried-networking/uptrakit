@@ -1,14 +1,23 @@
-//! Test doubles for [`RemoteExecutor`](crate::RemoteExecutor) consumers.
+//! Test doubles for [`RemoteExecutor`](crate::RemoteExecutor) and
+//! [`CommandExecutor`](crate::CommandExecutor) consumers, plus the decorator
+//! conformance check [`forwarding_gaps`].
 //!
-//! Available behind the additive `test-support` feature; downstream crates
+//! Compiled for this crate's own unit tests and behind the additive
+//! `test-support` feature; downstream crates
 //! enable it from `[dev-dependencies]` only
 //! (`uptrakit-command = { workspace = true, features = ["test-support"] }`).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use async_trait::async_trait;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 
-use crate::{RemoteCommandResult, RemoteExecutor};
+use crate::{
+    CommandExecutor, CommandOutput, CommandSpec, NoopCommandExecutor, RemoteCommandResult,
+    RemoteExecutor, StdioTunnel, UpdateOutputLine,
+};
 
 /// Scripted [`RemoteExecutor`] test double: answers first by command-substring
 /// matcher rules, then by a FIFO queue, and records every command string it
@@ -80,6 +89,220 @@ impl RemoteExecutor for ScriptedRemoteExecutor {
     }
 }
 
+/// Command string that [`forwarding_gaps`] passes to `open_stdio_tunnel`.
+pub const PROBE_TUNNEL_COMMAND: &str = "cat > /tmp/.uptrakit-capability-probe";
+
+/// Bytes that [`forwarding_gaps`] writes through the decorated tunnel.
+const PROBE_TUNNEL_BYTES: &[u8] = b"uptrakit-capability-probe-payload";
+
+/// In-memory buffer size of each [`CapabilityProbeExecutor`] tunnel. A writer
+/// that sends more bytes than this before the peer half is read blocks, so
+/// tests keep payloads below this size.
+pub const PROBE_TUNNEL_BUFFER_BYTES: usize = 64 * 1024;
+
+impl StdioTunnel for tokio::io::DuplexStream {}
+
+/// [`CommandExecutor`] test double that supports every optional capability
+/// and records each call.
+///
+/// `execute` and `execute_quiet` record the spec and succeed with empty
+/// output and exit code `0`. `open_stdio_tunnel` records the command and
+/// returns one half of an in-memory [`tokio::io::duplex`] pair;
+/// [`Self::take_tunnel_peer`] returns the other half, so a test can read the
+/// bytes sent through the tunnel. Under the `interactive` feature,
+/// `execute_interactive` records the spec and returns `UnsupportedOperation`,
+/// because a test cannot build a real PTY handle.
+#[derive(Default)]
+pub struct CapabilityProbeExecutor {
+    executed: parking_lot::Mutex<Vec<CommandSpec>>,
+    tunnel_commands: parking_lot::Mutex<Vec<String>>,
+    tunnel_peers: parking_lot::Mutex<VecDeque<tokio::io::DuplexStream>>,
+    #[cfg(feature = "interactive")]
+    interactive_specs: parking_lot::Mutex<Vec<CommandSpec>>,
+}
+
+impl CapabilityProbeExecutor {
+    /// Create a probe with no recorded calls.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Every spec passed to `execute` or `execute_quiet`, in call order.
+    pub fn executed_specs(&self) -> Vec<CommandSpec> {
+        self.executed.lock().clone()
+    }
+
+    /// Every command passed to `open_stdio_tunnel`, in call order.
+    pub fn tunnel_commands(&self) -> Vec<String> {
+        self.tunnel_commands.lock().clone()
+    }
+
+    /// Remove and return the peer half of the oldest tunnel not yet taken.
+    pub fn take_tunnel_peer(&self) -> Option<tokio::io::DuplexStream> {
+        self.tunnel_peers.lock().pop_front()
+    }
+
+    /// Every spec passed to `execute_interactive`, in call order.
+    #[cfg(feature = "interactive")]
+    pub fn interactive_specs(&self) -> Vec<CommandSpec> {
+        self.interactive_specs.lock().clone()
+    }
+
+    fn record_execution(&self, spec: &CommandSpec) -> CommandOutput {
+        self.executed.lock().push(spec.clone());
+        CommandOutput {
+            output: String::new(),
+            exit_code: 0,
+        }
+    }
+}
+
+#[async_trait]
+impl CommandExecutor for CapabilityProbeExecutor {
+    async fn execute(
+        &self,
+        spec: &CommandSpec,
+        _output_tx: &mpsc::Sender<UpdateOutputLine>,
+    ) -> crate::Result<CommandOutput> {
+        Ok(self.record_execution(spec))
+    }
+
+    async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
+        Ok(self.record_execution(spec))
+    }
+
+    fn supports_stdio_tunnel(&self) -> bool {
+        true
+    }
+
+    async fn open_stdio_tunnel(&self, command: &str) -> crate::Result<Box<dyn StdioTunnel>> {
+        let (ours, peer) = tokio::io::duplex(PROBE_TUNNEL_BUFFER_BYTES);
+        self.tunnel_commands.lock().push(command.to_string());
+        self.tunnel_peers.lock().push_back(peer);
+        Ok(Box::new(ours))
+    }
+
+    #[cfg(feature = "interactive")]
+    fn supports_interactive(&self) -> bool {
+        true
+    }
+
+    #[cfg(feature = "interactive")]
+    async fn execute_interactive(
+        &self,
+        spec: &CommandSpec,
+        _output_tx: &mpsc::Sender<UpdateOutputLine>,
+    ) -> crate::Result<crate::executor::InteractiveHandle> {
+        self.interactive_specs.lock().push(spec.clone());
+        rootcause::bail!(crate::CommandError::UnsupportedOperation(
+            "capability probe records interactive calls only".to_string()
+        ))
+    }
+}
+
+/// One defaulted [`CommandExecutor`] method that a decorator did not forward
+/// to its inner executor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ForwardingGap {
+    /// `supports_stdio_tunnel()` returned `false` over a tunnel-capable inner executor.
+    SupportsStdioTunnel,
+    /// `open_stdio_tunnel()` failed, or did not reach the inner executor with the same command.
+    OpenStdioTunnel,
+    /// Bytes written to the returned tunnel did not arrive at the inner executor's tunnel.
+    StdioTunnelBytes,
+    /// `supports_stdio_tunnel()` returned `true` over an inner executor without tunnels.
+    PhantomStdioTunnel,
+    /// `supports_interactive()` returned `false` over an interactive-capable inner executor.
+    #[cfg(feature = "interactive")]
+    SupportsInteractive,
+    /// `execute_interactive()` did not reach the inner executor exactly once.
+    #[cfg(feature = "interactive")]
+    ExecuteInteractive,
+    /// `supports_interactive()` returned `true` over an inner executor without PTY support.
+    #[cfg(feature = "interactive")]
+    PhantomInteractive,
+}
+
+/// Check that a decorator forwards every defaulted [`CommandExecutor`] method.
+///
+/// `wrap` builds the decorator under test around the inner executor it gets.
+/// The check wraps a [`CapabilityProbeExecutor`] (every capability on) and a
+/// [`NoopCommandExecutor`] (every capability off), calls each defaulted
+/// method through the decorator, and returns one [`ForwardingGap`] per
+/// method that did not reach the inner executor. An empty list means the
+/// decorator forwards everything. Call it from the tests of every decorator:
+///
+/// ```ignore
+/// let gaps = forwarding_gaps(|inner| Arc::new(MyDecorator { inner }) as Arc<dyn CommandExecutor>).await;
+/// assert!(gaps.is_empty(), "MyDecorator drops capabilities: {gaps:?}");
+/// ```
+///
+/// When you add a defaulted method to [`CommandExecutor`], add a
+/// [`ForwardingGap`] variant and a check for it here.
+pub async fn forwarding_gaps<F>(wrap: F) -> Vec<ForwardingGap>
+where
+    F: Fn(Arc<dyn CommandExecutor>) -> Arc<dyn CommandExecutor>,
+{
+    let mut gaps = Vec::new();
+    let probe = Arc::new(CapabilityProbeExecutor::new());
+    let decorated = wrap(Arc::clone(&probe) as Arc<dyn CommandExecutor>);
+    let plain = wrap(Arc::new(NoopCommandExecutor));
+
+    if !decorated.supports_stdio_tunnel() {
+        gaps.push(ForwardingGap::SupportsStdioTunnel);
+    }
+    if plain.supports_stdio_tunnel() {
+        gaps.push(ForwardingGap::PhantomStdioTunnel);
+    }
+    match decorated.open_stdio_tunnel(PROBE_TUNNEL_COMMAND).await {
+        Ok(mut tunnel) => {
+            if probe.tunnel_commands() != [PROBE_TUNNEL_COMMAND] {
+                gaps.push(ForwardingGap::OpenStdioTunnel);
+            }
+            if !tunnel_delivers_probe_bytes(tunnel.as_mut(), &probe).await {
+                gaps.push(ForwardingGap::StdioTunnelBytes);
+            }
+        }
+        Err(_) => gaps.push(ForwardingGap::OpenStdioTunnel),
+    }
+
+    #[cfg(feature = "interactive")]
+    {
+        if !decorated.supports_interactive() {
+            gaps.push(ForwardingGap::SupportsInteractive);
+        }
+        if plain.supports_interactive() {
+            gaps.push(ForwardingGap::PhantomInteractive);
+        }
+        let (output_tx, _output_rx) = mpsc::channel(1);
+        let outcome = decorated
+            .execute_interactive(&CommandSpec::shell("true"), &output_tx)
+            .await;
+        if outcome.is_ok() || probe.interactive_specs().len() != 1 {
+            gaps.push(ForwardingGap::ExecuteInteractive);
+        }
+    }
+
+    gaps
+}
+
+/// Write the probe payload through `tunnel`, close it, and report whether
+/// the probe's peer half received exactly that payload.
+async fn tunnel_delivers_probe_bytes(
+    tunnel: &mut dyn StdioTunnel,
+    probe: &CapabilityProbeExecutor,
+) -> bool {
+    if tunnel.write_all(PROBE_TUNNEL_BYTES).await.is_err() || tunnel.shutdown().await.is_err() {
+        return false;
+    }
+    let Some(mut peer) = probe.take_tunnel_peer() else {
+        return false;
+    };
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).await.is_ok() && received == PROBE_TUNNEL_BYTES
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +320,159 @@ mod tests {
         assert_eq!(first.exit_code, 1);
         assert_eq!(second.exit_code, 0);
         assert_eq!(exec.recorded_calls(), vec!["cmd-a", "cmd-b"]);
+    }
+
+    /// Decorator that forwards only the two required methods and inherits
+    /// every default: the shape of the bug this check exists to catch.
+    struct RequiredOnly {
+        inner: Arc<dyn CommandExecutor>,
+    }
+
+    #[async_trait]
+    impl CommandExecutor for RequiredOnly {
+        async fn execute(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<CommandOutput> {
+            self.inner.execute(spec, output_tx).await
+        }
+
+        async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
+            self.inner.execute_quiet(spec).await
+        }
+    }
+
+    /// Decorator that claims tunnel support for every inner executor and
+    /// never opens a tunnel.
+    struct ClaimsTunnel {
+        inner: Arc<dyn CommandExecutor>,
+    }
+
+    #[async_trait]
+    impl CommandExecutor for ClaimsTunnel {
+        async fn execute(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<CommandOutput> {
+            self.inner.execute(spec, output_tx).await
+        }
+
+        async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
+            self.inner.execute_quiet(spec).await
+        }
+
+        fn supports_stdio_tunnel(&self) -> bool {
+            true
+        }
+    }
+
+    fn required_only(inner: Arc<dyn CommandExecutor>) -> Arc<dyn CommandExecutor> {
+        Arc::new(RequiredOnly { inner })
+    }
+
+    #[tokio::test]
+    async fn identity_wrapper_has_no_gaps() {
+        let gaps = forwarding_gaps(|inner| inner).await;
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+
+    #[tokio::test]
+    async fn required_only_decorator_reports_dropped_tunnel_pair() {
+        let gaps = forwarding_gaps(required_only).await;
+        assert!(
+            gaps.contains(&ForwardingGap::SupportsStdioTunnel),
+            "{gaps:?}"
+        );
+        assert!(gaps.contains(&ForwardingGap::OpenStdioTunnel), "{gaps:?}");
+        assert!(
+            !gaps.contains(&ForwardingGap::PhantomStdioTunnel),
+            "{gaps:?}"
+        );
+        assert!(!gaps.contains(&ForwardingGap::StdioTunnelBytes), "{gaps:?}");
+    }
+
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn required_only_decorator_reports_dropped_interactive_pair() {
+        let gaps = forwarding_gaps(required_only).await;
+        assert!(
+            gaps.contains(&ForwardingGap::SupportsInteractive),
+            "{gaps:?}"
+        );
+        assert!(
+            gaps.contains(&ForwardingGap::ExecuteInteractive),
+            "{gaps:?}"
+        );
+        assert!(
+            !gaps.contains(&ForwardingGap::PhantomInteractive),
+            "{gaps:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn hardcoded_tunnel_claim_is_flagged() {
+        let gaps =
+            forwarding_gaps(|inner| Arc::new(ClaimsTunnel { inner }) as Arc<dyn CommandExecutor>)
+                .await;
+        assert!(
+            gaps.contains(&ForwardingGap::PhantomStdioTunnel),
+            "{gaps:?}"
+        );
+        assert!(gaps.contains(&ForwardingGap::OpenStdioTunnel), "{gaps:?}");
+        assert!(
+            !gaps.contains(&ForwardingGap::SupportsStdioTunnel),
+            "{gaps:?}"
+        );
+    }
+
+    /// Decorator that forwards the tunnel capability and opens the inner
+    /// tunnel, but returns a different stream that is not connected to it.
+    struct DetachedTunnel {
+        inner: Arc<dyn CommandExecutor>,
+    }
+
+    #[async_trait]
+    impl CommandExecutor for DetachedTunnel {
+        async fn execute(
+            &self,
+            spec: &CommandSpec,
+            output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> crate::Result<CommandOutput> {
+            self.inner.execute(spec, output_tx).await
+        }
+
+        async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
+            self.inner.execute_quiet(spec).await
+        }
+
+        fn supports_stdio_tunnel(&self) -> bool {
+            self.inner.supports_stdio_tunnel()
+        }
+
+        async fn open_stdio_tunnel(&self, command: &str) -> crate::Result<Box<dyn StdioTunnel>> {
+            drop(self.inner.open_stdio_tunnel(command).await?);
+            let (detached, peer) = tokio::io::duplex(PROBE_TUNNEL_BUFFER_BYTES);
+            drop(peer);
+            Ok(Box::new(detached))
+        }
+    }
+
+    #[tokio::test]
+    async fn detached_tunnel_is_flagged() {
+        let gaps =
+            forwarding_gaps(|inner| Arc::new(DetachedTunnel { inner }) as Arc<dyn CommandExecutor>)
+                .await;
+        assert!(gaps.contains(&ForwardingGap::StdioTunnelBytes), "{gaps:?}");
+        assert!(!gaps.contains(&ForwardingGap::OpenStdioTunnel), "{gaps:?}");
+        assert!(
+            !gaps.contains(&ForwardingGap::SupportsStdioTunnel),
+            "{gaps:?}"
+        );
+        assert!(
+            !gaps.contains(&ForwardingGap::PhantomStdioTunnel),
+            "{gaps:?}"
+        );
     }
 }

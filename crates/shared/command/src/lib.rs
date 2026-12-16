@@ -5,7 +5,7 @@ pub mod executor;
 pub mod interactive;
 pub mod remote_executor;
 pub mod sudo;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;
 

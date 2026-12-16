@@ -251,6 +251,19 @@ mod tests {
     use super::*;
     use crate::executor::LocalCommandExecutor;
 
+    #[tokio::test]
+    async fn sudo_aware_executor_forwards_all_capabilities() {
+        let gaps = crate::test_support::forwarding_gaps(|inner| {
+            Arc::new(SudoAwareCommandExecutor::new(inner, SudoContext::default()))
+                as Arc<dyn CommandExecutor>
+        })
+        .await;
+        assert!(
+            gaps.is_empty(),
+            "SudoAwareCommandExecutor drops capabilities: {gaps:?}"
+        );
+    }
+
     // ── SudoPolicy FromStr / Display round-trip ─────────────────────────
 
     #[test]

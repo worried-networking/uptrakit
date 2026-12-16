@@ -25,6 +25,7 @@ parking_lot = { workspace = true, optional = true }
 [dev-dependencies]
 futures = { workspace = true }
 tempfile = { workspace = true }
+parking_lot = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 rustix = { workspace = true, features = ["pty", "process", "termios", "stdio", "alloc", "std"] }
 
