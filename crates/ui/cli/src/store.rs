@@ -2811,6 +2811,98 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_creation_writes_no_credentials() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let mut creds = Credentials::default();
+        creds
+            .tokens
+            .insert(pname("ctl.example.com"), cred("tok-orphan"));
+        save_credentials(&dirs, &creds).await.expect("seed creds");
+        let credentials_path = dirs
+            .state_path("credentials.json")
+            .expect("credentials path");
+        let before = std::fs::read(&credentials_path).expect("read credentials");
+        // Each credentials write goes through this path, so it fails now.
+        let blocker = dirs
+            .state_path(".credentials.json.tmp")
+            .expect("state path");
+        std::fs::create_dir(&blocker).expect("block the credentials write");
+
+        let outcome = apply_server_trust(
+            &dirs,
+            "https://ctl.example.com".to_string(),
+            "PEM-C".to_string(),
+        )
+        .await
+        .expect("the creation needs no credentials write");
+
+        let name = pname("ctl.example.com-a73286");
+        assert_eq!(outcome, TrustOutcome::CreatedPinOnly { name: name.clone() });
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(config.profiles[&name].ca_pem.as_deref(), Some("PEM-C"));
+        let after = std::fs::read(&credentials_path).expect("read credentials");
+        assert_eq!(after, before, "credentials.json is byte-for-byte the same");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn apply_server_trust_names_the_entry_from_keys_read_under_the_lock() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        save_config(&dirs, &Config::default())
+            .await
+            .expect("seed config");
+
+        // A shared holder blocks the exclusive lock of the write. It does not
+        // block a shared load, so a name that comes from a load before the
+        // lock does not see the keys that land below.
+        let lock_path = dirs.config_path(LOCK_FILE_NAME).expect("lock path");
+        let (release_tx, join) = spawn_wedged_holder(lock_path, LockKind::Shared);
+        let mut trust = std::pin::pin!(apply_server_trust(
+            &dirs,
+            "https://ctl.example.com".to_string(),
+            "PEM-C".to_string(),
+        ));
+        assert!(
+            tokio::time::timeout(LOCK_RETRY_INTERVAL * 5, trust.as_mut())
+                .await
+                .is_err(),
+            "the trust write must wait for the store lock"
+        );
+
+        // The bare name and the short suffixed name are both taken while the
+        // write waits, one in each file.
+        let holder = pname("ctl.example.com");
+        let orphan = pname("ctl.example.com-a73286");
+        let mut config = Config::default();
+        config
+            .profiles
+            .insert(holder.clone(), full("https://other.example.com", None));
+        save_config(&dirs, &config).await.expect("take bare name");
+        let mut creds = Credentials::default();
+        creds.tokens.insert(orphan.clone(), cred("tok-orphan"));
+        save_credentials(&dirs, &creds)
+            .await
+            .expect("take short suffix");
+        release_tx.send(()).expect("release lock holder");
+        join.join().expect("holder thread panicked");
+
+        let outcome = trust.await.expect("the write must succeed");
+        let TrustOutcome::CreatedPinOnly { name } = outcome else {
+            panic!("expected CreatedPinOnly, got {outcome:?}");
+        };
+        assert!(
+            name.as_str().starts_with(orphan.as_str()) && name != orphan,
+            "both keys that landed before the lock must widen the suffix: {name}"
+        );
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(config.profiles.len(), 2);
+        assert_eq!(
+            config.profiles[&holder].server, "https://other.example.com",
+            "the entry that landed before the lock is intact"
+        );
+        assert_eq!(config.profiles[&name].ca_pem.as_deref(), Some("PEM-C"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn apply_server_trust_widens_the_suffix_when_the_short_one_is_taken() {
         let mut config = Config::default();
         config.profiles.insert(
