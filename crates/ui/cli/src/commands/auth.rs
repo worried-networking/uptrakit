@@ -2645,6 +2645,24 @@ mod ca_trust_tests {
     }
 
     #[tokio::test]
+    async fn stored_ca_differs_allow_rotation_true_still_checks_fingerprint() {
+        let pem = make_test_cert_pem();
+        let new_pem = make_test_cert_pem();
+
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/pki/ca.crt");
+            then.status(200).body(new_pem.as_str());
+        });
+
+        let wrong_fp = "0".repeat(64);
+        let err = establish_ca_trust(&server.base_url(), Some(&wrong_fp), true, Some(&pem))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("CA fingerprint mismatch"));
+    }
+
+    #[tokio::test]
     async fn damaged_stored_pin_allow_rotation_true_replaces_it() {
         let new_pem = make_test_cert_pem();
         let new_fp = fingerprint_of_pem(&new_pem);
