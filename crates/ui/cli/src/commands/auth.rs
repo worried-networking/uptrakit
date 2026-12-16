@@ -6447,3 +6447,162 @@ mod ca_write_tests {
         assert!(!text.contains("Stored CA trust removed"), "{text}");
     }
 }
+
+/// Two Controllers can share one host at different subpaths. Each server match
+/// of the auth commands must compare the full server URL, not the host only.
+#[cfg(test)]
+mod subpath_server_tests {
+    use super::*;
+    use crate::store::StoreError;
+
+    const SUB_A: &str = "https://h.example.com/a";
+    const SUB_B: &str = "https://h.example.com/b";
+    const EMAIL: &str = "alice@example.com";
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid profile name")
+    }
+
+    fn derived_name() -> ProfileName {
+        derive_default_profile_name(EMAIL, "h.example.com", None)
+    }
+
+    /// One entry on `SUB_A`, and none on `SUB_B`.
+    fn only_a(key: &ProfileName, email: Option<&str>) -> Config {
+        let mut config = Config::default();
+        config.profiles.insert(
+            key.clone(),
+            ProfileConfig::new(
+                SUB_A.to_string(),
+                email.map(str::to_string),
+                Some("PEM-A".to_string()),
+            ),
+        );
+        config
+    }
+
+    fn flags() -> GlobalOrigins {
+        GlobalOrigins {
+            server: ArgOrigin::Flag,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Flag,
+        }
+    }
+
+    #[test]
+    fn a_pin_of_another_subpath_is_no_candidate() {
+        let config = only_a(&name("work"), Some(EMAIL));
+        let pin = crate::client::server_scoped_pin(&config, SUB_B).expect("no disagreement");
+        assert_eq!(pin, None);
+    }
+
+    #[test]
+    fn a_login_target_on_another_subpath_fails_the_server_check() {
+        let key = name("work");
+        let config = only_a(&key, Some(EMAIL));
+        let err = check_login_target_server_match(Some(&key), &config, SUB_B, Some(SUB_B), flags())
+            .expect_err("the stored server differs");
+        let msg = err.to_string();
+        assert!(msg.contains(SUB_A) && msg.contains(SUB_B), "{msg}");
+    }
+
+    #[test]
+    fn the_same_email_on_another_subpath_is_another_identity() {
+        let config = only_a(&name("work"), Some(EMAIL));
+        assert_eq!(find_identity_at_server(&config, SUB_B, EMAIL), None);
+        assert_eq!(
+            find_identity_at_server(&config, SUB_A, EMAIL),
+            Some(name("work"))
+        );
+    }
+
+    /// A login never writes to an entry of another subpath: not to a full
+    /// profile or a pin-only entry, and not for an explicit or a derived name.
+    #[test]
+    fn a_login_never_writes_to_an_entry_of_another_subpath() {
+        for (key, explicit) in [(name("work"), true), (derived_name(), false)] {
+            for email in [Some(EMAIL), None] {
+                let config = only_a(&key, email);
+                let target = explicit.then_some(&key);
+                let result = determine_login_write_target(&config, target, EMAIL, SUB_B);
+                assert!(result.is_err(), "key={key} email={email:?}: {result:?}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_keeps_the_pin_only_entry_of_another_subpath() {
+        let config_dir = tempfile::tempdir().expect("config dir");
+        let state_dir = tempfile::tempdir().expect("state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve dirs");
+        let pin_only = name("h.example.com");
+        save_config(&dirs, &only_a(&pin_only, None))
+            .await
+            .expect("seed config");
+
+        write_login_result(
+            &dirs,
+            SUB_B,
+            None,
+            EMAIL,
+            None,
+            None,
+            SecretString::new("tok"),
+        )
+        .await
+        .expect("write must succeed");
+
+        let config = load_config(&dirs).await.expect("load config");
+        let kept = config.profiles.get(&pin_only).expect("entry is kept");
+        assert_eq!(kept.server, SUB_A);
+        assert_eq!(kept.ca_pem.as_deref(), Some("PEM-A"));
+        assert_eq!(config.profiles[&derived_name()].server, SUB_B);
+    }
+
+    #[tokio::test]
+    async fn ca_trust_without_tofu_finds_no_pin_on_another_subpath() {
+        let config = only_a(&name("work"), Some(EMAIL));
+        let err = stage_ca_trust(&config, Some(SUB_B.to_string()), None)
+            .await
+            .expect_err("no entry matches");
+        assert!(
+            matches!(
+                err.current_context(),
+                CliError::NoCaPinToRotate { server } if server == SUB_B
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn ca_selectors_on_two_subpaths_disagree() {
+        let config = only_a(&name("work"), Some(EMAIL));
+        let err = resolve_ca_target(&config, Some(SUB_B), Some("work"), flags())
+            .expect_err("the selectors name two servers");
+        assert!(
+            matches!(err.current_context(), CliError::CaSelectorConflict { .. }),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn ca_status_shows_no_row_of_another_subpath() {
+        let config = only_a(&name("work"), Some(EMAIL));
+        let output = ca_status_rows(&config, Some(SUB_B)).expect("rows");
+        assert!(output.rows.is_empty());
+    }
+
+    #[test]
+    fn ca_forget_finds_nothing_on_another_subpath() {
+        let config = only_a(&name("work"), Some(EMAIL));
+        let err = stage_ca_forget(&config, Some(SUB_B.to_string())).expect_err("no entry matches");
+        assert!(
+            matches!(
+                err.current_context(),
+                CliError::Store(StoreError::NothingToForget { server }) if server == SUB_B
+            ),
+            "{err:?}"
+        );
+    }
+}
