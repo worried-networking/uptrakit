@@ -1164,6 +1164,12 @@ fn apply_update_budget(
 /// updates), so only update-command execution routes through it — hooks and
 /// version detection keep the plain runtime (hooks get their own deadline;
 /// detection uses the executor default).
+///
+/// It forwards every defaulted `CommandExecutor` method to `inner` (the stdio
+/// tunnel and, under `interactive`, PTY execution). A method left to the trait
+/// default hides the inner executor's capability;
+/// `uptrakit_command::test_support::forwarding_gaps` guards this in tests.
+/// The tunnel has no deadline of its own; the outer update timeout bounds it.
 pub(crate) struct BudgetForwardingExecutor {
     pub(crate) inner: Arc<dyn CommandExecutor>,
     pub(crate) update_timeout: std::time::Duration,
@@ -1187,6 +1193,33 @@ impl CommandExecutor for BudgetForwardingExecutor {
     ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
         self.inner
             .execute_quiet(&apply_update_budget(spec, self.update_timeout))
+            .await
+    }
+
+    fn supports_stdio_tunnel(&self) -> bool {
+        self.inner.supports_stdio_tunnel()
+    }
+
+    async fn open_stdio_tunnel(
+        &self,
+        command: &str,
+    ) -> uptrakit_command::Result<Box<dyn uptrakit_command::StdioTunnel>> {
+        self.inner.open_stdio_tunnel(command).await
+    }
+
+    #[cfg(feature = "interactive")]
+    fn supports_interactive(&self) -> bool {
+        self.inner.supports_interactive()
+    }
+
+    #[cfg(feature = "interactive")]
+    async fn execute_interactive(
+        &self,
+        spec: &uptrakit_command::CommandSpec,
+        output_tx: &mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+    ) -> uptrakit_command::Result<uptrakit_command::InteractiveHandle> {
+        self.inner
+            .execute_interactive(&apply_update_budget(spec, self.update_timeout), output_tx)
             .await
     }
 }
@@ -1347,6 +1380,17 @@ impl CommandExecutor for ForwardingInteractiveExecutor {
         self.inner
             .execute_quiet(&apply_update_budget(spec, self.update_timeout))
             .await
+    }
+
+    fn supports_stdio_tunnel(&self) -> bool {
+        self.inner.supports_stdio_tunnel()
+    }
+
+    async fn open_stdio_tunnel(
+        &self,
+        command: &str,
+    ) -> uptrakit_command::Result<Box<dyn uptrakit_command::StdioTunnel>> {
+        self.inner.open_stdio_tunnel(command).await
     }
 
     fn supports_interactive(&self) -> bool {
@@ -1838,6 +1882,175 @@ mod tests {
         assert!(
             budget_runtime_for_update(&other, uptrakit_wire::DEFAULT_UPDATE_TIMEOUT).is_none(),
             "non-StandardHostRuntime must pass through unwrapped"
+        );
+    }
+
+    // ── Capability forwarding through the update decorators ─────────────────
+
+    /// Regression: `BudgetForwardingExecutor` must forward every defaulted
+    /// `CommandExecutor` method. Before the fix it dropped the stdio tunnel,
+    /// so GitHub-release updates on SSH hosts failed with
+    /// "stdio tunnel not supported by this executor".
+    #[tokio::test]
+    async fn budget_forwarding_executor_forwards_all_capabilities() {
+        let gaps = uptrakit_command::test_support::forwarding_gaps(|inner| {
+            Arc::new(BudgetForwardingExecutor {
+                inner,
+                update_timeout: uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
+            }) as Arc<dyn CommandExecutor>
+        })
+        .await;
+        assert!(
+            gaps.is_empty(),
+            "BudgetForwardingExecutor drops capabilities: {gaps:?}"
+        );
+    }
+
+    /// `ForwardingInteractiveExecutor` must forward the stdio tunnel too, so an
+    /// interactive GitHub-release update can still upload its asset.
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn forwarding_interactive_executor_forwards_all_capabilities() {
+        let gaps = uptrakit_command::test_support::forwarding_gaps(|inner| {
+            Arc::new(ForwardingInteractiveExecutor {
+                inner,
+                channels_tx: parking_lot::Mutex::new(None),
+                update_timeout: uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
+            }) as Arc<dyn CommandExecutor>
+        })
+        .await;
+        assert!(
+            gaps.is_empty(),
+            "ForwardingInteractiveExecutor drops capabilities: {gaps:?}"
+        );
+    }
+
+    /// Under the update budget, `execute_interactive` gets the same budgeted
+    /// spec as `execute`: the dispatch timeout fills an unset timeout and the
+    /// abandonment policy becomes `DrainOnAbandon`.
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn budget_forwarding_applies_budget_to_execute_interactive() {
+        let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
+        let forwarding = BudgetForwardingExecutor {
+            inner: probe.clone(),
+            update_timeout: std::time::Duration::from_secs(4321),
+        };
+        let (output_tx, _output_rx) = mpsc::channel(10);
+        let outcome = forwarding
+            .execute_interactive(&uptrakit_command::CommandSpec::shell("true"), &output_tx)
+            .await;
+        assert!(outcome.is_err(), "the probe never builds a PTY handle");
+
+        let recorded = probe.interactive_specs();
+        assert_eq!(
+            recorded.len(),
+            1,
+            "execute_interactive must reach the inner executor once"
+        );
+        let spec = recorded.first().expect("one interactive spec");
+        assert_eq!(spec.timeout, Some(std::time::Duration::from_secs(4321)));
+        assert_eq!(
+            spec.abandonment,
+            uptrakit_command::AbandonmentPolicy::DrainOnAbandon
+        );
+    }
+
+    /// Regression: a non-interactive GitHub-release update through
+    /// `budget_runtime_for_update` uploads the asset over the inner executor's
+    /// stdio tunnel and reaches the budgeted `install` step. Before the fix it
+    /// failed with "failed to open upload channel".
+    #[tokio::test]
+    async fn github_update_through_budget_runtime_uploads_and_installs() {
+        use tokio::io::AsyncReadExt as _;
+        use uptrakit_command::test_support::CapabilityProbeExecutor;
+        use uptrakit_plugin_infrastructure_core::{
+            HostCapabilities, ReleaseAsset, ReleaseInfo, StandardHostRuntime, UpdateExecutor as _,
+        };
+        use uptrakit_plugin_releases_github::{GitHubConfig, GitHubPlugin};
+
+        const ASSET_BODY: &[u8] = b"pocket-id-binary-v2.16.0";
+        let update_timeout = std::time::Duration::from_secs(4321);
+
+        let server = httpmock::MockServer::start_async().await;
+        let download = server
+            .mock_async(|when, then| {
+                when.method(httpmock::Method::GET)
+                    .path("/pocket-id_linux_amd64");
+                then.status(200).body(ASSET_BODY);
+            })
+            .await;
+
+        let probe = Arc::new(CapabilityProbeExecutor::new());
+        let runtime: Arc<dyn HostRuntime> = Arc::new(StandardHostRuntime::new(
+            probe.clone(),
+            HostCapabilities::default(),
+        ));
+        let budget_runtime = budget_runtime_for_update(&runtime, update_timeout)
+            .expect("StandardHostRuntime must be wrapped");
+
+        let config = GitHubConfig {
+            install_path: Some("/opt/pocket-id/pocket-id".to_string()),
+            asset_patterns: vec!["^pocket-id_linux_amd64$".to_string()],
+            ..GitHubConfig::default()
+        };
+        let plugin = GitHubPlugin::new(config, budget_runtime).expect("valid config");
+        let release = ReleaseInfo {
+            tag: "v2.16.0".to_string(),
+            release_url: "https://github.com/pocket-id/pocket-id/releases/tag/v2.16.0".to_string(),
+            assets: vec![ReleaseAsset {
+                name: "pocket-id_linux_amd64".to_string(),
+                download_url: format!("{}/pocket-id_linux_amd64", server.base_url()),
+                size: Some(ASSET_BODY.len() as u64),
+                content_type: None,
+                sha256_digest: None,
+            }],
+            attestation_status: None,
+            require_attestation: false,
+        };
+        let (output_tx, _output_rx) = mpsc::channel(100);
+
+        let _summary = plugin
+            .execute_update("pocket-id/pocket-id", "2.16.0", Some(&release), &output_tx)
+            .await
+            .expect("update must reach the install step");
+        download.assert_calls_async(1).await;
+
+        // Upload: one tunnel to `cat > <remote temp>`, carrying the asset bytes.
+        let tunnels = probe.tunnel_commands();
+        assert_eq!(tunnels.len(), 1, "{tunnels:?}");
+        let tunnel_cmd = tunnels.first().expect("one tunnel command");
+        let remote_temp = tunnel_cmd
+            .strip_prefix("cat > ")
+            .expect("tunnel runs `cat > <remote temp>`");
+        assert!(remote_temp.starts_with("/tmp/.uptrakit-"), "{remote_temp}");
+        let mut peer = probe.take_tunnel_peer().expect("tunnel peer half");
+        let mut uploaded = Vec::new();
+        peer.read_to_end(&mut uploaded)
+            .await
+            .expect("read uploaded bytes");
+        assert_eq!(uploaded, ASSET_BODY);
+
+        // Install: privileged `install -m 755 <tmp> <install_path>` under the update budget,
+        // then the best-effort `rm -f <tmp>` cleanup.
+        let executed = probe.executed_specs();
+        assert_eq!(executed.len(), 2, "{executed:?}");
+        let install = executed.first().expect("install spec");
+        match &install.mode {
+            uptrakit_command::CommandMode::Exec { program, args } => {
+                assert_eq!(program, "install");
+                assert_eq!(
+                    args,
+                    &["-m", "755", remote_temp, "/opt/pocket-id/pocket-id"]
+                );
+            }
+            other => panic!("install must be an Exec spec, got {other:?}"),
+        }
+        assert!(install.privileged);
+        assert_eq!(install.timeout, Some(update_timeout));
+        assert_eq!(
+            install.abandonment,
+            uptrakit_command::AbandonmentPolicy::DrainOnAbandon
         );
     }
 }
