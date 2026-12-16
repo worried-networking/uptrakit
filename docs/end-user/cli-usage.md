@@ -171,15 +171,15 @@ CLI resolves the server, token, and CA pin in this order. `UPTRAKIT_SERVER`,
 `UPTRAKIT_TOKEN`, and `UPTRAKIT_PROFILE` count the same as their flags. The
 error message names which one it saw.
 
-| `--token` | `--profile` | `--server` | Result                                                                                                                   |
-| --------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| set       | set         | any        | Error: `--token` and `--profile` cannot be combined.                                                                     |
-| set       | not set     | set        | Uses that server and token. The CA pin is the one stored for that server, if any.                                        |
-| set       | not set     | not set    | Uses the token with the default profile's server. Fails with `Not logged in` if there is none, or if it is pin-only.     |
-| not set   | set         | not set    | Uses the named profile's server, token, and CA pin. An unknown name fails and lists the stored profiles.                 |
-| not set   | set         | set        | Error: `--server` cannot be combined with a profile selection.                                                           |
-| not set   | not set     | not set    | Uses the default profile. Fails with `Not logged in` when none is set.                                                   |
-| not set   | not set     | set        | Error: `--server` cannot be combined with the default profile (when a default exists); drop `--server` or use `--token`. |
+| `--token` | `--profile` | `--server` | Result                                                                                                                                                 |
+| --------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| set       | set         | any        | Error: `--token` and `--profile` cannot be combined.                                                                                                   |
+| set       | not set     | set        | Uses that server and token. The CA pin is the one stored for that server, if any.                                                                      |
+| set       | not set     | not set    | Uses the token with the default profile's server. Fails with `Not logged in` if there is none, or if it is pin-only.                                   |
+| not set   | set         | not set    | Uses the named profile's server, token, and CA pin. An unknown name fails and lists the stored profiles.                                               |
+| not set   | set         | set        | Error: `--server` cannot be combined with a profile selection. Drop `--server` (or `unset UPTRAKIT_SERVER`), or use `--token`.                         |
+| not set   | not set     | not set    | Uses the default profile. Fails with `Not logged in` when none is set.                                                                                 |
+| not set   | not set     | set        | Error: `--server` cannot be combined with the default profile (when a default exists). Drop `--server` (or `unset UPTRAKIT_SERVER`), or use `--token`. |
 
 A stored token is therefore never sent to a Controller other than the one that
 issued it. To run one command against another Controller without touching the

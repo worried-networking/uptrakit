@@ -22,6 +22,15 @@ pub(crate) fn origin_label(origin: ArgOrigin, flag: &str, env: &str) -> String {
     }
 }
 
+/// The remedy of [`CliError::ProfileServerConflict`] for the source of the
+/// server: drop the flag, or `unset` the environment variable.
+fn server_conflict_remedy(origin: ArgOrigin) -> String {
+    match origin {
+        ArgOrigin::Env => "run `unset UPTRAKIT_SERVER`".to_string(),
+        ArgOrigin::Flag | ArgOrigin::Absent => "drop --server".to_string(),
+    }
+}
+
 fn not_logged_in() -> rootcause::Report<CliError> {
     report!(CliError::NotLoggedIn)
 }
@@ -163,6 +172,7 @@ fn resolve_case_named_profile(
         bail!(CliError::ProfileServerConflict {
             server_source: origin_label(origins.server, "--server", "UPTRAKIT_SERVER"),
             profile_source: origin_label(origins.profile, "--profile", "UPTRAKIT_PROFILE"),
+            remedy: server_conflict_remedy(origins.server),
         });
     }
 
@@ -198,6 +208,7 @@ fn resolve_case_default(
         bail!(CliError::ProfileServerConflict {
             server_source: origin_label(origins.server, "--server", "UPTRAKIT_SERVER"),
             profile_source: format!("default profile '{default_name}'"),
+            remedy: server_conflict_remedy(origins.server),
         });
     }
 
@@ -563,6 +574,15 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("--server"), "missing --server in: {msg}");
         assert!(msg.contains("--profile"), "missing --profile in: {msg}");
+        assert!(
+            msg.contains("drop --server"),
+            "missing the flag remedy in: {msg}"
+        );
+        assert!(
+            msg.contains("raw --token"),
+            "missing the token remedy in: {msg}"
+        );
+        assert!(!msg.contains("unset"), "the flag has no env remedy: {msg}");
     }
 
     #[tokio::test]
@@ -592,6 +612,23 @@ mod tests {
         assert!(
             msg.contains("prod"),
             "missing default profile name in: {msg}"
+        );
+        // No --profile was given, so the remedy must not ask to omit one.
+        assert!(
+            msg.contains("unset UPTRAKIT_SERVER"),
+            "missing the env remedy in: {msg}"
+        );
+        assert!(
+            msg.contains("raw --token"),
+            "missing the token remedy in: {msg}"
+        );
+        assert!(
+            !msg.contains("omit --profile"),
+            "remedy for an absent flag: {msg}"
+        );
+        assert!(
+            !msg.contains("drop --server"),
+            "the env has no flag remedy: {msg}"
         );
     }
 

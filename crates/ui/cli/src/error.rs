@@ -33,13 +33,16 @@ pub enum CliError {
     #[error("unknown profile '{name}'; stored profiles: {known}")]
     UnknownProfile { name: String, known: String },
 
+    /// `--server` (flag or env) was combined with a stored profile, either
+    /// selected or the default. `remedy` removes the server for its source.
     #[error(
         "--server cannot be combined with a profile selection ({server_source} conflicts with \
-         {profile_source}); drop --server, or omit --profile to use its stored server"
+         {profile_source}); {remedy}, or use a raw --token with that server"
     )]
     ProfileServerConflict {
         server_source: String,
         profile_source: String,
+        remedy: String,
     },
 
     /// Stored profiles for one server hold different CA pins, so no pin can be
