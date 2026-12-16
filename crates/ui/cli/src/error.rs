@@ -83,9 +83,12 @@ pub enum CliError {
     )]
     NoCaPinToRotate { server: String },
 
+    /// A server URL from a flag, the environment, a prompt or discovery fails
+    /// the capture gate.
     #[error("{0}")]
     InvalidServerUrl(#[from] crate::profile::InvalidServerUrl),
 
+    /// The `--profile` or `UPTRAKIT_PROFILE` value is not a valid profile name.
     #[error("{0}")]
     InvalidProfileSelection(#[from] crate::profile::ParseProfileSelectionError),
 
