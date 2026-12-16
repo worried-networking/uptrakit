@@ -1007,46 +1007,38 @@ pub async fn login(
     };
     let canonical_email = MaskedEmail::canonical_form(&user.email);
 
-    let write_outcome = match write_login_result(
+    // The write prints the displaced-token notice through this sink under
+    // the store lock, before it overwrites the token.
+    let mut notice_to_stderr = |line: &str| eprintln!("{line}");
+    if let Err(err) = write_login_result(
         dirs,
         &server,
         login_target.as_ref(),
         &canonical_email,
-        candidate_pin.as_deref(),
-        resolved_pin.as_deref(),
+        LoginPins {
+            candidate: candidate_pin.as_deref(),
+            resolved: resolved_pin.as_deref(),
+        },
         access_token,
+        &mut notice_to_stderr,
     )
     .await
     {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            // Identity is known here; name the surviving profile directly
-            // when a full same-server same-identity profile still resolves
-            // against the pre-grant config snapshot, keyed on identity (not
-            // just server) since a same-server profile for a different
-            // identity can neither see nor revoke this orphan.
-            let form = compute_orphan_form(&config, &server, &canonical_email);
-            for line in orphan_token_warning_lines(&client_name, &form, origins) {
-                eprintln!("{line}");
-            }
-            return Err(err);
+        // Identity is known here; name the surviving profile directly
+        // when a full same-server same-identity profile still resolves
+        // against the pre-grant config snapshot, keyed on identity (not
+        // just server) since a same-server profile for a different
+        // identity can neither see nor revoke this orphan.
+        let form = compute_orphan_form(&config, &server, &canonical_email);
+        for line in orphan_token_warning_lines(&client_name, &form, origins) {
+            eprintln!("{line}");
         }
-    };
+        return Err(err);
+    }
 
     eprintln!();
     if newly_established_pin {
         eprintln!("Controller CA trusted and stored. Future connections will use the pinned CA.");
-    }
-    if let Some(displaced) = &write_outcome.displaced {
-        eprintln!(
-            "Note: profile '{displaced}' held a token that this login just overwrote in the \
-             local store; that token remains live on the Controller and can no longer be \
-             listed or revoked from here. If it was your own identity, run \
-             `uptrakit auth token list --profile {name}` to find and revoke it (it appears \
-             as an extra cli-{{host}}-{{date}}-{{6-hex}} entry); a different identity's token \
-             is not visible through this store.",
-            name = write_outcome.target_name,
-        );
     }
     println!("Logged in to {} successfully.", server);
     println!("API token stored locally (name: {}).", client_name);
@@ -1299,15 +1291,31 @@ fn determine_login_write_target(
     }
 }
 
-#[derive(Debug)]
-struct LoginWriteOutcome {
-    target_name: ProfileName,
-    displaced: Option<ProfileName>,
+/// The two CA pins of a login run that the login write reads.
+#[derive(Debug, Clone, Copy)]
+struct LoginPins<'a> {
+    /// The candidate pin that the run collected before the grant.
+    candidate: Option<&'a str>,
+    /// The pin that the run resolved and connected with.
+    resolved: Option<&'a str>,
+}
+
+/// The displaced-token notice for the store key `displaced`. The login
+/// prints it before it writes its own token over the token at that key.
+fn displaced_token_notice(displaced: &ProfileName) -> String {
+    format!(
+        "Note: profile '{displaced}' holds a token that this login now overwrites in the \
+         local store; that token remains live on the Controller and can no longer be \
+         listed or revoked from here. If it was your own identity, run \
+         `uptrakit auth token list --profile {displaced}` to find and revoke it (it appears \
+         as an extra cli-{{host}}-{{date}}-{{6-hex}} entry); a different identity's token \
+         is not visible through this store."
+    )
 }
 
 /// The single locked read-modify-write that persists a successful login:
 /// re-reads the store, re-checks the trust-state precondition against the
-/// pre-grant `candidate_pin`, re-runs naming/collision determination
+/// pre-grant candidate pin (`pins.candidate`), re-runs naming/collision determination
 /// against the re-read state, and writes config + credentials atomically.
 /// Nothing is persisted if any check fails.
 ///
@@ -1316,20 +1324,24 @@ struct LoginWriteOutcome {
 /// carries its pin through the candidate-pin collection. A stray credential
 /// under the deleted entry's key is a live token, so it stays in the store and
 /// becomes an orphaned credential.
+///
+/// When the target key holds a token that no profile owns, the write gives
+/// the displaced-token notice to `notice` under the lock, before the store
+/// write. The result is the name of the written profile.
 async fn write_login_result(
     dirs: &AppDirs,
     server: &str,
     login_target: Option<&ProfileName>,
     canonical_email: &str,
-    candidate_pin: Option<&str>,
-    resolved_pin: Option<&str>,
+    pins: LoginPins<'_>,
     access_token: SecretString,
-) -> Result<LoginWriteOutcome> {
+    notice: &mut dyn FnMut(&str),
+) -> Result<ProfileName> {
     let server = server.to_string();
     let canonical_email = canonical_email.to_string();
     let login_target = login_target.cloned();
-    let candidate_pin = candidate_pin.map(str::to_string);
-    let resolved_pin = resolved_pin.map(str::to_string);
+    let candidate_pin = pins.candidate.map(str::to_string);
+    let resolved_pin = pins.resolved.map(str::to_string);
 
     with_locked_store(
         dirs,
@@ -1365,12 +1377,12 @@ async fn write_login_result(
             let target_name = target.name().clone();
 
             let pre_write_rows = classify_rows(&config, &credentials);
-            let displaced = match pre_write_rows.get(&target_name) {
-                Some(
-                    ProfileRowState::OrphanedCredential | ProfileRowState::PinOnlyStrayCredential,
-                ) => Some(target_name.clone()),
-                _ => None,
-            };
+            if let Some(
+                ProfileRowState::OrphanedCredential | ProfileRowState::PinOnlyStrayCredential,
+            ) = pre_write_rows.get(&target_name)
+            {
+                notice(&displaced_token_notice(&target_name));
+            }
 
             let write_pin = resolved_pin.or_else(|| match &target {
                 LoginWriteTarget::Create(_) => None,
@@ -1392,14 +1404,7 @@ async fn write_login_result(
                 .tokens
                 .insert(target_name.clone(), ProfileCredential::new(access_token));
 
-            Ok((
-                config,
-                credentials,
-                LoginWriteOutcome {
-                    target_name,
-                    displaced,
-                },
-            ))
+            Ok((config, credentials, target_name))
         },
     )
     .await
@@ -3512,6 +3517,22 @@ mod login_seeding_tests {
     }
 
     #[test]
+    fn discovered_url_is_stored_in_the_normalized_form() {
+        for (advertised, manual) in [
+            ("https://ctrl.local:443", "https://ctrl.local"),
+            ("https://ctrl.local:443/", "https://ctrl.local"),
+            ("https://ctrl.local:8443/", "https://ctrl.local:8443"),
+        ] {
+            let controller =
+                uptrakit_zeroconf::DiscoveredController::new(advertised.into(), None, None);
+            let discovered = capture_discovered_url(&controller).expect("valid URL");
+            let typed = capture_server_url(manual, ServerUrlSource::Flag).expect("valid URL");
+            assert_eq!(discovered, typed, "advertised {advertised}");
+            assert_ne!(discovered, advertised, "advertised {advertised}");
+        }
+    }
+
+    #[test]
     fn invalid_discovered_url_names_discovery_as_the_source() {
         let controller =
             uptrakit_zeroconf::DiscoveredController::new("ftp://ctrl.local".into(), None, None);
@@ -3617,6 +3638,44 @@ mod login_write_on_success_tests {
             token: ArgOrigin::Absent,
             profile,
         }
+    }
+
+    /// What [`write_collect`] returns: the name of the written profile and
+    /// each notice that the write gave.
+    #[derive(Debug)]
+    struct Written {
+        target_name: ProfileName,
+        notices: Vec<String>,
+    }
+
+    /// Run [`write_login_result`] and collect the notices that it gives.
+    async fn write_collect(
+        dirs: &AppDirs,
+        server: &str,
+        login_target: Option<&ProfileName>,
+        canonical_email: &str,
+        candidate: Option<&str>,
+        resolved: Option<&str>,
+        access_token: SecretString,
+    ) -> Result<Written> {
+        let mut notices = Vec::new();
+        let target_name = write_login_result(
+            dirs,
+            server,
+            login_target,
+            canonical_email,
+            LoginPins {
+                candidate,
+                resolved,
+            },
+            access_token,
+            &mut |line| notices.push(line.to_string()),
+        )
+        .await?;
+        Ok(Written {
+            target_name,
+            notices,
+        })
     }
 
     async fn seed_full(dirs: &AppDirs, name_str: &str, server: &str, email: &str, token: &str) {
@@ -3953,7 +4012,7 @@ mod login_write_on_success_tests {
         // trust`/`auth ca forget` raced this login.
         seed_pin_only(&dirs, "sibling", server, "fresh-pin").await;
 
-        let err = write_login_result(
+        let err = write_collect(
             &dirs,
             server,
             None,
@@ -4002,7 +4061,7 @@ mod login_write_on_success_tests {
             save_config(&dirs, &config).await.unwrap();
         }
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("alice")),
@@ -4041,7 +4100,7 @@ mod login_write_on_success_tests {
             save_config(&dirs, &config).await.unwrap();
         }
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             None,
@@ -4073,7 +4132,7 @@ mod login_write_on_success_tests {
         );
         save_config(&dirs, &config).await.expect("seed config");
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("ci")),
@@ -4085,7 +4144,7 @@ mod login_write_on_success_tests {
         .await
         .expect("write must succeed");
         assert_eq!(outcome.target_name, name("ci"));
-        assert_eq!(outcome.displaced, None);
+        assert!(outcome.notices.is_empty());
 
         let config = load_config(&dirs).await.expect("load config");
         assert_eq!(
@@ -4104,7 +4163,7 @@ mod login_write_on_success_tests {
         let (_cfg, _state, dirs) = temp_dirs();
         let server = "https://ctrl.example.com";
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("fresh")),
@@ -4139,7 +4198,7 @@ mod login_write_on_success_tests {
         )
         .await;
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("ci")),
@@ -4151,7 +4210,7 @@ mod login_write_on_success_tests {
         .await
         .expect("write must succeed");
         assert_eq!(outcome.target_name, name("ci"));
-        assert!(outcome.displaced.is_none());
+        assert!(outcome.notices.is_empty());
 
         let config = load_config(&dirs).await.expect("load config");
         assert_eq!(
@@ -4176,7 +4235,7 @@ mod login_write_on_success_tests {
         seed_pin_only(&dirs, "ctrl.example.com", server, "pin").await;
         seed_orphan_credential(&dirs, "ctrl.example.com", "leftover-tok").await;
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             None,
@@ -4189,7 +4248,7 @@ mod login_write_on_success_tests {
         .expect("write must succeed");
         assert_eq!(outcome.target_name, name("mine"));
         assert!(
-            outcome.displaced.is_none(),
+            outcome.notices.is_empty(),
             "no stored token was overwritten"
         );
 
@@ -4210,12 +4269,107 @@ mod login_write_on_success_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn write_login_result_pin_set_while_the_run_had_none_aborts_nothing_persisted() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        // The run collected no candidate pin, but a concurrent `auth ca
+        // trust` stored one for the server before the write.
+        seed_pin_only(&dirs, "sibling", server, "fresh-pin").await;
+
+        let err = write_collect(
+            &dirs,
+            server,
+            None,
+            "alice@example.com",
+            None,
+            None,
+            SecretString::new("tok"),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("changed while logging in"));
+
+        let (config, creds) = crate::store::read_store_unlocked(&dirs).expect("read store");
+        assert!(
+            !config.profiles.values().any(|p| p.email.is_some()),
+            "nothing must be persisted on precondition mismatch"
+        );
+        assert!(creds.tokens.is_empty(), "no token must be stored");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_login_result_displaced_notice_comes_before_the_token_write() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = "https://ctrl.example.com";
+        seed_orphan_credential(&dirs, "fresh", "leftover-tok").await;
+
+        // Record the stored token of the target key at the time of each
+        // notice.
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let target_name = write_login_result(
+            &dirs,
+            server,
+            Some(&name("fresh")),
+            "alice@example.com",
+            LoginPins {
+                candidate: None,
+                resolved: None,
+            },
+            SecretString::new("new-tok"),
+            &mut |line| {
+                let (_config, creds) =
+                    crate::store::read_store_unlocked(&dirs).expect("read store");
+                let stored = creds.tokens[&name("fresh")]
+                    .token
+                    .expose_secret()
+                    .to_string();
+                seen.push((line.to_string(), stored));
+            },
+        )
+        .await
+        .expect("write must succeed");
+
+        assert_eq!(target_name, name("fresh"));
+        assert_eq!(
+            seen,
+            vec![(
+                displaced_token_notice(&name("fresh")),
+                "leftover-tok".to_string()
+            )],
+            "the notice must come once, while the store still holds the displaced token"
+        );
+        let creds = load_credentials(&dirs).await.expect("load credentials");
+        assert_eq!(
+            creds.tokens[&name("fresh")].token.expose_secret(),
+            "new-tok"
+        );
+    }
+
+    #[test]
+    fn displaced_token_notice_names_the_key_and_the_remedy() {
+        let notice = displaced_token_notice(&name("fresh"));
+        assert!(notice.contains("profile 'fresh'"), "got: {notice}");
+        assert!(
+            notice.contains("remains live on the Controller"),
+            "got: {notice}"
+        );
+        assert!(
+            notice.contains("uptrakit auth token list --profile fresh"),
+            "got: {notice}"
+        );
+        assert!(
+            notice.contains("cli-{host}-{date}-{6-hex}"),
+            "got: {notice}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn write_login_result_no_notice_on_plain_refresh() {
         let (_cfg, _state, dirs) = temp_dirs();
         let server = "https://ctrl.example.com";
         seed_full(&dirs, "mine", server, "alice@example.com", "old-tok").await;
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             None,
@@ -4226,7 +4380,7 @@ mod login_write_on_success_tests {
         )
         .await
         .expect("write must succeed");
-        assert!(outcome.displaced.is_none());
+        assert!(outcome.notices.is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -4237,7 +4391,7 @@ mod login_write_on_success_tests {
         // this login's derived/explicit name will land on.
         seed_orphan_credential(&dirs, "fresh", "leftover-tok").await;
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("fresh")),
@@ -4248,7 +4402,10 @@ mod login_write_on_success_tests {
         )
         .await
         .expect("write must succeed");
-        assert_eq!(outcome.displaced.as_ref(), Some(&name("fresh")));
+        assert_eq!(
+            outcome.notices,
+            vec![displaced_token_notice(&name("fresh"))]
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -4259,7 +4416,7 @@ mod login_write_on_success_tests {
         // Same-key stray credential residue on top of the pin-only entry.
         seed_orphan_credential(&dirs, "fresh", "leftover-tok").await;
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("fresh")),
@@ -4270,7 +4427,10 @@ mod login_write_on_success_tests {
         )
         .await
         .expect("write must succeed");
-        assert_eq!(outcome.displaced.as_ref(), Some(&name("fresh")));
+        assert_eq!(
+            outcome.notices,
+            vec![displaced_token_notice(&name("fresh"))]
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -4291,7 +4451,7 @@ mod login_write_on_success_tests {
             save_config(&dirs, &config).await.unwrap();
         }
 
-        let outcome = write_login_result(
+        let outcome = write_collect(
             &dirs,
             server,
             Some(&name("fresh")),
@@ -4328,7 +4488,7 @@ mod login_write_on_success_tests {
         )
         .await;
 
-        let err = write_login_result(
+        let err = write_collect(
             &dirs,
             server,
             None,
@@ -6546,9 +6706,12 @@ mod subpath_server_tests {
             SUB_B,
             None,
             EMAIL,
-            None,
-            None,
+            LoginPins {
+                candidate: None,
+                resolved: None,
+            },
             SecretString::new("tok"),
+            &mut |_| {},
         )
         .await
         .expect("write must succeed");
@@ -6701,9 +6864,12 @@ mod credential_and_trust_selection_tests {
             SERVER,
             None,
             "carol@example.com",
-            None,
-            None,
+            LoginPins {
+                candidate: None,
+                resolved: None,
+            },
             SecretString::new("tok-carol"),
+            &mut |_| {},
         )
         .await
         .expect_err("the stored pins disagree");
