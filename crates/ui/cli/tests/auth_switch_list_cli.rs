@@ -1109,3 +1109,138 @@ fn ca_trust_name_exhaustion_fails_with_the_reason_text_and_writes_nothing() {
         before
     );
 }
+
+/// A mock Controller that serves `pem` as its CA and runs the device flow.
+/// With `grant`, the flow grants a token and `/auth/me` reports `email`.
+/// Without it, the Operator denies the request.
+fn mock_login_controller(pem: &str, email: &str, grant: bool) -> httpmock::MockServer {
+    use httpmock::prelude::*;
+    use reqwest::StatusCode;
+
+    let server = mock_ca(pem);
+    server.mock(|when, then| {
+        when.method(POST).path("/api/v1/oauth/device_authorization");
+        then.status(StatusCode::OK.as_u16()).json_body(json!({
+            "device_code": "dev-code",
+            "user_code": "USER-CODE",
+            "verification_uri": server.url("/verify"),
+            "verification_uri_complete": server.url("/verify?code=USER-CODE"),
+            "expires_in": 600,
+            "interval": 0,
+        }));
+    });
+    if grant {
+        server.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/token");
+            then.status(StatusCode::OK.as_u16()).json_body(json!({
+                "access_token": "new-tok",
+                "token_type": "Bearer",
+            }));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/api/v1/auth/me");
+            then.status(StatusCode::OK.as_u16()).json_body(json!({
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "email": email,
+                "first_name": "Test",
+                "last_name": "User",
+                "actions": ["settings:read"],
+                "authority": "ok",
+                "has_pending_email_change": false,
+            }));
+        });
+    } else {
+        server.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/token");
+            then.status(StatusCode::BAD_REQUEST.as_u16())
+                .json_body(json!({"error": "access_denied"}));
+        });
+    }
+    server
+}
+
+/// The bytes of `config.json` and `credentials.json` of the child's home.
+fn store_bytes(env: &Env) -> (Vec<u8>, Vec<u8>) {
+    (
+        fs::read(env.config_dir().join("config.json")).expect("read config"),
+        fs::read(env.state_dir().join("credentials.json")).expect("read credentials"),
+    )
+}
+
+// The two login tests below wait one poll interval of the device flow (one
+// second) in real time. The child process owns that clock, so a paused
+// test clock cannot shorten it.
+
+/// The login write fails after the grant: the target profile holds another
+/// identity, which only `/auth/me` reveals. The login must warn about the
+/// orphaned token with the remedy for the profile of the same identity, and
+/// must not claim that it stored the CA it pinned in this run.
+#[test]
+fn login_write_failure_warns_about_the_orphan_and_never_claims_the_pin() {
+    let (pem, fingerprint) = self_signed_ca();
+    let server = mock_login_controller(&pem, "alice@e.com", true);
+    let base = server.base_url();
+
+    let env = Env::new();
+    let config = json!({
+        "profiles": {
+            "work": {"server": base, "email": "bob@e.com"},
+            "mine": {"server": base, "email": "alice@e.com"}
+        },
+        "default_profile": "mine"
+    })
+    .to_string();
+    let credentials =
+        r#"{"tokens": {"work": {"token": "tok-bob"}, "mine": {"token": "tok-alice"}}}"#;
+    env.seed(&config, credentials);
+    let before = store_bytes(&env);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&[
+        "auth",
+        "login",
+        "--server",
+        &base,
+        "--profile",
+        "work",
+        &tofu,
+    ]);
+
+    assert!(!out.status.success(), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("Warning: login did not complete, but an API token named `cli-"),
+        "{err}"
+    );
+    assert!(
+        err.contains("uptrakit auth token list --profile mine"),
+        "the warning must name the profile of the same identity: {err}"
+    );
+    assert!(
+        !err.contains("Controller CA trusted and stored"),
+        "a failed write stores no pin: {err}"
+    );
+    assert_eq!(store_bytes(&env), before, "a failed write changes no file");
+}
+
+/// The Operator denies the device flow after the run accepted a CA by TOFU.
+/// The accepted pin lives only in memory, so the store stays unchanged.
+#[test]
+fn login_denied_after_tofu_leaves_the_store_unchanged() {
+    let (pem, fingerprint) = self_signed_ca();
+    let server = mock_login_controller(&pem, "alice@e.com", false);
+    let base = server.base_url();
+
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let before = store_bytes(&env);
+
+    let tofu = format!("--tofu={fingerprint}");
+    let out = env.run(&["auth", "login", "--server", &base, &tofu]);
+
+    assert!(!out.status.success(), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains("authorization denied"), "{err}");
+    assert!(!err.contains("Controller CA trusted and stored"), "{err}");
+    assert_eq!(store_bytes(&env), before, "a denied login stores nothing");
+}
