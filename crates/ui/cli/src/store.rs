@@ -2268,6 +2268,57 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn switch_default_profile_racing_a_removal_fails_and_keeps_default() {
+        let (_cfg_dir, _state_dir, dirs) = test_dirs();
+        let keeper: ProfileName = "keeper".parse().expect("valid name");
+        let target: ProfileName = "target".parse().expect("valid name");
+        let mut config = Config::default();
+        config.profiles.insert(
+            keeper.clone(),
+            full_profile("https://m.example.com", "k@example.com"),
+        );
+        config.profiles.insert(
+            target.clone(),
+            full_profile("https://n.example.com", "t@example.com"),
+        );
+        config.default_profile = Some(keeper.clone());
+        save_config(&dirs, &config).await.expect("save config");
+
+        // A shared holder blocks the exclusive lock of the switch. It does not
+        // block a shared load, so a switch that decides on a load from before
+        // the lock still sees the target.
+        let lock_path = dirs.config_path(LOCK_FILE_NAME).expect("lock path");
+        let (release_tx, join) = spawn_wedged_holder(lock_path, LockKind::Shared);
+        let mut switch = std::pin::pin!(switch_default_profile(&dirs, target.clone()));
+        assert!(
+            tokio::time::timeout(LOCK_RETRY_INTERVAL * 5, switch.as_mut())
+                .await
+                .is_err(),
+            "the switch must wait for the store lock"
+        );
+
+        // The removal lands while the switch waits.
+        config.profiles.remove(&target);
+        save_config(&dirs, &config).await.expect("remove target");
+        release_tx.send(()).expect("release lock holder");
+        join.join().expect("holder thread panicked");
+
+        let err = switch
+            .await
+            .expect_err("a switch to a removed profile must fail");
+        match err.current_context() {
+            CliError::UnknownProfile { name, known } => {
+                assert_eq!(name, "target");
+                assert_eq!(known, "keeper");
+            }
+            other => panic!("expected UnknownProfile, got {other:?}"),
+        }
+        let loaded = load_config(&dirs).await.expect("load config");
+        assert_eq!(loaded.default_profile, Some(keeper));
+        assert!(!loaded.profiles.contains_key(&target));
+    }
+
     // -- remove_profile: plain delete, orphan removal, defaults --------------
 
     #[tokio::test(start_paused = true)]
