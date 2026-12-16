@@ -155,13 +155,6 @@ pub enum StoreError {
     #[error("timed out acquiring a lock on '{path}' after {budget_secs}s")]
     LockTimeout { path: String, budget_secs: u64 },
 
-    /// A locked mutation targeted a profile key absent from `config.json`
-    /// (and, for a credential-only removal, absent from `credentials.json`
-    /// too). A precondition-mismatch error, distinct from
-    /// [`StoreError::DegradationRenameExhausted`].
-    #[error("profile '{name}' is not a stored profile")]
-    UnknownProfile { name: String },
-
     /// `switch_default_profile`'s locked write targeted a pin-only entry
     /// (`email: None`), which can never become the default.
     #[error(
@@ -193,7 +186,7 @@ pub enum StoreError {
     /// pinned profile for a server degrades to a renamed pin-only survivor
     /// instead of being deleted outright) exhausted every suffix width the
     /// pin-only naming helper ([`derive_host_form_name`](crate::profile::derive_host_form_name))
-    /// tries. Distinct from [`StoreError::UnknownProfile`] and
+    /// tries. Distinct from [`CliError::UnknownProfile`] and
     /// [`StoreError::DefaultProfileRemovalBlocked`]: this is the naming
     /// helper's own typed failure, surfaced as a mutation failure. Neither
     /// `config.json` nor `credentials.json` is written when this fires.
@@ -403,10 +396,10 @@ pub async fn save_credentials(dirs: &AppDirs, creds: &Credentials) -> Result<()>
 
 /// Advisory lock file name, held in the CONFIG directory. Never holds any
 /// content of interest itself — only its presence/lock-state matters.
-const LOCK_FILE_NAME: &str = ".profiles.lock";
+pub(crate) const LOCK_FILE_NAME: &str = ".profiles.lock";
 
 /// Interval between non-blocking `try_lock`/`try_lock_shared` retries.
-const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+pub(crate) const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Total budget for a single bounded lock-acquisition attempt.
 const LOCK_ACQUIRE_BUDGET: Duration = Duration::from_secs(5);
@@ -893,7 +886,7 @@ pub async fn switch_default_profile(dirs: &AppDirs, name: ProfileName) -> Result
 
 /// Build the unknown-profile error naming every stored profile (the
 /// `config.json` keys, sorted, or `(none)` when empty). Shared by the
-/// `--profile` resolver and `auth switch`.
+/// `--profile` resolver, `auth switch` and `auth remove`.
 pub(crate) fn unknown_profile_error(
     config: &Config,
     name: &ProfileName,
@@ -1075,7 +1068,7 @@ pub(crate) fn parse_host_port(server: &str) -> Result<(String, Option<u16>)> {
 ///   `extra_collision` to avoid landing on the key being freed); its
 ///   [`PinOnlyNamingError::Exhausted`] failure is threaded as
 ///   [`StoreError::DegradationRenameExhausted`], a typed mutation failure
-///   distinct from [`StoreError::UnknownProfile`] — when it fires, neither
+///   distinct from [`CliError::UnknownProfile`] — when it fires, neither
 ///   file is written (the delta closure returns before any write happens).
 ///   The write order is the same config-first deletion order used by a
 ///   plain delete: a crash between the config rewrite and the credentials
@@ -1099,9 +1092,7 @@ pub async fn remove_profile(dirs: &AppDirs, name: ProfileName) -> Result<RemoveO
             let Some(profile) = config.profiles.get(&name).cloned() else {
                 // Credential-only orphan removal: no config.json entry at all.
                 if credentials.tokens.remove(&name).is_none() {
-                    bail!(CliError::Store(StoreError::UnknownProfile {
-                        name: name.as_str().to_string(),
-                    }));
+                    return Err(unknown_profile_error(&config, &name));
                 }
                 return Ok((
                     config,
@@ -2325,14 +2316,27 @@ mod tests {
     async fn remove_profile_unknown_key_fails() {
         let (_cfg_dir, _state_dir, dirs) = test_dirs();
         let name: ProfileName = "absent".parse().expect("valid name");
+        let mut config = Config::default();
+        for key in ["bob", "alice"] {
+            config.profiles.insert(
+                key.parse().expect("valid name"),
+                full_profile("https://m.example.com", "u@example.com"),
+            );
+        }
+        save_config(&dirs, &config).await.expect("save config");
 
         let err = remove_profile(&dirs, name)
             .await
             .expect_err("removing an absent key must fail");
         match err.current_context() {
-            CliError::Store(StoreError::UnknownProfile { .. }) => {}
+            CliError::UnknownProfile { name, known } => {
+                assert_eq!(name, "absent");
+                assert_eq!(known, "alice, bob");
+            }
             other => panic!("expected UnknownProfile, got {other:?}"),
         }
+        let loaded = load_config(&dirs).await.expect("load config");
+        assert_eq!(loaded.profiles.len(), 2);
     }
 
     #[tokio::test(start_paused = true)]

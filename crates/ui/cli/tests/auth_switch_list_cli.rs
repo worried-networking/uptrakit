@@ -96,6 +96,28 @@ impl Env {
             .expect("spawn uptrakit")
     }
 
+    /// Run with `input` on the child's stdin, which is a pipe and not a
+    /// terminal.
+    fn run_with_stdin(&self, args: &[&str], input: &str) -> Output {
+        use std::io::Write as _;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_uptrakit"))
+            .args(args)
+            .env_clear()
+            .env("HOME", self.home.path())
+            .env("XDG_CONFIG_HOME", self.home.path().join("xdg-config"))
+            .env("XDG_STATE_HOME", self.home.path().join("xdg-state"))
+            .env("XDG_DATA_HOME", self.home.path().join("xdg-data"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn uptrakit");
+        let mut stdin = child.stdin.take().expect("child stdin");
+        stdin.write_all(input.as_bytes()).expect("write stdin");
+        drop(stdin);
+        child.wait_with_output().expect("wait for uptrakit")
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         self.run_env(args, &[])
     }
@@ -324,6 +346,38 @@ fn auth_remove_ignores_globals_from_env() {
     assert!(out.status.success(), "stderr: {}", text(&out.stderr));
     let creds = fs::read_to_string(env.state_dir().join("credentials.json")).expect("read creds");
     assert!(!creds.contains("tok-alice") && creds.contains("tok-bob"));
+}
+
+#[test]
+fn auth_remove_unknown_profile_fails_and_lists_the_stored_names() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    let out = env.run(&["auth", "remove", "ghost"]);
+    assert!(!out.status.success());
+    assert_eq!(text(&out.stdout), "");
+    let err = text(&out.stderr);
+    assert!(err.contains("ghost") && err.contains("alice, bob"), "{err}");
+}
+
+/// Both login prompts (with and without a stored server as the proposal)
+/// name the prompt as the source of an invalid URL.
+#[test]
+fn login_prompt_names_the_prompt_as_the_source_of_an_invalid_url() {
+    let env = Env::new();
+    env.seed(CONFIG_JSON, CREDENTIALS_JSON);
+    for (args, shown) in [
+        (
+            vec!["auth", "login"],
+            "Server URL [https://a.example.com]: ",
+        ),
+        (vec!["--profile", "ci", "auth", "login"], "Server URL: "),
+    ] {
+        let out = env.run_with_stdin(&args, "ftp://ctrl.example.com\n");
+        assert!(!out.status.success());
+        let err = text(&out.stderr);
+        assert!(err.contains(shown), "{err}");
+        assert!(err.contains("prompt-entered"), "{err}");
+    }
 }
 
 /// `auth ca forget` is a remedy for disagreeing pins, so it must not abort on

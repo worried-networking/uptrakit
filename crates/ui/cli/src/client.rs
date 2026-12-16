@@ -421,6 +421,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn case2_invalid_server_names_its_concrete_source() {
+        use crate::profile::{InvalidServerUrl, ServerUrlSource};
+        let (_cfg, _state, dirs) = temp_dirs();
+        for (origin, expected) in [
+            (ArgOrigin::Env, ServerUrlSource::Env),
+            (ArgOrigin::Flag, ServerUrlSource::Flag),
+        ] {
+            let origins = GlobalOrigins {
+                server: origin,
+                token: ArgOrigin::Flag,
+                profile: ArgOrigin::Absent,
+            };
+            let err = resolve_server_and_token_with(
+                &dirs,
+                Some("ftp://ctrl.example.com"),
+                Some("tok"),
+                None,
+                origins,
+            )
+            .await
+            .expect_err("ftp must fail the gate");
+            match err.current_context() {
+                CliError::InvalidServerUrl(InvalidServerUrl::InvalidScheme { origin, .. }) => {
+                    assert_eq!(*origin, expected);
+                }
+                other => panic!("expected InvalidScheme, got {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn case2_token_only_uses_default_profile_server() {
         let (_cfg, _state, dirs) = temp_dirs();
         seed_logged_in_default(&dirs, "prod", "https://stored.example.com", "stored-tok").await;

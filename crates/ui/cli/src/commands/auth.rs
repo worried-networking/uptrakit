@@ -779,6 +779,26 @@ fn check_login_target_server_match(
     )))
 }
 
+/// Ask for the server URL and pass the answer through the capture gate. An
+/// empty answer takes `stored`, the URL that the prompt proposes.
+fn prompt_server_url(stored: Option<&str>) -> Result<String> {
+    let input = match stored {
+        Some(stored) => prompt(&format!("Server URL [{stored}]: "))?,
+        None => prompt("Server URL: ")?,
+    };
+    let raw = if input.is_empty() {
+        stored.unwrap_or_default()
+    } else {
+        &input
+    };
+    capture_server_url(raw, ServerUrlSource::Prompt).context_to()
+}
+
+/// Pass the URL of a discovered Controller through the capture gate.
+fn capture_discovered_url(controller: &uptrakit_zeroconf::DiscoveredController) -> Result<String> {
+    capture_server_url(&controller.url, ServerUrlSource::Discovery).context_to()
+}
+
 /// Interactive login flow using device authorization (RFC 8628).
 ///
 /// 1. Resolve the login target from `--profile` only (env is ignored).
@@ -823,15 +843,8 @@ pub async fn login(
         capture_server_url(raw, source).context_to()?
     } else {
         match seed {
-            LoginSeed::Seeded(stored) => {
-                let input = prompt(&format!("Server URL [{}]: ", stored))?;
-                let raw = if input.is_empty() { stored } else { input };
-                capture_server_url(&raw, ServerUrlSource::Prompt).context_to()?
-            }
-            LoginSeed::NoSeedManual => {
-                let raw = prompt("Server URL: ")?;
-                capture_server_url(&raw, ServerUrlSource::Prompt).context_to()?
-            }
+            LoginSeed::Seeded(stored) => prompt_server_url(Some(&stored))?,
+            LoginSeed::NoSeedManual => prompt_server_url(None)?,
             LoginSeed::NoSeedDiscover => {
                 if !std::io::stdin().is_terminal() {
                     bail!(CliError::Other(
@@ -843,9 +856,7 @@ pub async fn login(
                 }
                 match crate::discovery::discover_server_interactive().await? {
                     Some(controller) => {
-                        let url = controller.url.clone();
-                        let normalized =
-                            capture_server_url(&url, ServerUrlSource::Discovery).context_to()?;
+                        let normalized = capture_discovered_url(&controller)?;
                         discovered = Some(controller);
                         normalized
                     }
@@ -860,8 +871,7 @@ pub async fn login(
                                  self-hosted Controller's CA."
                             );
                         }
-                        let raw = prompt("Server URL: ")?;
-                        capture_server_url(&raw, ServerUrlSource::Prompt).context_to()?
+                        prompt_server_url(None)?
                     }
                 }
             }
@@ -3316,6 +3326,149 @@ mod login_seeding_tests {
         .await
         .expect_err("a broken pin must fail the client build");
         device.assert_calls(0);
+    }
+
+    /// Put a TLS listener with a certificate from a fresh private CA in front
+    /// of `upstream`. Returns the `https` base URL and the PEM of the CA.
+    async fn tls_front(upstream: std::net::SocketAddr) -> (String, String) {
+        let ca_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("ca key");
+        let mut ca_params = rcgen::CertificateParams::default();
+        ca_params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "Login Test CA");
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca_pem = ca_params.self_signed(&ca_key).expect("ca cert").pem();
+        let issuer = rcgen::Issuer::new(ca_params, ca_key);
+        let leaf_key =
+            rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("leaf key");
+        let leaf = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .expect("leaf params")
+            .signed_by(&leaf_key, &issuer)
+            .expect("leaf cert");
+
+        let tls = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
+        )
+        .expect("server config");
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(tls));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("local addr").port();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    // A client that does not trust the CA aborts the handshake.
+                    let Ok(mut client) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let mut server = tokio::net::TcpStream::connect(upstream)
+                        .await
+                        .expect("connect upstream");
+                    // An error here is only a closed connection.
+                    drop(tokio::io::copy_bidirectional(&mut client, &mut server).await);
+                });
+            }
+        });
+        (format!("https://localhost:{port}"), ca_pem)
+    }
+
+    // Not start_paused: this test does real TLS and HTTP round-trips. The
+    // device flow waits for its minimum poll interval of one second.
+    #[tokio::test]
+    async fn login_from_a_pin_only_store_uses_and_stores_the_pin() {
+        use uptrakit_openapi_client::StatusCode;
+
+        let (_cfg, _state, dirs) = temp_dirs();
+        let upstream = MockServer::start_async().await;
+        // The `http` scheme keeps the login from opening a browser.
+        let device = upstream.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/device_authorization");
+            then.status(StatusCode::OK).json_body(serde_json::json!({
+                "device_code": "dev",
+                "user_code": "AAAA-BBBB",
+                "verification_uri": "http://localhost/device",
+                "verification_uri_complete": "http://localhost/device?user_code=AAAA-BBBB",
+                "expires_in": 60,
+                "interval": 1,
+            }));
+        });
+        let token = upstream.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/token");
+            then.status(StatusCode::OK)
+                .json_body(serde_json::json!({"access_token": "new-tok", "token_type": "Bearer"}));
+        });
+        let me = upstream.mock(|when, then| {
+            when.method(GET)
+                .path("/api/v1/auth/me")
+                .header("authorization", "Bearer new-tok");
+            then.status(StatusCode::OK).json_body(serde_json::json!({
+                "id": Uuid::nil(),
+                "email": "ci@example.com",
+                "first_name": "C",
+                "last_name": "I",
+                "actions": [],
+                "authority": "ok",
+                "has_pending_email_change": false,
+            }));
+        });
+        let (server, ca_pem) = tls_front(*upstream.address()).await;
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("localhost"),
+            ProfileConfig::new(server.clone(), None, Some(ca_pem.clone())),
+        );
+        save_config(&dirs, &config).await.expect("save config");
+
+        login(
+            &dirs,
+            Some(&server),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Flag),
+            false,
+            None,
+        )
+        .await
+        .expect("each request must trust the stored pin");
+
+        device.assert_calls(1);
+        token.assert_calls(1);
+        me.assert_calls(1);
+        let config = load_config(&dirs).await.expect("load config");
+        assert_eq!(
+            config.profiles.keys().cloned().collect::<Vec<_>>(),
+            vec![name("ci")],
+            "the login takes over the pin-only entry"
+        );
+        let entry = &config.profiles[&name("ci")];
+        assert_eq!(entry.server, server);
+        assert_eq!(entry.email.as_deref(), Some("ci@example.com"));
+        assert_eq!(entry.ca_pem.as_deref(), Some(ca_pem.as_str()));
+        assert_eq!(config.default_profile, Some(name("ci")));
+        let creds = load_credentials(&dirs).await.expect("load credentials");
+        assert_eq!(creds.tokens[&name("ci")].token.expose_secret(), "new-tok");
+    }
+
+    #[test]
+    fn invalid_discovered_url_names_discovery_as_the_source() {
+        let controller =
+            uptrakit_zeroconf::DiscoveredController::new("ftp://ctrl.local".into(), None, None);
+        let err = capture_discovered_url(&controller).expect_err("ftp must fail the gate");
+        assert!(matches!(
+            err.current_context(),
+            CliError::InvalidServerUrl(crate::profile::InvalidServerUrl::InvalidScheme {
+                origin: ServerUrlSource::Discovery,
+                ..
+            })
+        ));
     }
 
     // Not start_paused: this test performs a real HTTP round-trip against a
@@ -6167,31 +6320,54 @@ mod ca_write_tests {
         let mut config = Config::default();
         config.profiles.insert(name("alice"), full(A, Some("PEM")));
         seed(&dirs, &config).await;
-        let (loaded, target) = load_ca_target(
-            &dirs,
-            Some(A),
-            None,
-            origins(ArgOrigin::Flag, ArgOrigin::Absent),
-        )
-        .await
-        .expect("target");
-        let server = stage_ca_forget(&loaded, target.server).expect("stage");
-        assert_eq!(server, A);
-        // Every entry for the server disappears before the lock.
-        let mut other = Config::default();
-        other
-            .profiles
-            .insert(name("carol"), full("https://c.example.com", Some("PEM-K")));
-        seed(&dirs, &other).await;
-        let before = config_text(&dirs).await;
 
-        let e = commit_ca_forget(&dirs, server)
-            .await
-            .expect_err("emptied set");
+        // A shared holder blocks the exclusive lock of the write, but not the
+        // shared load before it.
+        let lock_path = dirs
+            .config_path(crate::store::LOCK_FILE_NAME)
+            .expect("lock path");
+        let holder = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .expect("open lock file");
+        holder.lock_shared().expect("hold the shared lock");
+
+        let mut err = Vec::new();
+        let before;
+        let e = {
+            let mut forget = std::pin::pin!(run_ca_forget(
+                &dirs,
+                Some(A),
+                None,
+                origins(ArgOrigin::Flag, ArgOrigin::Absent),
+                &mut err,
+            ));
+            assert!(
+                tokio::time::timeout(crate::store::LOCK_RETRY_INTERVAL * 5, forget.as_mut())
+                    .await
+                    .is_err(),
+                "the forget must wait for the store lock"
+            );
+
+            // Every entry for the server disappears before the lock.
+            let mut other = Config::default();
+            other
+                .profiles
+                .insert(name("carol"), full("https://c.example.com", Some("PEM-K")));
+            seed(&dirs, &other).await;
+            before = config_text(&dirs).await;
+            drop(holder);
+
+            forget.await.expect_err("emptied set")
+        };
         assert!(matches!(
             e.current_context(),
             CliError::Store(StoreError::NothingToForget { server }) if server == A
         ));
+        let text = lines(err);
+        assert!(!text.contains("Stored CA trust removed"), "{text}");
         assert_eq!(config_text(&dirs).await, before);
     }
 

@@ -139,7 +139,7 @@ They ignore `--server`, `--token`, and `--profile`.
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `uptrakit auth list`             | Lists every stored entry. Each human-readable row is `<marker> <name> <server> <email>`, with `*` marking the default profile and `-` for an absent value. With `-o json` or `-o yaml` the output is an array of rows with `name`, `server`, `email`, `state` and `default`. |
 | `uptrakit auth switch <PROFILE>` | Makes `<PROFILE>` the default. Fails for an unknown name, a pin-only entry, or a token with no profile entry.                                                                                                                                                                |
-| `uptrakit auth remove <PROFILE>` | Deletes the profile and its stored token (local only). Removing the default profile fails while other full profiles exist: switch first. Removing the only full profile also clears the default.                                                                             |
+| `uptrakit auth remove <PROFILE>` | Deletes the profile and its stored token (local only). Removing the default profile fails while other full profiles exist: switch first. Removing the only full profile also clears the default. An unknown name fails and lists the stored profiles.                        |
 
 `auth list` annotates entries that are not ordinary profiles:
 
