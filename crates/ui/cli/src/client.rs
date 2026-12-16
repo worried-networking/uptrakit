@@ -871,4 +871,44 @@ mod tests {
                 .expect("ok — most-specific-pin carve-out applies");
         assert_eq!(pin.as_deref(), Some("pem-own"));
     }
+
+    /// A default that names no entry must never select another profile: that
+    /// would send the token of an account that the Operator did not choose.
+    #[tokio::test]
+    async fn case4_dangling_default_never_selects_another_profile() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let other: crate::profile::ProfileName = "other".parse().expect("valid name");
+        let mut config = crate::store::Config::default();
+        config.profiles.insert(
+            other.clone(),
+            crate::store::ProfileConfig::new(
+                "https://other.example.com".into(),
+                Some("other@example.com".into()),
+                None,
+            ),
+        );
+        config.default_profile = Some("ghost".parse().expect("valid name"));
+        crate::store::save_config(&dirs, &config)
+            .await
+            .expect("save config");
+        let mut creds = crate::store::Credentials::default();
+        creds.tokens.insert(
+            other,
+            crate::store::ProfileCredential::new(uptrakit_shared_types::SecretString::new(
+                "other-tok",
+            )),
+        );
+        crate::store::save_credentials(&dirs, &creds)
+            .await
+            .expect("save credentials");
+
+        let err = resolve_server_and_token_with(&dirs, None, None, None, no_origins())
+            .await
+            .expect_err("the default names no entry");
+        assert!(
+            matches!(err.current_context(), CliError::NotLoggedIn),
+            "{err:?}"
+        );
+        assert!(format!("{err:?}").contains("profile 'ghost'"), "{err:?}");
+    }
 }

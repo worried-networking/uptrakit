@@ -6606,3 +6606,151 @@ mod subpath_server_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod credential_and_trust_selection_tests {
+    use super::*;
+    use crate::store::{ProfileCredential, save_credentials};
+    use httpmock::prelude::*;
+
+    fn name(s: &str) -> ProfileName {
+        s.parse().expect("valid profile name")
+    }
+
+    fn origins(server: ArgOrigin, profile: ArgOrigin) -> GlobalOrigins {
+        GlobalOrigins {
+            server,
+            token: ArgOrigin::Absent,
+            profile,
+        }
+    }
+
+    fn temp_dirs() -> (tempfile::TempDir, tempfile::TempDir, AppDirs) {
+        let config_dir = tempfile::tempdir().expect("config dir");
+        let state_dir = tempfile::tempdir().expect("state dir");
+        let dirs = AppDirs::resolve("cli", Some(config_dir.path()), Some(state_dir.path()))
+            .expect("resolve dirs");
+        (config_dir, state_dir, dirs)
+    }
+
+    /// Two full profiles on `server`: `alice`, which is the default, and
+    /// `bob`. The token of each one is `tok-<name>`.
+    async fn seed_alice_and_bob(dirs: &AppDirs, server: &str, pins: [Option<&str>; 2]) {
+        let mut config = Config::default();
+        let mut credentials = Credentials::default();
+        for (key, pin) in ["alice", "bob"].into_iter().zip(pins) {
+            config.profiles.insert(
+                name(key),
+                ProfileConfig::new(
+                    server.to_string(),
+                    Some(format!("{key}@example.com")),
+                    pin.map(str::to_string),
+                ),
+            );
+            credentials.tokens.insert(
+                name(key),
+                ProfileCredential::new(SecretString::new(format!("tok-{key}"))),
+            );
+        }
+        config.default_profile = Some(name("alice"));
+        save_config(dirs, &config).await.expect("seed config");
+        save_credentials(dirs, &credentials)
+            .await
+            .expect("seed credentials");
+    }
+
+    // Not start_paused: a login that ignores the disagreement sends a real
+    // request to the MockServer, and the test must see that request.
+    #[tokio::test]
+    async fn login_aborts_on_disagreeing_pins_before_any_request() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        let any_request = server.mock(|when, _then| {
+            when.any_request();
+        });
+        seed_alice_and_bob(&dirs, &server.base_url(), [Some("PEM-A"), Some("PEM-B")]).await;
+
+        let err = login(
+            &dirs,
+            Some(&server.base_url()),
+            None,
+            origins(ArgOrigin::Flag, ArgOrigin::Absent),
+            false,
+            None,
+        )
+        .await
+        .expect_err("the stored pins disagree");
+        assert!(
+            matches!(err.current_context(), CliError::CaPinDisagreement { names, .. }
+                if names.contains("alice") && names.contains("bob")),
+            "{err:?}"
+        );
+        any_request.assert_calls(0);
+    }
+
+    /// Two pins that disagree can land between the grant and the write. The
+    /// run found no pin, so a dropped disagreement would look unchanged.
+    #[tokio::test(start_paused = true)]
+    async fn login_write_aborts_on_pins_that_disagree_after_the_grant() {
+        const SERVER: &str = "https://ctrl.example.com";
+        let (_cfg, _state, dirs) = temp_dirs();
+        seed_alice_and_bob(&dirs, SERVER, [Some("PEM-A"), Some("PEM-B")]).await;
+
+        let err = write_login_result(
+            &dirs,
+            SERVER,
+            None,
+            "carol@example.com",
+            None,
+            None,
+            SecretString::new("tok-carol"),
+        )
+        .await
+        .expect_err("the stored pins disagree");
+        assert!(
+            matches!(err.current_context(), CliError::CaPinDisagreement { .. }),
+            "{err:?}"
+        );
+        let config = load_config(&dirs).await.expect("load config");
+        let credentials = load_credentials(&dirs).await.expect("load credentials");
+        assert_eq!(config.profiles.len(), 2);
+        assert_eq!(credentials.tokens.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn token_create_and_revoke_send_the_token_of_the_selected_profile() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        let id = Uuid::nil();
+        let create = server.mock(|when, then| {
+            when.method(POST)
+                .path("/api/v1/auth/api-tokens")
+                .header("Authorization", "Bearer tok-bob");
+            then.json_body(serde_json::json!({
+                "id": id,
+                "token": "new-token",
+                "created_at": "2026-01-01T00:00:00Z",
+            }));
+        });
+        let revoke = server.mock(|when, then| {
+            when.method(DELETE)
+                .path(format!("/api/v1/auth/api-tokens/{id}"))
+                .header("Authorization", "Bearer tok-bob");
+            then.body("");
+        });
+        seed_alice_and_bob(&dirs, &server.base_url(), [None, None]).await;
+
+        let select_bob = || ProfileSelection {
+            profile: Some("bob"),
+            origins: origins(ArgOrigin::Absent, ArgOrigin::Flag),
+        };
+        token_create(&dirs, "ci", None, None, select_bob(), false, None)
+            .await
+            .expect("create with the token of bob");
+        token_revoke(&dirs, &id, None, None, select_bob(), false, None)
+            .await
+            .expect("revoke with the token of bob");
+        create.assert_calls(1);
+        revoke.assert_calls(1);
+    }
+}
