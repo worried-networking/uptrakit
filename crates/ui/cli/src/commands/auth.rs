@@ -1564,11 +1564,7 @@ pub(crate) async fn stage_ca_trust(
     target: Option<String>,
     tofu: Option<String>,
 ) -> Result<StagedCaTrust> {
-    let server = target.ok_or_else(|| {
-        report!(CliError::Other(
-            "no server URL configured; run 'uptrakit auth login' first or supply --server".into(),
-        ))
-    })?;
+    let server = target.ok_or_else(|| report!(CliError::NoCaTrustTarget))?;
 
     let matches: Vec<&ProfileConfig> = config
         .profiles
@@ -1576,10 +1572,7 @@ pub(crate) async fn stage_ca_trust(
         .filter(|p| p.server == server)
         .collect();
     if matches.is_empty() && tofu.is_none() {
-        bail!(CliError::Other(format!(
-            "no stored profile matches server '{server}', so there is no CA pin to rotate; \
-             pass --tofu (or --tofu=<fingerprint>) to establish first-contact trust"
-        )));
+        bail!(CliError::NoCaPinToRotate { server });
     }
 
     let fp_hint = match tofu {
@@ -1706,11 +1699,13 @@ pub(crate) fn resolve_ca_target(
                     crate::client::origin_label(origins.profile, "--profile", "UPTRAKIT_PROFILE");
                 let server_source =
                     crate::client::origin_label(origins.server, "--server", "UPTRAKIT_SERVER");
-                bail!(CliError::Other(format!(
-                    "{profile_source} selects profile '{name}' on server '{profile_server}', \
-                     but {server_source} selects server '{server}'; drop one selector or make \
-                     both name the same server"
-                )));
+                bail!(CliError::CaSelectorConflict {
+                    profile_source,
+                    name,
+                    profile_server,
+                    server_source,
+                    server,
+                });
             }
             Some(server)
         }
@@ -1861,13 +1856,7 @@ pub async fn run_ca_status<O: std::io::Write, E: std::io::Write>(
 /// Pre-lock half of `auth ca forget`: validate the target and that `config`
 /// holds something to forget there. Returns the server.
 pub(crate) fn stage_ca_forget(config: &Config, target: Option<String>) -> Result<String> {
-    let server = target.ok_or_else(|| {
-        report!(CliError::Other(
-            "no CA trust target; supply --server <url> (or --profile <name>) to choose which \
-             server's CA trust to forget"
-                .into()
-        ))
-    })?;
+    let server = target.ok_or_else(|| report!(CliError::NoCaForgetTarget))?;
     let any = config
         .profiles
         .values()
@@ -3291,6 +3280,42 @@ mod login_seeding_tests {
 
         assert!(err.to_string().contains("prod"));
         ca_mock.assert_calls(0);
+    }
+
+    // Not start_paused: a login that drops the pin sends a real request to the
+    // MockServer, and the test must see that request.
+    #[tokio::test]
+    async fn login_applies_a_pin_only_entry_before_the_first_request() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        let server = MockServer::start_async().await;
+        let device = server.mock(|when, then| {
+            when.method(POST).path("/api/v1/oauth/device_authorization");
+            then.status(uptrakit_openapi_client::StatusCode::INTERNAL_SERVER_ERROR.as_u16());
+        });
+        // A broken pin makes its use visible: the client build fails before any
+        // request. A login that drops the pin reaches the Controller instead.
+        let mut config = Config::default();
+        config.profiles.insert(
+            name("pinned"),
+            ProfileConfig::new(
+                server.base_url(),
+                None,
+                Some("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".into()),
+            ),
+        );
+        save_config(&dirs, &config).await.expect("save config");
+
+        login(
+            &dirs,
+            Some(&server.base_url()),
+            Some("ci"),
+            origins(ArgOrigin::Flag, ArgOrigin::Flag),
+            false,
+            None,
+        )
+        .await
+        .expect_err("a broken pin must fail the client build");
+        device.assert_calls(0);
     }
 
     // Not start_paused: this test performs a real HTTP round-trip against a
@@ -5280,12 +5305,21 @@ mod ca_status_tests {
                 // With po = Env, a matching env profile name keeps selector force.
                 let err = target(&config(), Some(B), Some("alice"), origins(so, po))
                     .expect_err("disagree");
-                assert_eq!(
-                    err.current_context().to_string(),
-                    format!(
-                        "{pl} selects profile 'alice' on server '{A}', but {sl} selects server '{B}'; drop one selector or make both name the same server"
-                    )
-                );
+                let CliError::CaSelectorConflict {
+                    profile_source,
+                    name,
+                    profile_server,
+                    server_source,
+                    server,
+                } = err.current_context()
+                else {
+                    panic!("expected CaSelectorConflict: {err:?}");
+                };
+                assert_eq!(profile_source, pl);
+                assert_eq!(name, "alice");
+                assert_eq!(profile_server, A);
+                assert_eq!(server_source, sl);
+                assert_eq!(server, B);
             }
         }
     }
@@ -5783,12 +5817,12 @@ mod ca_write_tests {
         )
         .await
         .expect_err("no match");
-        assert_eq!(
-            e.current_context().to_string(),
-            format!(
-                "no stored profile matches server '{base}', so there is no CA pin to rotate; \
-                 pass --tofu (or --tofu=<fingerprint>) to establish first-contact trust"
-            )
+        assert!(
+            matches!(
+                e.current_context(),
+                CliError::NoCaPinToRotate { server } if *server == base
+            ),
+            "{e:?}"
         );
         assert_eq!(ca.calls(), 0, "no CA fetch");
         assert_eq!(config_text(&dirs).await, before);
@@ -5964,20 +5998,19 @@ mod ca_write_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn trust_and_forget_without_a_target_fail_with_their_hints() {
+    async fn trust_and_forget_without_a_target_fail_typed() {
         let config = Config::default();
         let e = stage_ca_trust(&config, None, Some("sha256:x".into()))
             .await
             .expect_err("no target");
-        assert_eq!(
-            e.current_context().to_string(),
-            "no server URL configured; run 'uptrakit auth login' first or supply --server"
+        assert!(
+            matches!(e.current_context(), CliError::NoCaTrustTarget),
+            "{e:?}"
         );
         let e = stage_ca_forget(&config, None).expect_err("no target");
-        assert_eq!(
-            e.current_context().to_string(),
-            "no CA trust target; supply --server <url> (or --profile <name>) to choose which \
-             server's CA trust to forget"
+        assert!(
+            matches!(e.current_context(), CliError::NoCaForgetTarget),
+            "{e:?}"
         );
     }
 
@@ -5996,10 +6029,11 @@ mod ca_write_tests {
         .await
         .expect_err("no match, no tofu");
         assert!(
-            e.current_context()
-                .to_string()
-                .contains("no stored profile matches server 'https://a.example.com'"),
-            "{e}"
+            matches!(
+                e.current_context(),
+                CliError::NoCaPinToRotate { server } if server == A
+            ),
+            "{e:?}"
         );
         let text = lines(err);
         assert!(

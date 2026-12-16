@@ -42,6 +42,47 @@ pub enum CliError {
         profile_source: String,
     },
 
+    /// Stored profiles for one server hold different CA pins, so no pin can be
+    /// chosen for it.
+    #[error(
+        "multiple stored profiles for server '{server}' disagree on CA pin: {names}; resolve the \
+         conflict with `uptrakit auth ca trust --server {server}` or `uptrakit auth remove`"
+    )]
+    CaPinDisagreement { server: String, names: String },
+
+    /// The profile and server selectors of an `auth ca` command name different
+    /// servers.
+    #[error(
+        "{profile_source} selects profile '{name}' on server '{profile_server}', but \
+         {server_source} selects server '{server}'; drop one selector or make both name the same \
+         server"
+    )]
+    CaSelectorConflict {
+        profile_source: String,
+        name: String,
+        profile_server: String,
+        server_source: String,
+        server: String,
+    },
+
+    /// `auth ca trust` has no selector and no default profile.
+    #[error("no server URL configured; run 'uptrakit auth login' first or supply --server")]
+    NoCaTrustTarget,
+
+    /// `auth ca forget` has no selector and no default profile.
+    #[error(
+        "no CA trust target; supply --server <url> (or --profile <name>) to choose which server's \
+         CA trust to forget"
+    )]
+    NoCaForgetTarget,
+
+    /// `auth ca trust` without `--tofu` found no stored entry for the server.
+    #[error(
+        "no stored profile matches server '{server}', so there is no CA pin to rotate; pass \
+         --tofu (or --tofu=<fingerprint>) to establish first-contact trust"
+    )]
+    NoCaPinToRotate { server: String },
+
     #[error("{0}")]
     InvalidServerUrl(#[from] crate::profile::InvalidServerUrl),
 

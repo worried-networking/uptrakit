@@ -68,11 +68,10 @@ pub(crate) fn server_scoped_pin(config: &Config, server: &str) -> Result<Option<
         }
         names.sort();
         names.dedup();
-        bail!(CliError::Other(format!(
-            "multiple stored profiles for server '{server}' disagree on CA pin: {}; resolve the \
-             conflict with `uptrakit auth ca trust --server {server}` or `uptrakit auth remove`",
-            names.join(", ")
-        )));
+        bail!(CliError::CaPinDisagreement {
+            server: server.to_string(),
+            names: names.join(", "),
+        });
     }
 
     Ok(found.map(|(_, pin)| pin.to_string()))
@@ -477,6 +476,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn case3_selection_leaves_the_stored_default_unchanged() {
+        let (_cfg, _state, dirs) = temp_dirs();
+        seed_logged_in_default(&dirs, "other", "https://other.example.com", "other-tok").await;
+        let mut config = crate::store::load_config(&dirs).await.expect("load");
+        let prod: crate::profile::ProfileName = "prod".parse().expect("valid name");
+        config.profiles.insert(
+            prod.clone(),
+            crate::store::ProfileConfig::new(
+                "https://prod.example.com".into(),
+                Some("prod@example.com".into()),
+                None,
+            ),
+        );
+        config.default_profile = Some(prod.clone());
+        crate::store::save_config(&dirs, &config)
+            .await
+            .expect("save config");
+
+        let origins = GlobalOrigins {
+            server: ArgOrigin::Absent,
+            token: ArgOrigin::Absent,
+            profile: ArgOrigin::Flag,
+        };
+        let (server, token, _pin) =
+            resolve_server_and_token_with(&dirs, None, None, Some("other"), origins)
+                .await
+                .expect("ok");
+        assert_eq!(server, "https://other.example.com");
+        assert_eq!(token, "other-tok");
+
+        let after = crate::store::load_config(&dirs).await.expect("reload");
+        assert_eq!(after.default_profile, Some(prod));
+    }
+
+    #[tokio::test]
     async fn case3_server_alongside_profile_is_rejected() {
         let (_cfg, _state, dirs) = temp_dirs();
         seed_logged_in_default(&dirs, "prod", "https://stored.example.com", "stored-tok").await;
@@ -713,11 +747,16 @@ mod tests {
         )
         .await
         .unwrap_err();
+        let CliError::CaPinDisagreement { server, names } = err.current_context() else {
+            panic!("expected CaPinDisagreement: {err:?}");
+        };
+        assert_eq!(server, "https://shared.example.com");
+        assert_eq!(names, "a, b");
+        // The remedy must name the server whose pins disagree.
         let msg = err.to_string();
-        assert!(msg.contains("disagree"), "{msg}");
         assert!(
             msg.contains("`uptrakit auth ca trust --server https://shared.example.com`"),
-            "the remedy must name the server whose pins disagree: {msg}"
+            "{msg}"
         );
     }
 
