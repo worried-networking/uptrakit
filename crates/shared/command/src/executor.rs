@@ -31,6 +31,22 @@ pub trait StdioTunnel: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unp
 /// Plugins call methods on this trait instead of spawning processes directly.
 /// The default implementation ([`LocalCommandExecutor`]) runs commands on the
 /// local machine; future implementations (e.g., SSH) can run them remotely.
+///
+/// # Writing a decorator
+///
+/// A decorator wraps an inner executor, for example
+/// [`crate::SudoAwareCommandExecutor`]. It must override **every** method
+/// that has a default body and forward it to the inner executor, also the
+/// methods it does not change: `supports_stdio_tunnel`, `open_stdio_tunnel`
+/// and, under the `interactive` feature, `supports_interactive` and
+/// `execute_interactive`. A method that is not overridden falls back to the
+/// default (`false` or `UnsupportedOperation`) and silently hides the inner
+/// executor's capability.
+///
+/// The tests of every decorator call `test_support::forwarding_gaps`
+/// (feature `test-support`) and assert an empty result. When you add a
+/// defaulted method to this trait, add a `ForwardingGap` variant and a check
+/// for it in `forwarding_gaps`, and forward the method in every decorator.
 #[async_trait]
 pub trait CommandExecutor: Send + Sync {
     /// Execute a command, streaming output through `output_tx`.

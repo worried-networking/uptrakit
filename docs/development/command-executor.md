@@ -332,8 +332,10 @@ Two opt-in methods on `CommandExecutor` expose the capability:
 | `supports_stdio_tunnel()`    | `false`                              | Whether this executor can open tunnels |
 | `open_stdio_tunnel(command)` | Returns `UnsupportedOperation` error | Open a tunnel to the given command     |
 
-`SudoAwareCommandExecutor` delegates both methods directly to its inner executor — tunnels are raw
-byte streams that bypass sudo wrapping.
+Every decorator executor forwards both methods to its inner executor. See
+[Writing a decorator executor](#writing-a-decorator-executor).
+`SudoAwareCommandExecutor` forwards them unchanged. Tunnels are raw byte
+streams that bypass sudo wrapping.
 
 ### `SshStdioTunnel`
 
@@ -377,6 +379,70 @@ impl CommandExecutor for MyExecutor {
     }
 }
 ```
+
+### Writing a decorator executor
+
+A decorator executor wraps an inner `CommandExecutor` and changes some calls
+on the way through. Examples:
+
+- `SudoAwareCommandExecutor` (`crates/shared/command/src/sudo.rs`) adds
+  `sudo`.
+- `BudgetForwardingExecutor` (`crates/shared/agent-core/src/update.rs`)
+  applies the update budget.
+- `ForwardingInteractiveExecutor` (same file) promotes the update command to
+  a PTY.
+
+A decorator must override every `CommandExecutor` method that has a default
+body. It forwards each one to the inner executor, also the methods that it
+does not change. These methods are `supports_stdio_tunnel`,
+`open_stdio_tunnel` and, under the `interactive` feature,
+`supports_interactive` and `execute_interactive`. A method left to the trait
+default returns `false` or `UnsupportedOperation`. It then hides the
+capability of the inner executor.
+
+Bug uptrakit-uyu84 was this defect. `BudgetForwardingExecutor` dropped the
+stdio tunnel. GitHub-release updates on SSH hosts then failed with "stdio
+tunnel not supported by this executor". Docker updates on SSH hosts lost
+their `docker system dial-stdio` tunnel and connected to the Docker daemon of
+the agent host instead.
+
+The trait keeps its default bodies on purpose. Leaf executors, most of them
+test doubles, need only the two required methods. The `interactive` pair must
+keep its defaults. A leaf crate cannot see the features of `uptrakit-command`.
+So workspace feature unification can enable `interactive` there and add
+methods that the leaf lacks. The tunnel pair is not feature-gated. It keeps
+its defaults to spare every leaf executor and test double a body. A required
+method would still not force a decorator to forward it.
+
+The tests of every decorator call the shared conformance check. It comes
+from the `test-support` feature of `uptrakit-command`. Add this line to
+`[dev-dependencies]`:
+
+```toml
+uptrakit-command = { workspace = true, features = ["test-support"] }
+```
+
+Then call the check and assert an empty result:
+
+```rust
+#[tokio::test]
+async fn my_decorator_forwards_all_capabilities() {
+    let gaps = uptrakit_command::test_support::forwarding_gaps(|inner| {
+        Arc::new(MyDecorator { inner }) as Arc<dyn CommandExecutor>
+    })
+    .await;
+    assert!(gaps.is_empty(), "MyDecorator drops capabilities: {gaps:?}");
+}
+```
+
+`forwarding_gaps` wraps a probe that has every capability, and also a
+`NoopCommandExecutor`. It returns one `ForwardingGap` for each defaulted
+method that did not reach the inner executor. It also flags a decorator that
+claims a capability that its inner executor does not have.
+
+When you add a defaulted method to `CommandExecutor`, add a `ForwardingGap`
+variant and a check for it in `forwarding_gaps`. Then forward the method in
+every decorator.
 
 ## Testing
 
@@ -423,3 +489,11 @@ impl CommandExecutor for MockExecutor {
     }
 }
 ```
+
+For a test that needs a tunnel-capable executor, use
+`CapabilityProbeExecutor` from `uptrakit_command::test_support` (feature
+`test-support`). It records each spec of `execute` and `execute_quiet`, and
+each command of `open_stdio_tunnel`. Each tunnel is an in-memory
+`tokio::io::duplex` pair. `take_tunnel_peer()` returns the other half, so the
+test can read the uploaded bytes. Keep payloads below
+`PROBE_TUNNEL_BUFFER_BYTES`, or read the peer concurrently.
