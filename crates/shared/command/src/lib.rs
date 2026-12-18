@@ -4,6 +4,7 @@ pub mod executor;
 #[cfg(feature = "interactive")]
 pub mod interactive;
 pub mod remote_executor;
+pub mod signals;
 pub mod sudo;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -20,8 +21,7 @@ pub use executor::{
     CommandExecutor, CommandMode, CommandOutput, CommandSpec, LocalCommandExecutor,
     NoopCommandExecutor, StdioTunnel, build_remote_command_string,
 };
-#[cfg(feature = "interactive")]
-pub use interactive::{KILL_REAP_GRACE, kill_process_group};
 pub use remote_executor::{LocalRemoteExecutor, RemoteCommandResult, RemoteExecutor};
+pub use signals::{KILL_GRACE, KILL_REAP_GRACE, kill_process_group};
 pub use sudo::{ParseSudoPolicyError, SudoAwareCommandExecutor, SudoContext, SudoPolicy};
 pub use types::{AbandonmentPolicy, DEFAULT_COMMAND_TIMEOUT, UpdateOutputLine};

@@ -69,7 +69,10 @@ pub const DEFAULT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::fr
 pub enum AbandonmentPolicy {
     /// Kill the child and abort the pipe readers immediately. The child is
     /// spawned with `kill_on_drop(true)`, so dropping its handle delivers
-    /// `SIGKILL`. Correct for read-only commands (version detection, index
+    /// `SIGKILL`. External cancellation also SIGKILLs the child's whole
+    /// process group through `GroupKillGuard`; on deadline expiry both
+    /// policies run the group escalation (SIGTERM, grace, SIGKILL).
+    /// Correct for read-only commands (version detection, index
     /// refresh) — the default.
     #[default]
     CloseOnAbandon,

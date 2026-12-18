@@ -67,7 +67,7 @@ pub async fn send_output(
 /// SSH stream-loop deadline only), so external cancellation stays a
 /// standing abandonment source and the drain window is load-bearing
 /// indefinitely. A sudo-elevated child is also root-owned, so the
-/// unprivileged agent's `start_kill()` (deadline path) and post-drain
+/// unprivileged agent's group kill escalation (deadline path) and post-drain
 /// reader abort are best-effort against it — SIGPIPE-on-write is the only
 /// remaining backstop; the sudoers model accepts this
 /// (docs/security/sudoers-management.md).
@@ -152,16 +152,21 @@ pub(crate) async fn run_command_exec_impl(
 
     let mut cmd = Command::new(program);
     // CloseOnAbandon: kill_on_drop(true) SIGKILLs the child when its handle
-    // drops (timeout expiry or external cancellation), preventing orphans
-    // from holding package-manager locks. DrainOnAbandon: the child must
-    // survive external cancellation (mutating update command), so the handle
-    // drop must not kill it; the deadline path kills explicitly via
-    // start_kill(), and tokio's orphan reaper collects the exit status.
+    // drops (external cancellation), and the `GroupKillGuard` below extends
+    // that to the whole process group, preventing orphans from holding
+    // package-manager locks. DrainOnAbandon: the child must survive external
+    // cancellation (mutating update command), so neither the handle drop nor
+    // the guard kills it. On deadline expiry both policies run the group
+    // escalation (SIGTERM, grace, SIGKILL) explicitly.
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(matches!(abandonment, AbandonmentPolicy::CloseOnAbandon));
+        .kill_on_drop(matches!(abandonment, AbandonmentPolicy::CloseOnAbandon))
+        // New process group (pgid = child pid): the timeout kill path
+        // signals the whole group, reaching `sh -c` pipeline members and
+        // grandchildren that a single-process kill would orphan.
+        .process_group(0);
 
     for (name, value) in envs {
         cmd.env(name, value);
@@ -174,6 +179,17 @@ pub(crate) async fn run_command_exec_impl(
     let mut child = cmd
         .spawn()
         .map_err(|e| report!(CommandError::CommandSpawn(e)))?;
+
+    // Outer cancellation (op deadline, hook timeout, aborted task) of a
+    // CloseOnAbandon command SIGKILLs the whole group, not only the leader
+    // kill_on_drop reaches. DrainOnAbandon commands are abandoned passively.
+    let mut group_guard = crate::signals::GroupKillGuard::new(
+        child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(0),
+        matches!(abandonment, AbandonmentPolicy::CloseOnAbandon),
+    );
 
     let stdout = child
         .stdout
@@ -258,7 +274,7 @@ pub(crate) async fn run_command_exec_impl(
     // Bound child.wait() by the deadline, warning once at 80% of the budget.
     // The pinned `wait` future holds the &mut child borrow, so the borrow is
     // scoped: the block returns None on deadline expiry, releasing the
-    // borrow before start_kill() below.
+    // borrow before the kill escalation below.
     let wait_result = {
         let wait = child.wait();
         tokio::pin!(wait);
@@ -288,17 +304,32 @@ pub(crate) async fn run_command_exec_impl(
             timeout_secs = timeout.as_secs(),
             "command timed out"
         );
-        // Kill explicitly (not via drop): DrainOnAbandon children are spawned
-        // without kill_on_drop, and the budget is the hard bound regardless
-        // of abandonment policy. tokio's orphan reaper collects the child
-        // after SIGKILL — no bounded reap loop needed here.
-        if let Err(e) = child.start_kill() {
-            tracing::warn!(program, error = %e, "failed to kill timed-out command");
+        // The budget is the hard bound for both abandonment policies: arm the
+        // guard so a cancellation during the escalation still SIGKILLs the
+        // group, then escalate (SIGTERM the group, wait KILL_GRACE, SIGKILL
+        // the group, bounded reap + group-empty check). This runs before
+        // `child` (and its kill_on_drop) drops, so the group signals go out
+        // while the pgid is still anchored by the leader.
+        group_guard.arm();
+        let reaped = crate::signals::terminate_group_with_escalation(&mut child).await;
+        group_guard.disarm();
+        if !reaped {
+            tracing::warn!(
+                program,
+                "timed-out command survived the kill escalation; abandoning process group"
+            );
         }
-        // `guard` drops here → readers aborted (Close) or detached to a
-        // bounded drain (Drain).
+        // Group confirmed dead: nothing left to drain, abort both readers.
+        // Survivors: leave the readers to `guard`'s policy on drop —
+        // DrainOnAbandon keeps draining so a surviving mutating process never
+        // takes EPIPE mid-write.
+        if reaped && let Some((stdout_handle, stderr_handle)) = guard.handles.take() {
+            stdout_handle.abort();
+            stderr_handle.abort();
+        }
         bail!(CommandError::TimedOut);
     };
+    group_guard.disarm();
     let status = wait_status.map_err(|e| report!(CommandError::CommandWait(e)))?;
 
     let Some((stdout_handle, stderr_handle)) = guard.handles.take() else {
@@ -852,6 +883,120 @@ mod tests {
         // Give a killed child no chance to have finished the script.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(!marker.exists(), "child must have been killed before touch");
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// Pins that the non-interactive spawn starts a new process group: the
+    /// child's pgid must differ from the test process's pgid.
+    #[tokio::test]
+    async fn non_interactive_spawn_runs_in_its_own_process_group() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let handle = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let (output, exit_code) = run_command_exec(
+            "sh",
+            &["-c".to_string(), "ps -o pgid= -p $$".to_string()],
+            None,
+            &tx,
+        )
+        .await
+        .expect("pgid probe should succeed");
+        drop(tx);
+        handle.await.expect("drain task");
+        assert_eq!(exit_code, 0);
+        let child_pgid: i32 = output.trim().parse().expect("pgid parses");
+        let own_pgid = rustix::process::getpgid(None)
+            .expect("own pgid")
+            .as_raw_nonzero()
+            .get();
+        assert_ne!(
+            child_pgid, own_pgid,
+            "child must not share the test process's group"
+        );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// Pins the expiry-arm wiring end to end: on deadline expiry
+    /// run_command_exec_impl runs the group escalation, so a member that
+    /// ignores SIGTERM is SIGKILLed although the leader exits on the SIGTERM.
+    /// The old expiry arm (`child.start_kill()`, leader only) leaves the
+    /// member alive and fails the group-empty assertion.
+    #[tokio::test]
+    async fn deadline_expiry_kills_a_term_ignoring_group_member() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let started = std::time::Instant::now();
+        let task = tokio::spawn(async move {
+            run_command_exec_impl(
+                "sh",
+                &[
+                    "-c".to_string(),
+                    "echo $$; (trap '' TERM; exec sleep 30) & sleep 30".to_string(),
+                ],
+                None,
+                &[],
+                Some(&tx),
+                std::time::Duration::from_millis(300),
+                AbandonmentPolicy::DrainOnAbandon,
+            )
+            .await
+        });
+        let line = rx.recv().await.expect("pid line");
+        let pgid: i32 = line.text.trim().parse().expect("pid parses");
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let err = task
+            .await
+            .expect("task joins")
+            .expect_err("the deadline must fire");
+        assert!(matches!(
+            err.current_context(),
+            crate::CommandError::TimedOut
+        ));
+        assert!(
+            started.elapsed() < crate::signals::KILL_GRACE,
+            "the leader exits on SIGTERM, so the escalation must not wait the full grace"
+        );
+        let empty = crate::signals::wait_real_group_empty(pgid).await;
+        // A surviving member keeps the stdout pipe open, so abort, not await.
+        drain.abort();
+        assert!(empty, "a SIGTERM-ignoring member survived the deadline");
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// Pins the GroupKillGuard wiring: cancelling a running CloseOnAbandon
+    /// command (run_command_exec's policy) SIGKILLs its whole group, not only
+    /// the leader that kill_on_drop reaches.
+    #[tokio::test]
+    async fn outer_cancellation_kills_close_on_abandon_group() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let task = tokio::spawn(async move {
+            run_command_exec(
+                "sh",
+                &["-c".to_string(), "sleep 30 & echo $!; sleep 30".to_string()],
+                None,
+                &tx,
+            )
+            .await
+        });
+        let line = rx.recv().await.expect("member pid line");
+        let member_pid = line.text.trim().to_string();
+        task.abort();
+        task.await.expect_err("task was aborted");
+        // Probe the background member by pid: the leader is reaped lazily by
+        // tokio's orphan queue, so a group-wide probe can see its zombie.
+        // `ps` prints nothing for a reaped pid, `Z...` for a zombie.
+        let mut dead = false;
+        for _ in 0..40 {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &member_pid])
+                .output()
+                .expect("run ps");
+            let stat = String::from_utf8_lossy(&out.stdout);
+            if stat.trim().is_empty() || stat.trim().starts_with('Z') {
+                dead = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(dead, "background member survived outer cancellation");
     }
 
     /// Kill-path test: real child + real time (documented exception).

@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::command::send_output;
 use crate::error::CommandError;
+use crate::signals::{KILL_REAP_GRACE, kill_process_group, send_signal};
 use crate::types::{CommandOutput, CommandSpec, InteractiveHandle, UpdateOutputLine};
 use uptrakit_shared_types::OutputStreamType;
 
@@ -34,12 +35,6 @@ const ATTENTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10
 
 /// Maximum accumulated output size (10 MB, matching non-interactive limit).
 const MAX_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
-
-/// Bound on the post-kill `child.wait()` reap. If the process survives the
-/// group kill past this grace (e.g. root-owned members the unprivileged agent
-/// cannot signal — killpg EPERM), the child is abandoned and the session
-/// reports `TimedOut` instead of hanging forever.
-pub const KILL_REAP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Truncation marker appended when output exceeds `MAX_OUTPUT_BYTES`.
 const TRUNCATION_MARKER: &str = "\n... [output truncated at 10 MB] ...\n";
@@ -348,53 +343,6 @@ async fn drive_interactive_session(
         output: accumulated_output,
         exit_code,
     })
-}
-
-/// Send a signal to the process group.
-fn send_signal(pid: i32, signal: i32) {
-    if pid <= 0 {
-        tracing::warn!(pid, signal, "cannot send signal to invalid pid");
-        return;
-    }
-    let Some(pid_typed) = rustix::process::Pid::from_raw(pid) else {
-        tracing::warn!(pid, signal, "cannot send signal to invalid pid");
-        return;
-    };
-    let Some(sig) = rustix::process::Signal::from_named_raw(signal) else {
-        tracing::warn!(pid, signal, "cannot send signal: not a named signal number");
-        return;
-    };
-    if let Err(err) = rustix::process::kill_process_group(pid_typed, sig) {
-        tracing::warn!(pid, signal, error = %err, "failed to send signal to process group");
-    }
-}
-
-/// Kill the process group with `SIGKILL`.
-///
-/// Sends `SIGKILL` to every process in `pid`'s process group, not just `pid`
-/// itself — this reaches grandchildren and subshells spawned by the update
-/// command (e.g. a shell wrapper forking a package manager), which a
-/// single-process kill would leave orphaned. `pid <= 0` is a no-op: it never
-/// resolves to a valid `Pid`, so no signal is sent (this also avoids
-/// accidentally targeting the caller's own process group, which `pid == 0`
-/// would mean at the OS level).
-///
-/// PID-reuse TOCTOU is accepted: on a freshly-vacated pgid, the brief window
-/// between the child's normal exit and this guard being defused could in
-/// theory hit an unrelated process that reused the pid. This mirrors the
-/// pre-existing deadline-triggered kill path above, which carries the same
-/// theoretical window.
-pub fn kill_process_group(pid: i32) {
-    if pid <= 0 {
-        return;
-    }
-    let Some(pid_typed) = rustix::process::Pid::from_raw(pid) else {
-        return;
-    };
-    if let Err(err) = rustix::process::kill_process_group(pid_typed, rustix::process::Signal::KILL)
-    {
-        tracing::warn!(pid, error = %err, "failed to deliver SIGKILL to process group");
-    }
 }
 
 /// Await `wait` for at most `grace`. Returns `true` if the child was reaped

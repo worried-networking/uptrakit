@@ -1,0 +1,467 @@
+//! Process-group signalling and kill escalation.
+//!
+//! Non-interactive children are spawned into their own process group
+//! (`process_group(0)` in `run_command_exec_impl`), so a timeout kill can
+//! reach pipeline members and grandchildren, not just the direct child.
+
+use std::time::Duration;
+
+use rustix::process::{Pid, Signal};
+
+/// Grace period between the SIGTERM and SIGKILL steps of
+/// [`terminate_group_with_escalation`]: long enough for a package manager to
+/// roll back a transaction, short enough that a wedged command does not stall
+/// the report deadline noticeably.
+pub const KILL_GRACE: Duration = Duration::from_secs(10);
+
+/// Bound on the post-SIGKILL wait: the leader's reap plus the check that the
+/// group is empty. A group that still has members after this bound (members
+/// owned by another user, unkillable D-state) is abandoned and reported as
+/// such. Also used by the interactive path's bounded reap.
+pub const KILL_REAP_GRACE: Duration = Duration::from_secs(5);
+
+/// Poll interval of the group-empty check.
+const GROUP_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Result of one group signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupSignal {
+    Delivered,
+    /// EPERM: no member could be signalled — all remaining members belong to
+    /// another user (for example the root child of `sudo`).
+    PermissionDenied,
+    /// ESRCH: the group has no members left.
+    Gone,
+    /// Invalid pid, or another errno.
+    Failed,
+}
+
+/// Send `sig` to the process group led by `pid`. `pid <= 0` is never
+/// signalled: `0` would mean the caller's own group at the OS level.
+fn signal_group(pid: i32, sig: Signal) -> GroupSignal {
+    // Guard BEFORE Pid::from_raw: rustix 1.1.6 `from_raw` has
+    // `debug_assert!(raw >= 0)`, so a negative pid panics in debug builds.
+    if pid <= 0 {
+        tracing::debug!(pid, "not signalling invalid process group");
+        return GroupSignal::Failed;
+    }
+    let Some(pid_typed) = Pid::from_raw(pid) else {
+        tracing::debug!(pid, "not signalling invalid process group");
+        return GroupSignal::Failed;
+    };
+    match rustix::process::kill_process_group(pid_typed, sig) {
+        Ok(()) => GroupSignal::Delivered,
+        Err(err) if err == rustix::io::Errno::PERM => {
+            tracing::warn!(pid, signal = ?sig, "permission denied signalling process group");
+            GroupSignal::PermissionDenied
+        }
+        // Normal after the leader and its group exited on SIGTERM.
+        Err(err) if err == rustix::io::Errno::SRCH => GroupSignal::Gone,
+        Err(err) => {
+            tracing::warn!(pid, signal = ?sig, error = %err, "failed to signal process group");
+            GroupSignal::Failed
+        }
+    }
+}
+
+/// Liveness of a process group, from a signal-0 probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupProbe {
+    /// ESRCH: no members left.
+    Empty,
+    /// Members exist, or the probe could not tell. EPERM counts as present:
+    /// it means members the agent cannot signal, and macOS also answers
+    /// EPERM for a group whose only members are zombies not yet reaped.
+    Present,
+}
+
+fn probe_group(pid: i32) -> GroupProbe {
+    if pid <= 0 {
+        return GroupProbe::Empty;
+    }
+    let Some(pid_typed) = Pid::from_raw(pid) else {
+        return GroupProbe::Empty;
+    };
+    match rustix::process::test_kill_process_group(pid_typed) {
+        Err(err) if err == rustix::io::Errno::SRCH => GroupProbe::Empty,
+        // Members exist, but they can all be zombies: killed members whose
+        // leader died are re-parented to PID 1, and a PID 1 that never reaps
+        // (a container started without an init) keeps them as zombies. Where
+        // procfs is available, only a member that is not a zombie counts.
+        _ => match live_member_visible(pid) {
+            Some(false) => GroupProbe::Empty,
+            Some(true) | None => GroupProbe::Present,
+        },
+    }
+}
+
+/// Whether procfs shows a process in group `pgid` that is not a zombie.
+/// `None` when procfs is not available (macOS): the caller then relies on
+/// the signal-0 probe alone. A process that procfs hides (a `hidepid` mount
+/// hides other users' processes) is not seen.
+fn live_member_visible(pgid: i32) -> Option<bool> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let live = entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
+        .filter_map(|stat| parse_stat_state_and_pgrp(&stat))
+        .any(|(state, pgrp)| pgrp == pgid && !matches!(state, 'Z' | 'X'));
+    Some(live)
+}
+
+/// State and process group from a `/proc/<pid>/stat` line. The command
+/// name (field 2) is in parentheses and can contain spaces and `)`, so the
+/// fields are read after the LAST `)`: state, ppid, pgrp.
+fn parse_stat_state_and_pgrp(stat: &str) -> Option<(char, i32)> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let pgrp = fields.nth(1)?.parse().ok()?;
+    Some((state, pgrp))
+}
+
+/// Poll `probe` until the group is empty (`true`) or `deadline` passes
+/// (`false`). On Linux a group signal succeeds when it reached at least one
+/// member, so a mixed group (agent-owned members plus root-owned members)
+/// passes the SIGTERM and SIGKILL steps without EPERM while its root members
+/// live on. This check catches them. Members that are killed but not yet
+/// reaped (zombies reparented to init) clear within the poll window.
+async fn wait_group_empty(
+    mut probe: impl FnMut() -> GroupProbe,
+    deadline: tokio::time::Instant,
+) -> bool {
+    loop {
+        if probe() == GroupProbe::Empty {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(GROUP_POLL_INTERVAL).await;
+    }
+}
+
+/// Send a raw signal number to the process group led by `pid` (interactive
+/// signal forwarding).
+#[cfg(feature = "interactive")]
+pub(crate) fn send_signal(pid: i32, signal: i32) {
+    let Some(sig) = Signal::from_named_raw(signal) else {
+        tracing::warn!(pid, signal, "cannot send signal: not a named signal number");
+        return;
+    };
+    signal_group(pid, sig);
+}
+
+/// Kill the process group with `SIGKILL`.
+///
+/// Sends `SIGKILL` to every process in `pid`'s process group, not just `pid`
+/// itself — this reaches grandchildren and subshells spawned by the update
+/// command (e.g. a shell wrapper forking a package manager), which a
+/// single-process kill would leave orphaned. `pid <= 0` is a silent no-op
+/// (the SSH interactive guard passes `0` as its sentinel).
+///
+/// PID-reuse TOCTOU is accepted: on a freshly-vacated pgid, the brief window
+/// between the child's normal exit and this call could in theory hit an
+/// unrelated process that reused the pid.
+pub fn kill_process_group(pid: i32) {
+    if pid <= 0 {
+        return;
+    }
+    signal_group(pid, Signal::KILL);
+}
+
+/// SIGKILLs a command's process group when dropped while armed.
+///
+/// Held by `run_command_exec_impl` from spawn to completion. Armed at spawn
+/// for `CloseOnAbandon` specs, so an outer cancellation (an op deadline, a
+/// hook timeout, an aborted task) kills the whole group, not only the leader
+/// that `kill_on_drop` reaches. Never armed at spawn for `DrainOnAbandon`
+/// specs: outer cancellation abandons them passively. Armed for every spec
+/// when the command's own deadline fires, so a cancellation during the
+/// escalation still ends in the group SIGKILL. Disarmed once the leader is
+/// reaped on its own, and after the escalation: a later signal could hit a
+/// reused pgid or a background process the command started on purpose.
+pub(crate) struct GroupKillGuard {
+    pid: i32,
+    armed: bool,
+}
+
+impl GroupKillGuard {
+    pub(crate) fn new(pid: i32, armed: bool) -> Self {
+        Self { pid, armed }
+    }
+
+    pub(crate) fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for GroupKillGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            kill_process_group(self.pid);
+        }
+    }
+}
+
+/// Terminate the child's process group with escalation:
+/// SIGTERM → wait up to [`KILL_GRACE`] for the leader → SIGKILL the group
+/// (always) → wait up to [`KILL_REAP_GRACE`] for the leader's reap and for
+/// the group to be empty.
+///
+/// The group SIGKILL is sent also when the leader exited within the grace:
+/// a pipeline member or grandchild can ignore SIGTERM and outlive the leader
+/// (ESRCH on an already-empty group is harmless). Group signals go out while
+/// the `Child` handle is alive, before `kill_on_drop` runs.
+///
+/// Returns `true` when the leader was reaped and the group is empty. Returns
+/// `false` at once when the SIGTERM hit EPERM, and after the bound when the
+/// leader or any member survived (a member is owned by another user — the
+/// sudoers `TIMEOUT=` backstop owns it). The caller surfaces `false` as an
+/// unkillable timeout.
+pub(crate) async fn terminate_group_with_escalation(child: &mut tokio::process::Child) -> bool {
+    escalate_with_probe(child, probe_group).await
+}
+
+/// The escalation with an injectable group probe (tests inject survivors,
+/// which an unprivileged test cannot create for real).
+async fn escalate_with_probe(
+    child: &mut tokio::process::Child,
+    mut probe: impl FnMut(i32) -> GroupProbe,
+) -> bool {
+    let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
+        // id() is None once the child has been reaped — nothing left to kill.
+        return true;
+    };
+    if signal_group(pid, Signal::TERM) == GroupSignal::PermissionDenied {
+        tracing::warn!(
+            pid,
+            "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
+        );
+        return false;
+    }
+    // Ok(_) covers Ok(Err(_)) too: a wait() error means the handle is spent
+    // and the child is gone as far as this process can observe.
+    let leader_exited = tokio::time::timeout(KILL_GRACE, child.wait()).await.is_ok();
+    signal_group(pid, Signal::KILL);
+    let reap_deadline = tokio::time::Instant::now() + KILL_REAP_GRACE;
+    if !leader_exited
+        && tokio::time::timeout_at(reap_deadline, child.wait())
+            .await
+            .is_err()
+    {
+        return false;
+    }
+    let empty = wait_group_empty(|| probe(pid), reap_deadline).await;
+    if !empty {
+        tracing::warn!(pid, "process group members survived SIGKILL");
+    }
+    empty
+}
+
+/// Test helper: wait up to 2 s for the process group to be empty, under the
+/// same zombie-aware probe the escalation uses (a raw signal-0 check counts
+/// unreaped zombie members as alive). Used by the `signals.rs` and
+/// `command.rs` kill-path tests.
+#[cfg(test)]
+pub(crate) async fn wait_real_group_empty(pid: i32) -> bool {
+    wait_group_empty(
+        || probe_group(pid),
+        tokio::time::Instant::now() + Duration::from_secs(2),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+    use tokio::io::AsyncBufReadExt;
+
+    fn group_spawn(script: &str) -> tokio::process::Child {
+        tokio::process::Command::new("sh")
+            .args(["-c", script])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("spawn test child")
+    }
+
+    /// Spawn with piped stdout and wait for the script's `ready` line, so a
+    /// TERM trap is installed before the test starts the escalation.
+    async fn group_spawn_ready(script: &str) -> tokio::process::Child {
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("spawn test child");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        let line = lines.next_line().await.expect("read ready line");
+        assert_eq!(line.as_deref(), Some("ready"));
+        // Keep reading in the background so the child never blocks on a
+        // full pipe and never sees EPIPE.
+        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+        child
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_group_empty_reports_survivors_until_the_deadline() {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let mut seq = [GroupProbe::Present, GroupProbe::Present, GroupProbe::Empty].into_iter();
+        assert!(wait_group_empty(|| seq.next().unwrap_or(GroupProbe::Empty), deadline).await);
+
+        let started = tokio::time::Instant::now();
+        let deadline = started + Duration::from_secs(1);
+        assert!(!wait_group_empty(|| GroupProbe::Present, deadline).await);
+        assert!(
+            started.elapsed() >= Duration::from_secs(1),
+            "survivors get the full window"
+        );
+    }
+
+    /// Real child + real time: a paused clock auto-advances while the runtime
+    /// waits on real process exits, firing timers spuriously — the documented
+    /// kill-path exception in docs/development/testing.md.
+    #[tokio::test]
+    async fn escalation_reaps_cooperative_child_via_sigterm() {
+        let mut child = group_spawn("sleep 30");
+        let started = std::time::Instant::now();
+        assert!(terminate_group_with_escalation(&mut child).await);
+        // SIGTERM path: must return well before the SIGKILL step would.
+        assert!(started.elapsed() < KILL_GRACE);
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// Pins that pipeline members / grandchildren land in the child's group.
+    #[tokio::test]
+    async fn escalation_kills_pipeline_members_and_grandchildren() {
+        let mut child = group_spawn("sleep 30 | sleep 30 & sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(
+            wait_real_group_empty(pid).await,
+            "process group still has surviving members after escalation"
+        );
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// Pins the ALWAYS-SIGKILL rule: the leader dies on SIGTERM within the
+    /// grace, but a background member ignores SIGTERM. An escalation that
+    /// returns as soon as the leader exits leaves that member alive.
+    #[tokio::test]
+    async fn escalation_kills_term_ignoring_member_after_leader_exits() {
+        let mut child =
+            group_spawn_ready("(trap '' TERM; echo ready; exec sleep 30) & sleep 30").await;
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let started = std::time::Instant::now();
+        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(
+            started.elapsed() < KILL_GRACE,
+            "leader exit must not wait the full grace"
+        );
+        assert!(
+            wait_real_group_empty(pid).await,
+            "TERM-ignoring member survived: the group SIGKILL was skipped"
+        );
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// Pins that the escalation checks the group, not only the leader: a
+    /// probe that keeps answering Present (a member the agent cannot kill)
+    /// must give "not reaped" after KILL_REAP_GRACE.
+    #[tokio::test]
+    async fn escalation_reports_surviving_member_as_not_reaped() {
+        let mut leader = group_spawn("sleep 30");
+        let started = std::time::Instant::now();
+        assert!(!escalate_with_probe(&mut leader, |_| GroupProbe::Present).await);
+        assert!(started.elapsed() >= KILL_REAP_GRACE);
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A killed member that nobody reaps stays a zombie in the group, as
+    /// under a container PID 1 without an init. The test process holds the
+    /// member's handle unreaped to create that state. Zombies are dead, so
+    /// the escalation must report the group as killed.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn zombie_members_count_as_killed() {
+        let mut leader = group_spawn("sleep 30");
+        let pid = i32::try_from(leader.id().expect("leader pid")).expect("pid fits i32");
+        let mut member = tokio::process::Command::new("sleep")
+            .arg("30")
+            .process_group(pid)
+            .spawn()
+            .expect("spawn member into the leader's group");
+        assert!(terminate_group_with_escalation(&mut leader).await);
+        member.wait().await.expect("reap member");
+    }
+
+    #[test]
+    fn parse_stat_reads_state_and_pgrp_after_the_last_paren() {
+        assert_eq!(
+            parse_stat_state_and_pgrp("1234 (sleep) S 1 1200 1200 0"),
+            Some(('S', 1200))
+        );
+        assert_eq!(
+            parse_stat_state_and_pgrp("77 (a) b) c) Z 1 4242 4242 0"),
+            Some(('Z', 4242))
+        );
+        assert_eq!(parse_stat_state_and_pgrp("garbage"), None);
+        assert_eq!(parse_stat_state_and_pgrp("5 (x) R"), None);
+    }
+
+    /// Real time: waits the full KILL_GRACE, so it is ignored by default.
+    /// Run with `cargo test -p uptrakit-command group_kill_escalates -- --ignored`.
+    #[tokio::test]
+    #[ignore = "real time: waits KILL_GRACE"]
+    async fn group_kill_escalates_to_sigkill_when_term_is_trapped() {
+        let mut child = group_spawn_ready("trap '' TERM; echo ready; sleep 30").await;
+        let started = std::time::Instant::now();
+        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(started.elapsed() >= KILL_GRACE);
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    #[tokio::test]
+    async fn armed_guard_kills_group_on_drop_and_disarmed_guard_does_not() {
+        let mut child = group_spawn("sleep 30 & sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let mut guard = GroupKillGuard::new(pid, false);
+        guard.arm();
+        drop(guard);
+        // Reap the SIGKILLed leader: an unreaped zombie still counts as a
+        // group member for the signal-0 probe.
+        child.wait().await.expect("reap leader");
+        assert!(
+            wait_real_group_empty(pid).await,
+            "armed guard must SIGKILL the group"
+        );
+
+        let mut child = group_spawn("sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let mut guard = GroupKillGuard::new(pid, true);
+        guard.disarm();
+        drop(guard);
+        assert_eq!(
+            probe_group(pid),
+            GroupProbe::Present,
+            "disarmed guard must not signal"
+        );
+        kill_process_group(pid);
+        child.wait().await.expect("reap");
+    }
+}
