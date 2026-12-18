@@ -575,6 +575,7 @@ mod tests {
         assert_eq!(signal_group(pid, Signal::TERM), GroupSignal::Gone);
     }
 
+    /// Real child + real time: documented kill-path exception (testing.md).
     /// macOS answers EPERM for a group whose only member is an unreaped zombie.
     #[cfg(target_os = "macos")]
     #[tokio::test]
@@ -600,5 +601,64 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(terminate_group_with_escalation(&mut child).await);
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// An EPERM on SIGTERM with a live member the agent cannot signal is not
+    /// a kill: an exited leader alone does not make the group dead.
+    #[tokio::test]
+    async fn eperm_with_a_live_foreign_member_is_not_reported_as_killed() {
+        let mut child = group_spawn("exit 0");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        wait_until_zombie(pid).await;
+        let started = std::time::Instant::now();
+        let reaped = escalate_with_probe(
+            &mut child,
+            |_| GroupProbe::Present,
+            |_, _| GroupSignal::PermissionDenied,
+            KILL_GRACE,
+        )
+        .await;
+        assert!(!reaped);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // try_wait inside the escalation already reaped the leader.
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// An EPERM on SIGTERM for a group holding only an exited, unreaped
+    /// leader counts as killed on every platform, under the real probe.
+    #[tokio::test]
+    async fn eperm_with_only_a_dead_unreaped_leader_is_reported_as_killed() {
+        let mut child = group_spawn("exit 0");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        wait_until_zombie(pid).await;
+        let started = std::time::Instant::now();
+        let reaped = escalate_with_probe(
+            &mut child,
+            probe_group,
+            |_, _| GroupSignal::PermissionDenied,
+            KILL_GRACE,
+        )
+        .await;
+        assert!(reaped);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A signal number without a name is skipped: nothing reaches the group.
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn send_signal_skips_a_number_without_a_name() {
+        const UNNAMED: i32 = 1000;
+        assert!(Signal::from_named_raw(UNNAMED).is_none());
+        let mut child = group_spawn("sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        send_signal(pid, UNNAMED);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let alive = probe_group(pid) == GroupProbe::Present && matches!(child.try_wait(), Ok(None));
+        kill_process_group(pid);
+        child.wait().await.expect("reap child");
+        assert!(alive, "the group must survive an unnamed signal number");
     }
 }
