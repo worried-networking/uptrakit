@@ -566,6 +566,29 @@ mod tests {
         child.wait().await.expect("reap child");
     }
 
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// Pins that a leader surviving the group SIGKILL gives "not reaped"
+    /// only after the TERM grace plus KILL_REAP_GRACE.
+    #[tokio::test]
+    async fn escalation_reports_surviving_leader_as_not_reaped() {
+        let mut child = group_spawn("sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let grace = Duration::from_millis(300);
+        let started = std::time::Instant::now();
+        let reaped = escalate_with_probe(
+            &mut child,
+            probe_group,
+            |_, _| GroupSignal::Delivered,
+            grace,
+        )
+        .await;
+        let elapsed = started.elapsed();
+        kill_process_group(pid);
+        child.wait().await.expect("reap child");
+        assert!(!reaped);
+        assert!(elapsed >= grace + KILL_REAP_GRACE);
+    }
+
     /// Real child: signalling a group that is gone maps ESRCH to `Gone`.
     #[tokio::test]
     async fn signal_group_maps_a_gone_group_to_gone() {
@@ -621,8 +644,9 @@ mod tests {
         .await;
         assert!(!reaped);
         assert!(started.elapsed() < Duration::from_secs(1));
-        // try_wait inside the escalation already reaped the leader.
-        assert!(matches!(child.try_wait(), Ok(Some(_))));
+        // The escalation itself polled the leader to completion: tokio clears
+        // id() only then, and this test has not called try_wait or wait.
+        assert!(child.id().is_none());
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
@@ -643,6 +667,8 @@ mod tests {
         .await;
         assert!(reaped);
         assert!(started.elapsed() < Duration::from_secs(1));
+        // The escalation itself reaped the leader (tokio clears id() then).
+        assert!(child.id().is_none());
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
