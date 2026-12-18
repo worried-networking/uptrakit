@@ -567,8 +567,8 @@ mod tests {
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
-    /// Pins that a leader surviving the group SIGKILL gives "not reaped"
-    /// only after the TERM grace plus KILL_REAP_GRACE.
+    /// Pins that a leader still alive after the TERM grace and KILL_REAP_GRACE
+    /// gives "not reaped", even when the group probe reports the group empty.
     #[tokio::test]
     async fn escalation_reports_surviving_leader_as_not_reaped() {
         let mut child = group_spawn("sleep 30");
@@ -577,7 +577,7 @@ mod tests {
         let started = std::time::Instant::now();
         let reaped = escalate_with_probe(
             &mut child,
-            probe_group,
+            |_| GroupProbe::Empty,
             |_, _| GroupSignal::Delivered,
             grace,
         )
