@@ -230,23 +230,32 @@ impl Drop for GroupKillGuard {
 /// sudoers `TIMEOUT=` backstop owns it). The caller surfaces `false` as an
 /// unkillable timeout.
 pub(crate) async fn terminate_group_with_escalation(child: &mut tokio::process::Child) -> bool {
-    escalate_with_probe(child, probe_group, KILL_GRACE).await
+    escalate_with_probe(child, probe_group, signal_group, KILL_GRACE).await
 }
 
 /// The escalation with an injectable group probe (tests inject survivors,
-/// which an unprivileged test cannot create for real) and an injectable
-/// SIGTERM-to-SIGKILL grace (tests shorten it; production passes
-/// [`KILL_GRACE`]).
+/// which an unprivileged test cannot create for real), an injectable group
+/// signaller (tests inject EPERM, which an unprivileged test cannot create
+/// for real) and an injectable SIGTERM-to-SIGKILL grace (tests shorten it;
+/// production passes [`KILL_GRACE`]).
 async fn escalate_with_probe(
     child: &mut tokio::process::Child,
     mut probe: impl FnMut(i32) -> GroupProbe,
+    mut signal: impl FnMut(i32, Signal) -> GroupSignal,
     grace: Duration,
 ) -> bool {
     let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
         // id() is None once the child has been reaped — nothing left to kill.
         return true;
     };
-    if signal_group(pid, Signal::TERM) == GroupSignal::PermissionDenied {
+    if signal(pid, Signal::TERM) == GroupSignal::PermissionDenied {
+        // macOS answers EPERM, not ESRCH, for a group whose only member is an
+        // exited but unreaped leader (a zombie). Reap the leader if it has
+        // exited, then probe once: an empty group is dead, not unkillable.
+        // No wait on this path: a real EPERM still returns at once.
+        if matches!(child.try_wait(), Ok(Some(_))) && probe(pid) == GroupProbe::Empty {
+            return true;
+        }
         tracing::warn!(
             pid,
             "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
@@ -256,7 +265,7 @@ async fn escalate_with_probe(
     // Ok(_) covers Ok(Err(_)) too: a wait() error means the handle is spent
     // and the child is gone as far as this process can observe.
     let leader_exited = tokio::time::timeout(grace, child.wait()).await.is_ok();
-    signal_group(pid, Signal::KILL);
+    signal(pid, Signal::KILL);
     let reap_deadline = tokio::time::Instant::now() + KILL_REAP_GRACE;
     if !leader_exited
         && tokio::time::timeout_at(reap_deadline, child.wait())
@@ -390,7 +399,15 @@ mod tests {
     async fn escalation_reports_surviving_member_as_not_reaped() {
         let mut leader = group_spawn("sleep 30");
         let started = std::time::Instant::now();
-        assert!(!escalate_with_probe(&mut leader, |_| GroupProbe::Present, KILL_GRACE).await);
+        assert!(
+            !escalate_with_probe(
+                &mut leader,
+                |_| GroupProbe::Present,
+                signal_group,
+                KILL_GRACE
+            )
+            .await
+        );
         assert!(started.elapsed() >= KILL_REAP_GRACE);
     }
 
@@ -436,7 +453,7 @@ mod tests {
         let mut child = group_spawn_ready("trap '' TERM; echo ready; sleep 30").await;
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         let started = std::time::Instant::now();
-        assert!(escalate_with_probe(&mut child, probe_group, grace).await);
+        assert!(escalate_with_probe(&mut child, probe_group, signal_group, grace).await);
         assert!(started.elapsed() >= grace);
         assert!(
             wait_real_group_empty(pid).await,
@@ -498,5 +515,90 @@ mod tests {
         );
         kill_process_group(pid);
         child.wait().await.expect("reap");
+    }
+
+    /// Poll `ps` until the process shows a zombie state, bounded at 2 s.
+    async fn wait_until_zombie(pid: i32) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .expect("run ps");
+            if String::from_utf8_lossy(&out.stdout).trim().starts_with('Z') {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "child did not become a zombie within 2 s"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// EPERM on the group SIGTERM (every remaining member owned by another
+    /// user) gives "not reaped" at once: no grace wait and no SIGKILL.
+    #[tokio::test]
+    async fn eperm_on_sigterm_returns_not_reaped_at_once_without_sigkill() {
+        let mut child = group_spawn("sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let mut calls = Vec::new();
+        let started = std::time::Instant::now();
+        let reaped = escalate_with_probe(
+            &mut child,
+            |_| GroupProbe::Present,
+            |p, sig| {
+                calls.push((p, sig));
+                if sig == Signal::TERM {
+                    GroupSignal::PermissionDenied
+                } else {
+                    GroupSignal::Delivered
+                }
+            },
+            KILL_GRACE,
+        )
+        .await;
+        assert!(!reaped);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(calls, vec![(pid, Signal::TERM)]);
+        kill_process_group(pid);
+        child.wait().await.expect("reap child");
+    }
+
+    /// Real child: signalling a group that is gone maps ESRCH to `Gone`.
+    #[tokio::test]
+    async fn signal_group_maps_a_gone_group_to_gone() {
+        let mut child = group_spawn("true");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        child.wait().await.expect("reap child");
+        assert_eq!(signal_group(pid, Signal::TERM), GroupSignal::Gone);
+    }
+
+    /// macOS answers EPERM for a group whose only member is an unreaped zombie.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn signal_group_maps_a_zombie_only_group_to_permission_denied() {
+        let mut child = group_spawn("exit 0");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        wait_until_zombie(pid).await;
+        assert_eq!(
+            signal_group(pid, Signal::TERM),
+            GroupSignal::PermissionDenied
+        );
+        child.wait().await.expect("reap child");
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A group whose leader exited unreaped is dead: on macOS the SIGTERM
+    /// answers EPERM, on Linux it takes the normal path.
+    #[tokio::test]
+    async fn dead_group_with_unreaped_leader_counts_as_killed() {
+        let mut child = group_spawn("exit 0");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        wait_until_zombie(pid).await;
+        let started = std::time::Instant::now();
+        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
