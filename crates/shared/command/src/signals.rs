@@ -69,12 +69,21 @@ fn signal_group(pid: i32, sig: Signal) -> GroupSignal {
 enum GroupProbe {
     /// ESRCH: no members left.
     Empty,
-    /// Members exist, or the probe could not tell. EPERM counts as present:
-    /// it means members the agent cannot signal, and macOS also answers
-    /// EPERM for a group whose only members are zombies not yet reaped.
+    /// Members exist, or the probe could not tell. EPERM counts as present
+    /// and procfs is not asked: a scan cannot see members of another user
+    /// (`hidepid`), so an empty scan must not turn EPERM into an empty group.
+    /// macOS also answers EPERM for a group whose only members are zombies
+    /// not yet reaped; that reads as present too.
     Present,
 }
 
+/// Probe the group led by `pid` with signal 0.
+///
+/// A successful signal-0 only proves that at least one member is signallable
+/// by the agent. Known limit: a group of agent-owned zombies plus a member
+/// that procfs hides still reads as empty. Accepted trade-off: a group whose
+/// only members are foreign zombies (EPERM) reads as present, so it is
+/// reported as not reaped, the safe direction.
 fn probe_group(pid: i32) -> GroupProbe {
     if pid <= 0 {
         return GroupProbe::Empty;
@@ -82,13 +91,24 @@ fn probe_group(pid: i32) -> GroupProbe {
     let Some(pid_typed) = Pid::from_raw(pid) else {
         return GroupProbe::Empty;
     };
-    match rustix::process::test_kill_process_group(pid_typed) {
+    classify_group_probe(rustix::process::test_kill_process_group(pid_typed), || {
+        live_member_visible(pid)
+    })
+}
+
+/// Decide the probe result from the signal-0 result. `scan` runs only after
+/// a successful signal-0: members can all be zombies (killed members whose
+/// leader died are re-parented to PID 1, and a PID 1 that never reaps keeps
+/// them), and where procfs is available only a non-zombie member counts.
+fn classify_group_probe(
+    signal0: rustix::io::Result<()>,
+    scan: impl FnOnce() -> Option<bool>,
+) -> GroupProbe {
+    match signal0 {
         Err(err) if err == rustix::io::Errno::SRCH => GroupProbe::Empty,
-        // Members exist, but they can all be zombies: killed members whose
-        // leader died are re-parented to PID 1, and a PID 1 that never reaps
-        // (a container started without an init) keeps them as zombies. Where
-        // procfs is available, only a member that is not a zombie counts.
-        _ => match live_member_visible(pid) {
+        // EPERM or another errno: members exist or the probe cannot tell.
+        Err(_) => GroupProbe::Present,
+        Ok(()) => match scan() {
             Some(false) => GroupProbe::Empty,
             Some(true) | None => GroupProbe::Present,
         },
@@ -98,7 +118,8 @@ fn probe_group(pid: i32) -> GroupProbe {
 /// Whether procfs shows a process in group `pgid` that is not a zombie.
 /// `None` when procfs is not available (macOS): the caller then relies on
 /// the signal-0 probe alone. A process that procfs hides (a `hidepid` mount
-/// hides other users' processes) is not seen.
+/// hides other users' processes) is not seen, so the caller asks only after
+/// a successful signal-0.
 fn live_member_visible(pgid: i32) -> Option<bool> {
     let entries = std::fs::read_dir("/proc").ok()?;
     let live = entries
@@ -130,8 +151,9 @@ fn parse_stat_state_and_pgrp(stat: &str) -> Option<(char, i32)> {
 /// (`false`). On Linux a group signal succeeds when it reached at least one
 /// member, so a mixed group (agent-owned members plus root-owned members)
 /// passes the SIGTERM and SIGKILL steps without EPERM while its root members
-/// live on. This check catches them. Members that are killed but not yet
-/// reaped (zombies reparented to init) clear within the poll window.
+/// live on. This check catches them (signal-0 answers EPERM, read as present).
+/// Members killed but not yet reaped (zombies reparented to init) clear
+/// within the poll window.
 async fn wait_group_empty(
     mut probe: impl FnMut() -> GroupProbe,
     deadline: tokio::time::Instant,
@@ -328,6 +350,36 @@ mod tests {
         // full pipe and never sees EPIPE.
         tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
         child
+    }
+
+    /// A hidden foreign member must not read as an empty group: procfs is
+    /// asked only after a successful signal-0.
+    #[test]
+    fn group_probe_asks_procfs_only_when_signal_zero_succeeds() {
+        use rustix::io::Errno;
+        for scan in [Some(false), Some(true), None] {
+            assert_eq!(
+                classify_group_probe(Err(Errno::PERM), || scan),
+                GroupProbe::Present
+            );
+        }
+        assert_eq!(
+            classify_group_probe(Err(Errno::INVAL), || Some(false)),
+            GroupProbe::Present
+        );
+        assert_eq!(
+            classify_group_probe(Err(Errno::SRCH), || Some(true)),
+            GroupProbe::Empty
+        );
+        assert_eq!(
+            classify_group_probe(Ok(()), || Some(false)),
+            GroupProbe::Empty
+        );
+        assert_eq!(
+            classify_group_probe(Ok(()), || Some(true)),
+            GroupProbe::Present
+        );
+        assert_eq!(classify_group_probe(Ok(()), || None), GroupProbe::Present);
     }
 
     #[tokio::test(start_paused = true)]
