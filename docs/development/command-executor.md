@@ -400,8 +400,8 @@ does not change. These methods are `supports_stdio_tunnel`,
 default returns `false` or `UnsupportedOperation`. It then hides the
 capability of the inner executor.
 
-Bug uptrakit-uyu84 was this defect. `BudgetForwardingExecutor` dropped the
-stdio tunnel. GitHub-release updates on SSH hosts then failed with "stdio
+`BudgetForwardingExecutor` once had this defect. It dropped the stdio
+tunnel. GitHub-release updates on SSH hosts then failed with "stdio
 tunnel not supported by this executor". Docker updates on SSH hosts lost
 their `docker system dial-stdio` tunnel and connected to the Docker daemon of
 the agent host instead.

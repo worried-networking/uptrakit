@@ -1169,7 +1169,8 @@ fn apply_update_budget(
 /// tunnel and, under `interactive`, PTY execution). A method left to the trait
 /// default hides the inner executor's capability;
 /// `uptrakit_command::test_support::forwarding_gaps` guards this in tests.
-/// The tunnel has no deadline of its own; the outer update timeout bounds it.
+/// The tunnel has no deadline of its own; the outer pipeline timeout bounds
+/// it.
 pub(crate) struct BudgetForwardingExecutor {
     pub(crate) inner: Arc<dyn CommandExecutor>,
     pub(crate) update_timeout: std::time::Duration,
