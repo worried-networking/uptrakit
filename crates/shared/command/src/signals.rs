@@ -230,14 +230,17 @@ impl Drop for GroupKillGuard {
 /// sudoers `TIMEOUT=` backstop owns it). The caller surfaces `false` as an
 /// unkillable timeout.
 pub(crate) async fn terminate_group_with_escalation(child: &mut tokio::process::Child) -> bool {
-    escalate_with_probe(child, probe_group).await
+    escalate_with_probe(child, probe_group, KILL_GRACE).await
 }
 
 /// The escalation with an injectable group probe (tests inject survivors,
-/// which an unprivileged test cannot create for real).
+/// which an unprivileged test cannot create for real) and an injectable
+/// SIGTERM-to-SIGKILL grace (tests shorten it; production passes
+/// [`KILL_GRACE`]).
 async fn escalate_with_probe(
     child: &mut tokio::process::Child,
     mut probe: impl FnMut(i32) -> GroupProbe,
+    grace: Duration,
 ) -> bool {
     let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
         // id() is None once the child has been reaped — nothing left to kill.
@@ -252,7 +255,7 @@ async fn escalate_with_probe(
     }
     // Ok(_) covers Ok(Err(_)) too: a wait() error means the handle is spent
     // and the child is gone as far as this process can observe.
-    let leader_exited = tokio::time::timeout(KILL_GRACE, child.wait()).await.is_ok();
+    let leader_exited = tokio::time::timeout(grace, child.wait()).await.is_ok();
     signal_group(pid, Signal::KILL);
     let reap_deadline = tokio::time::Instant::now() + KILL_REAP_GRACE;
     if !leader_exited
@@ -387,7 +390,7 @@ mod tests {
     async fn escalation_reports_surviving_member_as_not_reaped() {
         let mut leader = group_spawn("sleep 30");
         let started = std::time::Instant::now();
-        assert!(!escalate_with_probe(&mut leader, |_| GroupProbe::Present).await);
+        assert!(!escalate_with_probe(&mut leader, |_| GroupProbe::Present, KILL_GRACE).await);
         assert!(started.elapsed() >= KILL_REAP_GRACE);
     }
 
@@ -424,15 +427,47 @@ mod tests {
         assert_eq!(parse_stat_state_and_pgrp("5 (x) R"), None);
     }
 
-    /// Real time: waits the full KILL_GRACE, so it is ignored by default.
-    /// Run with `cargo test -p uptrakit-command group_kill_escalates -- --ignored`.
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A leader that traps SIGTERM survives the grace, then gets the group
+    /// SIGKILL and is reaped. The grace is shortened through the seam.
     #[tokio::test]
-    #[ignore = "real time: waits KILL_GRACE"]
     async fn group_kill_escalates_to_sigkill_when_term_is_trapped() {
+        let grace = Duration::from_millis(300);
         let mut child = group_spawn_ready("trap '' TERM; echo ready; sleep 30").await;
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         let started = std::time::Instant::now();
+        assert!(escalate_with_probe(&mut child, probe_group, grace).await);
+        assert!(started.elapsed() >= grace);
+        assert!(
+            wait_real_group_empty(pid).await,
+            "trapped leader group must be empty after the SIGKILL"
+        );
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// SIGTERM goes first and the group gets the grace to handle it: the TERM
+    /// handler (slower than a bare signal round trip) must finish and leave
+    /// its marker before the group SIGKILL.
+    #[tokio::test]
+    async fn sigterm_handler_runs_before_group_sigkill() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("term-marker");
+        let script = format!(
+            "trap 'sleep 0.2; echo term > {}; exit 0' TERM; echo ready; sleep 30 & wait",
+            marker.display()
+        );
+        let mut child = group_spawn_ready(&script).await;
         assert!(terminate_group_with_escalation(&mut child).await);
-        assert!(started.elapsed() >= KILL_GRACE);
+        assert!(marker.exists(), "TERM handler must run before the SIGKILL");
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A child that was already reaped has nothing left to kill.
+    #[tokio::test]
+    async fn already_reaped_child_counts_as_killed() {
+        let mut child = group_spawn("true");
+        child.wait().await.expect("reap child");
+        assert!(terminate_group_with_escalation(&mut child).await);
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).

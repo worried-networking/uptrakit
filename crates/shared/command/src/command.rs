@@ -1045,4 +1045,128 @@ mod tests {
             "drain-on-abandon child must run to completion"
         );
     }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// Once a timed-out command's group is confirmed dead, both readers are
+    /// aborted: a writer that left the group but still holds the stdout (or
+    /// stderr) pipe takes EPIPE on its next write instead of being drained.
+    #[tokio::test]
+    async fn confirmed_dead_group_aborts_both_readers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let out_marker = dir.path().join("out-marker");
+        let err_marker = dir.path().join("err-marker");
+        let writer = |stream: &str, marker: &std::path::Path| {
+            format!(
+                "perl -e 'setpgrp(0,0); $|=1; select(undef,undef,undef,1.5); print {stream} \"late\\n\" or exit 3; \
+                 open F, \">\", \"{}\"; close F' &",
+                marker.display()
+            )
+        };
+        let script = format!(
+            "{} {} sleep 30",
+            writer("STDOUT", &out_marker),
+            writer("STDERR", &err_marker)
+        );
+        let err = run_command_exec_impl(
+            "sh",
+            &["-c".to_string(), script],
+            None,
+            &[],
+            None,
+            std::time::Duration::from_secs(1),
+            AbandonmentPolicy::DrainOnAbandon,
+        )
+        .await
+        .expect_err("the deadline must fire");
+        assert!(matches!(
+            err.current_context(),
+            crate::CommandError::TimedOut
+        ));
+        // The writers write at 1.5 s: after the abort (right at the 1 s
+        // deadline) but inside the 1 s passive drain window a survivor policy
+        // would keep open. Wait past the write (they exit by themselves).
+        tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
+        assert!(
+            !out_marker.exists(),
+            "stdout reader was not aborted: the escaped writer's write succeeded"
+        );
+        assert!(
+            !err_marker.exists(),
+            "stderr reader was not aborted: the escaped writer's write succeeded"
+        );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// A normal exit disarms the guard: a background process the command
+    /// started on purpose outlives a CloseOnAbandon run.
+    #[tokio::test]
+    async fn normal_exit_leaves_background_process_alive() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let (output, exit_code) = run_command_exec(
+            "sh",
+            &[
+                "-c".to_string(),
+                "sleep 30 >/dev/null 2>&1 & echo $!".to_string(),
+            ],
+            None,
+            &tx,
+        )
+        .await
+        .expect("command succeeds");
+        drop(tx);
+        drain.await.expect("drain task");
+        assert_eq!(exit_code, 0);
+        let bg_pid = output.trim().to_string();
+        // Give a (wrongly) delivered SIGKILL time to take effect.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &bg_pid])
+            .output()
+            .expect("run ps");
+        let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let alive = !stat.is_empty() && !stat.starts_with('Z');
+        std::process::Command::new("kill")
+            .args(["-9", &bg_pid])
+            .status()
+            .expect("run kill");
+        assert!(alive, "background process was killed by a normal exit");
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// A cancellation during the escalation (the group ignores SIGTERM, so the
+    /// escalation sits in its grace wait) still ends in the group SIGKILL for
+    /// a DrainOnAbandon command.
+    #[tokio::test]
+    async fn cancellation_during_escalation_kills_drain_on_abandon_group() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let task = tokio::spawn(async move {
+            run_command_exec_impl(
+                "sh",
+                &[
+                    "-c".to_string(),
+                    "echo $$; trap \"\" TERM; sleep 30".to_string(),
+                ],
+                None,
+                &[],
+                Some(&tx),
+                std::time::Duration::from_millis(300),
+                AbandonmentPolicy::DrainOnAbandon,
+            )
+            .await
+        });
+        let line = rx.recv().await.expect("pid line");
+        let pgid: i32 = line.text.trim().parse().expect("pid parses");
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        // Deadline (300 ms) plus 1 s: well inside the 10 s SIGKILL grace.
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        task.abort();
+        task.await.expect_err("task was aborted");
+        let empty = crate::signals::wait_real_group_empty(pgid).await;
+        drain.abort();
+        if !empty {
+            crate::signals::kill_process_group(pgid);
+        }
+        assert!(empty, "cancelled escalation must still SIGKILL the group");
+    }
 }
