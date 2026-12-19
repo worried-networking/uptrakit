@@ -117,13 +117,19 @@ impl PosixSshCommandExecutor {
 
         let resolved = spec.timeout.unwrap_or(DEFAULT_COMMAND_TIMEOUT);
 
-        let fut = self
-            .inner
-            .session
-            .exec_command_streaming(&remote_cmd, output_tx, Some(resolved));
+        let fut = self.inner.session.exec_command_streaming_outcome(
+            &remote_cmd,
+            output_tx,
+            Some(resolved),
+        );
 
         let result = match fut.await {
-            Ok(result) => result,
+            Ok(outcome) => {
+                if let Some(name) = outcome.killed_by_signal.as_deref() {
+                    bail!(CommandError::KilledBySignal(ssh_signal_number(name)));
+                }
+                outcome.result
+            }
             Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
                 return Err(report!(CommandError::TimedOut));
             }
@@ -235,6 +241,26 @@ fn log_failed_command_output(exit_code: i32, stderr: &str, stdout: &str) {
     }
 }
 
+/// Map an SSH `exit-signal` name (RFC 4254 §6.10, no "SIG" prefix; here the
+/// Debug text of `russh::Sig`) to the local signal number. `0` means "signal
+/// unknown": names with no common mapping, and `Custom("…")` values.
+fn ssh_signal_number(name: &str) -> i32 {
+    match name {
+        "HUP" => 1,
+        "INT" => 2,
+        "QUIT" => 3,
+        "ILL" => 4,
+        "ABRT" => 6,
+        "FPE" => 8,
+        "KILL" => 9,
+        "SEGV" => 11,
+        "PIPE" => 13,
+        "ALRM" => 14,
+        "TERM" => 15,
+        _ => 0,
+    }
+}
+
 /// Convert a [`CommandSpec`] to a single shell-safe command string
 /// suitable for remote execution over SSH.
 ///
@@ -246,6 +272,20 @@ pub(crate) fn build_remote_command_string(spec: &CommandSpec) -> uptrakit_comman
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_signal_number_maps_bare_names_and_unknown_to_zero() {
+        let cases = [
+            ("KILL", 9),
+            ("TERM", 15),
+            ("HUP", 1),
+            (r#"Custom("FOO")"#, 0),
+            ("", 0),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(ssh_signal_number(name), expected, "name={name:?}");
+        }
+    }
 
     // ── build_remote_command_string tests ─────────────────────────────
 

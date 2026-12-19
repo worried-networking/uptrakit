@@ -46,6 +46,12 @@ pub enum PluginError {
 
     #[error("plugin internal error: {0}")]
     PluginInternal(String),
+
+    #[error("command killed by signal {0}")]
+    KilledBySignal(i32),
+
+    #[error("command timed out and could not be killed")]
+    TimedOutUnkillable,
 }
 
 impl PluginError {
@@ -62,6 +68,7 @@ impl PluginError {
                 | Self::TimedOut
                 | Self::CaptureFailed(_)
                 | Self::PluginInternal(_)
+                | Self::KilledBySignal(_)
         )
     }
 }

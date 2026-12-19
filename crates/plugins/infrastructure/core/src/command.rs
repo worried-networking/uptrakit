@@ -34,6 +34,17 @@ uptrakit_shared_macros::impl_report_conversion!(
             uptrakit_command::CommandError::UnsupportedShell(s) => PluginError::UnsupportedShell(s),
             uptrakit_command::CommandError::UnsupportedOperation(s) => PluginError::UnsupportedOperation(s),
             uptrakit_command::CommandError::PtyAllocationFailed(io) => PluginError::CommandSpawn(io),
+            uptrakit_command::CommandError::KilledBySignal(signal) => {
+                PluginError::KilledBySignal(signal)
+            }
+            uptrakit_command::CommandError::TimedOutUnkillable => PluginError::TimedOutUnkillable,
+            // CommandError is #[non_exhaustive]: variants added later in
+            // uptrakit-command degrade to a generic internal error here
+            // instead of breaking this cross-crate build.
+            other => {
+                tracing::warn!(error = %other, "unmapped command error variant; reporting it as an internal plugin error");
+                PluginError::PluginInternal(other.to_string())
+            }
         }
     }
 );
@@ -108,6 +119,28 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
+
+    #[test]
+    fn killed_by_signal_maps_with_number() {
+        let converted = rootcause::report!(uptrakit_command::CommandError::KilledBySignal(9))
+            .context_to::<PluginError>();
+        assert!(matches!(
+            converted.current_context(),
+            PluginError::KilledBySignal(9)
+        ));
+    }
+
+    #[test]
+    fn timed_out_unkillable_maps_and_is_not_retryable() {
+        let converted = rootcause::report!(uptrakit_command::CommandError::TimedOutUnkillable)
+            .context_to::<PluginError>();
+        assert!(matches!(
+            converted.current_context(),
+            PluginError::TimedOutUnkillable
+        ));
+        assert!(!converted.current_context().is_retryable());
+        assert!(PluginError::KilledBySignal(9).is_retryable());
+    }
 
     /// Minimal inline executor for unit tests in this module.
     ///

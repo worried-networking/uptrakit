@@ -328,7 +328,7 @@ pub(crate) async fn run_command_exec_impl(
                 "timed-out command survived the kill escalation; abandoning process group"
             );
         }
-        bail!(CommandError::TimedOut);
+        bail!(crate::signals::deadline_error(reaped));
     };
     group_guard.disarm();
     let status = wait_status.map_err(|e| report!(CommandError::CommandWait(e)))?;
@@ -357,7 +357,16 @@ pub(crate) async fn run_command_exec_impl(
         }
     }
 
-    let exit_code = status.code().unwrap_or(-1);
+    let exit_code = match status.code() {
+        Some(code) => code,
+        None => {
+            // On unix, code() is None exactly when a signal terminated the
+            // child. Timed-out children never reach this point — the expiry
+            // arm bails first — so any signal here is foreign. `0` = unknown.
+            use std::os::unix::process::ExitStatusExt;
+            bail!(CommandError::KilledBySignal(status.signal().unwrap_or(0)));
+        }
+    };
     tracing::debug!(exit_code, "command exited");
 
     if !status.success() {
@@ -509,6 +518,24 @@ mod tests {
 
     use super::*;
     use crate::CommandExecutor;
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    #[tokio::test]
+    async fn foreign_signal_death_surfaces_killed_by_signal() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let err = run_command_exec(
+            "sh",
+            &["-c".to_string(), "kill -TERM $$".to_string()],
+            None,
+            &tx,
+        )
+        .await
+        .expect_err("self-signalled child must error");
+        assert!(matches!(
+            err.current_context(),
+            CommandError::KilledBySignal(15)
+        ));
+    }
 
     // -- Shell escape tests --
 

@@ -342,6 +342,18 @@ async fn escalate_with_probe(
     empty
 }
 
+/// Map the result of a deadline kill to its error: the leader was reaped →
+/// `TimedOut`; it survived the kill (or could not be signalled) →
+/// `TimedOutUnkillable`. Shared by the non-interactive expiry arm and the
+/// interactive deadline arm so both report the three outcomes the same way.
+pub(crate) fn deadline_error(reaped: bool) -> crate::CommandError {
+    if reaped {
+        crate::CommandError::TimedOut
+    } else {
+        crate::CommandError::TimedOutUnkillable
+    }
+}
+
 /// Test helper: wait up to 2 s for the process group to be empty, under the
 /// same zombie-aware probe the escalation uses (a raw signal-0 check counts
 /// unreaped zombie members as alive). Used by the `signals.rs` and
@@ -360,6 +372,18 @@ mod tests {
     use super::*;
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
+
+    #[test]
+    fn deadline_error_distinguishes_reaped_from_unkillable() {
+        assert!(matches!(
+            deadline_error(true),
+            crate::CommandError::TimedOut
+        ));
+        assert!(matches!(
+            deadline_error(false),
+            crate::CommandError::TimedOutUnkillable
+        ));
+    }
 
     #[test]
     fn classify_members_table() {

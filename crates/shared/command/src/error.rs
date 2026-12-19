@@ -2,6 +2,7 @@ use rootcause::prelude::*;
 use thiserror::Error;
 
 /// Errors that can occur during command execution.
+#[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum CommandError {
     #[error("command spawn failed: {0}")]
@@ -28,6 +29,19 @@ pub enum CommandError {
     /// PTY allocation failed during interactive command execution.
     #[error("PTY allocation failed: {0}")]
     PtyAllocationFailed(#[source] std::io::Error),
+
+    /// Child terminated by a signal the executor did not send (e.g. OOM-kill,
+    /// external SIGTERM). Carries the raw signal number. `0` means "signal
+    /// unknown": the local path could not read the number, or the SSH signal
+    /// name has no local mapping.
+    #[error("command killed by signal {0}")]
+    KilledBySignal(i32),
+
+    /// The deadline fired and the process group survived the SIGTERM→SIGKILL
+    /// escalation (or could not be signalled at all). The command may still
+    /// be running; callers must not retry while it might hold resources.
+    #[error("command timed out and could not be killed")]
+    TimedOutUnkillable,
 }
 
 /// Result type alias for command operations.

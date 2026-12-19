@@ -336,6 +336,26 @@ fn remote_command_finished(eof_seen: bool, exit_code: Option<u32>) -> bool {
     eof_seen && exit_code.is_some()
 }
 
+/// The SSH `exit-signal` name when the remote command ended by a signal
+/// WITHOUT sending an `exit-status`; `None` otherwise (an exit status wins —
+/// the signal is then informational and stays folded into stderr).
+fn signal_without_status(exit_code: Option<u32>, exit_signal: Option<&str>) -> Option<&str> {
+    if exit_code.is_none() {
+        exit_signal
+    } else {
+        None
+    }
+}
+
+/// Result of [`SshSession::exec_command_streaming_outcome`].
+pub(crate) struct StreamingOutcome {
+    /// Same value [`SshSession::exec_command_streaming`] returns.
+    pub(crate) result: RemoteCommandResult,
+    /// SSH signal name (Debug text of `russh::Sig`, e.g. `KILL`) when the
+    /// remote ended by a signal with no exit status.
+    pub(crate) killed_by_signal: Option<String>,
+}
+
 // ── Session wrapper ──────────────────────────────────────────────────
 
 /// An authenticated SSH session. Wraps the russh [`Handle`] so the
@@ -435,6 +455,21 @@ impl SshSession {
         output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
         timeout: Option<Duration>,
     ) -> Result<RemoteCommandResult> {
+        self.exec_command_streaming_outcome(command, output_tx, timeout)
+            .await
+            .map(|outcome| outcome.result)
+    }
+
+    /// Like [`Self::exec_command_streaming`], but also reports the SSH signal
+    /// name when the remote ended by a signal without an exit status, so the
+    /// `CommandExecutor` layer can surface it as a typed error while the
+    /// other `exec_command` callers keep the folded-stderr behaviour.
+    pub(crate) async fn exec_command_streaming_outcome(
+        &self,
+        command: &str,
+        output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+        timeout: Option<Duration>,
+    ) -> Result<StreamingOutcome> {
         tracing::trace!(hostname = %self.hostname, command = %redact_for_log(command), "executing SSH command");
 
         // Fixed instant: the deadline covers the whole command — including
@@ -520,16 +555,22 @@ impl SshSession {
         stdout_buf.flush();
         stderr_buf.flush();
 
+        let killed_by_signal =
+            signal_without_status(exit_code, exit_signal.as_deref()).map(str::to_owned);
+
         let mut stderr = stderr_buf.into_output();
         if let Some(sig) = exit_signal {
             tracing::warn!(signal = %sig, "remote process terminated by signal");
             stderr.push_str(&format!("\n[remote process terminated by signal {sig}]"));
         }
 
-        Ok(RemoteCommandResult {
-            stdout: stdout_buf.into_output(),
-            stderr,
-            exit_code: exit_code.unwrap_or(u32::MAX),
+        Ok(StreamingOutcome {
+            result: RemoteCommandResult {
+                stdout: stdout_buf.into_output(),
+                stderr,
+                exit_code: exit_code.unwrap_or(u32::MAX),
+            },
+            killed_by_signal,
         })
     }
 
@@ -1420,6 +1461,23 @@ async fn peek_ssh_server_id(hostname: &str, port: u16, timeout: Duration) -> Opt
 mod tests {
     use super::*;
     use russh::client::Handler;
+
+    #[test]
+    fn signal_without_status_requires_missing_exit_status() {
+        let cases = [
+            (None, Some("KILL"), Some("KILL")),
+            (Some(0), Some("KILL"), None),
+            (Some(137), None, None),
+            (None, None, None),
+        ];
+        for (code, signal, expected) in cases {
+            assert_eq!(
+                signal_without_status(code, signal),
+                expected,
+                "code={code:?} signal={signal:?}"
+            );
+        }
+    }
 
     /// The exact shape `pve_setup::prove_token_on_node` builds: the live PVE
     /// token would otherwise be traced verbatim by `exec_command_streaming`.

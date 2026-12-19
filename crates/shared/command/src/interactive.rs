@@ -273,8 +273,8 @@ async fn drive_interactive_session(
                 // unprivileged agent cannot signal), the blocking PTY reader thread
                 // stays parked until the survivor drops the PTY slave — a bounded
                 // one-thread leak per abandoned session.
-                reap_child_bounded(child.wait(), child_pid, KILL_REAP_GRACE).await;
-                return Err(report!(CommandError::TimedOut));
+                let reaped = reap_child_bounded(child.wait(), child_pid, KILL_REAP_GRACE).await;
+                bail!(crate::signals::deadline_error(reaped));
             }
 
             result = chunk_rx.recv() => {
@@ -333,7 +333,16 @@ async fn drive_interactive_session(
         .await
         .map_err(|e| report!(CommandError::CommandWait(e)))?;
 
-    let exit_code = status.code().unwrap_or(-1);
+    let exit_code = match status.code() {
+        Some(code) => code,
+        None => {
+            // On unix, code() is None exactly when a signal terminated the
+            // child. Deadline expiry returns earlier, so the signal is foreign
+            // (or a user-requested one). `0` = unknown.
+            use std::os::unix::process::ExitStatusExt;
+            bail!(CommandError::KilledBySignal(status.signal().unwrap_or(0)));
+        }
+    };
 
     if exit_code != 0 {
         bail!(CommandError::CommandFailed(exit_code));
@@ -459,7 +468,11 @@ mod tests {
             .expect("send should succeed");
 
         let result = handle.completion.await.expect("task should not panic");
-        assert!(result.is_err(), "sleep should fail after SIGINT");
+        let err = result.expect_err("sleep should fail after SIGINT");
+        assert!(
+            matches!(err.current_context(), CommandError::KilledBySignal(2)),
+            "a SIGINT death must surface as KilledBySignal(2), got {err}"
+        );
 
         output_rx.close();
         while output_rx.recv().await.is_some() {}
