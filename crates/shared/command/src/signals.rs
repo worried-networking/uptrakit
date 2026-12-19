@@ -15,9 +15,10 @@ use rustix::process::{Pid, Signal};
 pub const KILL_GRACE: Duration = Duration::from_secs(10);
 
 /// Bound on the post-SIGKILL wait: the leader's reap plus the check that the
-/// group is empty. A group that still has members after this bound (members
-/// owned by another user, unkillable D-state) is abandoned and reported as
-/// such. Also used by the interactive path's bounded reap.
+/// group is empty. At this bound a group with only zombie members is accepted
+/// (counted as killed); any other remaining member (owned by another user,
+/// unkillable D-state) is abandoned and reported. Also used by the interactive
+/// path's bounded reap.
 pub const KILL_REAP_GRACE: Duration = Duration::from_secs(5);
 
 /// Poll interval of the group-empty check.
@@ -136,8 +137,6 @@ fn classify_group_probe(
 /// that procfs hides are not seen.
 fn scan_group(pgid: i32) -> Option<GroupScan> {
     let entries = std::fs::read_dir("/proc").ok()?;
-    let mut seen = false;
-    let mut live = false;
     let members = entries
         .flatten()
         .filter(|entry| {
@@ -147,17 +146,25 @@ fn scan_group(pgid: i32) -> Option<GroupScan> {
                 .is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
         })
         .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
-        .filter_map(|stat| parse_stat_state_and_pgrp(&stat))
-        .filter(|&(_, pgrp)| pgrp == pgid);
-    for (state, _) in members {
+        .filter_map(|stat| parse_stat_state_and_pgrp(&stat));
+    Some(classify_members(members, pgid))
+}
+
+/// Classify the members of group `pgid` from `(state, pgrp)` pairs: none in
+/// the group is `NoMember`, only `Z`/`X` states is `OnlyZombies`, anything
+/// else is `LiveMember`.
+fn classify_members(members: impl IntoIterator<Item = (char, i32)>, pgid: i32) -> GroupScan {
+    let mut seen = false;
+    let mut live = false;
+    for (state, _) in members.into_iter().filter(|&(_, pgrp)| pgrp == pgid) {
         seen = true;
         live |= !matches!(state, 'Z' | 'X');
     }
-    Some(match (seen, live) {
+    match (seen, live) {
         (false, _) => GroupScan::NoMember,
         (true, true) => GroupScan::LiveMember,
         (true, false) => GroupScan::OnlyZombies,
-    })
+    }
 }
 
 /// State and process group from a `/proc/<pid>/stat` line. The command
@@ -353,6 +360,35 @@ mod tests {
     use super::*;
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
+
+    #[test]
+    fn classify_members_table() {
+        let g = 100;
+        let other = 200;
+        let cases = [
+            ("no member", vec![], GroupScan::NoMember),
+            ("zombie", vec![('Z', g)], GroupScan::OnlyZombies),
+            ("dead", vec![('X', g)], GroupScan::OnlyZombies),
+            (
+                "zombie and live",
+                vec![('Z', g), ('S', g)],
+                GroupScan::LiveMember,
+            ),
+            (
+                "live in other group",
+                vec![('S', other)],
+                GroupScan::NoMember,
+            ),
+            (
+                "zombie plus other group's live",
+                vec![('Z', g), ('S', other)],
+                GroupScan::OnlyZombies,
+            ),
+        ];
+        for (name, members, want) in cases {
+            assert_eq!(classify_members(members, g), want, "{name}");
+        }
+    }
 
     fn group_spawn(script: &str) -> tokio::process::Child {
         tokio::process::Command::new("sh")

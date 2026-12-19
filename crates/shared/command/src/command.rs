@@ -865,12 +865,17 @@ mod tests {
 
     /// Kill-path test: real child + real short timeout (documented exception
     /// in docs/development/testing.md — a paused clock auto-advances while
-    /// the runtime waits on real process I/O).
+    /// the runtime waits on real process I/O). The script's TERM trap reaps
+    /// its own `sleep`, so the killed group leaves no orphan zombie that
+    /// would delay the escalation.
     #[tokio::test]
     async fn timeout_expiry_kills_child_and_returns_timed_out() {
         let dir = tempfile::tempdir().expect("tempdir");
         let marker = dir.path().join("marker");
-        let script = format!("sleep 5; touch {}", marker.display());
+        let script = format!(
+            "trap 'kill $! 2>/dev/null; wait; exit 143' TERM; sleep 5 & wait; touch {}",
+            marker.display()
+        );
         let spec =
             crate::CommandSpec::shell(script).with_timeout(std::time::Duration::from_millis(300));
         let started = std::time::Instant::now();
