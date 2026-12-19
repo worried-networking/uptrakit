@@ -64,26 +64,43 @@ fn signal_group(pid: i32, sig: Signal) -> GroupSignal {
     }
 }
 
-/// Liveness of a process group, from a signal-0 probe.
+/// Liveness of a process group, from a signal-0 probe plus a /proc scan.
+///
+/// Diagnostic only: the result feeds the warn log and the timed-out label.
+/// It is not proof that nobody holds the command's pipes, and no reader or
+/// kill action depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupProbe {
     /// ESRCH: no members left.
     Empty,
-    /// Members exist, or the probe could not tell. EPERM counts as present
-    /// and procfs is not asked: a scan cannot see members of another user
-    /// (`hidepid`), so an empty scan must not turn EPERM into an empty group.
-    /// macOS also answers EPERM for a group whose only members are zombies
-    /// not yet reaped; that reads as present too.
+    /// Members exist, or the probe could not tell (EPERM, another errno, no
+    /// procfs, or a signallable member that procfs does not show). Procfs is
+    /// not asked after an error: a scan cannot see members of another user
+    /// (`hidepid`).
     Present,
+    /// Signal-0 succeeded and every member procfs shows is a zombie: not yet
+    /// empty. A reaping init clears them; an init-less container never does.
+    OnlyZombies,
 }
 
-/// Probe the group led by `pid` with signal 0.
+/// What a /proc scan saw of a process group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupScan {
+    /// At least one visible member is not a zombie.
+    LiveMember,
+    /// At least one member is visible and every visible member is a zombie
+    /// (state `Z` or `X`).
+    OnlyZombies,
+    /// No member is visible.
+    NoMember,
+}
+
+/// Probe the group led by `pid` with signal 0, then a /proc scan.
 ///
-/// A successful signal-0 only proves that at least one member is signallable
-/// by the agent. Known limit: a group of agent-owned zombies plus a member
-/// that procfs hides still reads as empty. Accepted trade-off: a group whose
-/// only members are foreign zombies (EPERM) reads as present, so it is
-/// reported as not reaped, the safe direction.
+/// A successful signal-0 proves that at least one member is signallable by
+/// the agent; the scan then tells live members from zombies. A member that
+/// procfs hides (`hidepid`) or a member that left the group is not seen: the
+/// result is diagnostic only and never gates a reader abort.
 fn probe_group(pid: i32) -> GroupProbe {
     if pid <= 0 {
         return GroupProbe::Empty;
@@ -92,37 +109,36 @@ fn probe_group(pid: i32) -> GroupProbe {
         return GroupProbe::Empty;
     };
     classify_group_probe(rustix::process::test_kill_process_group(pid_typed), || {
-        live_member_visible(pid)
+        scan_group(pid)
     })
 }
 
 /// Decide the probe result from the signal-0 result. `scan` runs only after
-/// a successful signal-0: members can all be zombies (killed members whose
-/// leader died are re-parented to PID 1, and a PID 1 that never reaps keeps
-/// them), and where procfs is available only a non-zombie member counts.
+/// a successful signal-0. `Ok` with no visible member is `Present`: a
+/// signallable member that procfs does not show is hidden, not absent.
 fn classify_group_probe(
     signal0: rustix::io::Result<()>,
-    scan: impl FnOnce() -> Option<bool>,
+    scan: impl FnOnce() -> Option<GroupScan>,
 ) -> GroupProbe {
     match signal0 {
         Err(err) if err == rustix::io::Errno::SRCH => GroupProbe::Empty,
         // EPERM or another errno: members exist or the probe cannot tell.
         Err(_) => GroupProbe::Present,
         Ok(()) => match scan() {
-            Some(false) => GroupProbe::Empty,
-            Some(true) | None => GroupProbe::Present,
+            Some(GroupScan::OnlyZombies) => GroupProbe::OnlyZombies,
+            Some(GroupScan::LiveMember | GroupScan::NoMember) | None => GroupProbe::Present,
         },
     }
 }
 
-/// Whether procfs shows a process in group `pgid` that is not a zombie.
-/// `None` when procfs is not available (macOS): the caller then relies on
-/// the signal-0 probe alone. A process that procfs hides (a `hidepid` mount
-/// hides other users' processes) is not seen, so the caller asks only after
-/// a successful signal-0.
-fn live_member_visible(pgid: i32) -> Option<bool> {
+/// Scan procfs for members of group `pgid`. `None` when procfs is not
+/// available (macOS): the caller then relies on signal-0 alone. Processes
+/// that procfs hides are not seen.
+fn scan_group(pgid: i32) -> Option<GroupScan> {
     let entries = std::fs::read_dir("/proc").ok()?;
-    let live = entries
+    let mut seen = false;
+    let mut live = false;
+    let members = entries
         .flatten()
         .filter(|entry| {
             entry
@@ -132,8 +148,16 @@ fn live_member_visible(pgid: i32) -> Option<bool> {
         })
         .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
         .filter_map(|stat| parse_stat_state_and_pgrp(&stat))
-        .any(|(state, pgrp)| pgrp == pgid && !matches!(state, 'Z' | 'X'));
-    Some(live)
+        .filter(|&(_, pgrp)| pgrp == pgid);
+    for (state, _) in members {
+        seen = true;
+        live |= !matches!(state, 'Z' | 'X');
+    }
+    Some(match (seen, live) {
+        (false, _) => GroupScan::NoMember,
+        (true, true) => GroupScan::LiveMember,
+        (true, false) => GroupScan::OnlyZombies,
+    })
 }
 
 /// State and process group from a `/proc/<pid>/stat` line. The command
@@ -147,23 +171,28 @@ fn parse_stat_state_and_pgrp(stat: &str) -> Option<(char, i32)> {
     Some((state, pgrp))
 }
 
-/// Poll `probe` until the group is empty (`true`) or `deadline` passes
-/// (`false`). On Linux a group signal succeeds when it reached at least one
-/// member, so a mixed group (agent-owned members plus root-owned members)
-/// passes the SIGTERM and SIGKILL steps without EPERM while its root members
-/// live on. This check catches them (signal-0 answers EPERM, read as present).
-/// Members killed but not yet reaped (zombies reparented to init) clear
-/// within the poll window.
+/// Poll `probe` until the group is empty or `deadline` passes. `Empty`
+/// returns `true` at once. At the deadline the result is `true` only when the
+/// last probe was `OnlyZombies`, else `false`. A reaping init clears zombies
+/// within the window, and the probe then turns `Empty` (truly empty) or
+/// `Present` (a hidden survivor, EPERM); an init-less container never reaps
+/// them, so zombie-only members count as killed after the full window.
+///
+/// On Linux a group signal succeeds when it reached at least one member, so a
+/// mixed group (agent-owned plus root-owned members) passes the SIGTERM and
+/// SIGKILL steps without EPERM; the probe answering EPERM (`Present`) is what
+/// reveals the root members. The result is diagnostic only.
 async fn wait_group_empty(
     mut probe: impl FnMut() -> GroupProbe,
     deadline: tokio::time::Instant,
 ) -> bool {
     loop {
-        if probe() == GroupProbe::Empty {
+        let last = probe();
+        if last == GroupProbe::Empty {
             return true;
         }
         if tokio::time::Instant::now() >= deadline {
-            return false;
+            return last == GroupProbe::OnlyZombies;
         }
         tokio::time::sleep(GROUP_POLL_INTERVAL).await;
     }
@@ -246,8 +275,10 @@ impl Drop for GroupKillGuard {
 /// (ESRCH on an already-empty group is harmless). Group signals go out while
 /// the `Child` handle is alive, before `kill_on_drop` runs.
 ///
-/// Returns `true` when the leader was reaped and the group is empty. Returns
-/// `false` at once when the SIGTERM hit EPERM, and after the bound when the
+/// Returns `true` when the leader was reaped and the group is empty (or holds
+/// only zombies). The group state is diagnostic only: it feeds the warn log
+/// and the timed-out label, and no reader or kill action depends on it.
+/// Returns `false` at once when the SIGTERM hit EPERM, and after the bound when the
 /// leader or any member survived (a member is owned by another user — the
 /// sudoers `TIMEOUT=` backstop owns it). The caller surfaces `false` as an
 /// unkillable timeout.
@@ -275,6 +306,7 @@ async fn escalate_with_probe(
         // exited but unreaped leader (a zombie). Reap the leader if it has
         // exited, then probe once: an empty group is dead, not unkillable.
         // No wait on this path: a real EPERM still returns at once.
+        // `OnlyZombies` here reads as not reaped at once (the safe direction).
         if matches!(child.try_wait(), Ok(Some(_))) && probe(pid) == GroupProbe::Empty {
             return true;
         }
@@ -352,34 +384,73 @@ mod tests {
         child
     }
 
-    /// A hidden foreign member must not read as an empty group: procfs is
-    /// asked only after a successful signal-0.
+    /// Every row of the classification table. The scan runs only after a
+    /// successful signal-0; `Ok` with no visible member is `Present`.
     #[test]
-    fn group_probe_asks_procfs_only_when_signal_zero_succeeds() {
+    fn group_probe_classification_table() {
         use rustix::io::Errno;
-        for scan in [Some(false), Some(true), None] {
-            assert_eq!(
-                classify_group_probe(Err(Errno::PERM), || scan),
-                GroupProbe::Present
-            );
+        use std::cell::Cell;
+        let called = Cell::new(false);
+        let run = |signal0: rustix::io::Result<()>, scan: Option<GroupScan>| {
+            called.set(false);
+            let probe = classify_group_probe(signal0, || {
+                called.set(true);
+                scan
+            });
+            (probe, called.get())
+        };
+        for scan in [
+            Some(GroupScan::LiveMember),
+            Some(GroupScan::OnlyZombies),
+            Some(GroupScan::NoMember),
+            None,
+        ] {
+            assert_eq!(run(Err(Errno::SRCH), scan), (GroupProbe::Empty, false));
+            assert_eq!(run(Err(Errno::PERM), scan), (GroupProbe::Present, false));
+            assert_eq!(run(Err(Errno::INVAL), scan), (GroupProbe::Present, false));
         }
+        assert_eq!(run(Ok(()), None), (GroupProbe::Present, true));
         assert_eq!(
-            classify_group_probe(Err(Errno::INVAL), || Some(false)),
-            GroupProbe::Present
+            run(Ok(()), Some(GroupScan::LiveMember)),
+            (GroupProbe::Present, true)
         );
         assert_eq!(
-            classify_group_probe(Err(Errno::SRCH), || Some(true)),
-            GroupProbe::Empty
+            run(Ok(()), Some(GroupScan::NoMember)),
+            (GroupProbe::Present, true)
         );
         assert_eq!(
-            classify_group_probe(Ok(()), || Some(false)),
-            GroupProbe::Empty
+            run(Ok(()), Some(GroupScan::OnlyZombies)),
+            (GroupProbe::OnlyZombies, true)
         );
-        assert_eq!(
-            classify_group_probe(Ok(()), || Some(true)),
-            GroupProbe::Present
-        );
-        assert_eq!(classify_group_probe(Ok(()), || None), GroupProbe::Present);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_group_empty_zombie_only_groups_are_not_empty_yet() {
+        let window = Duration::from_secs(1);
+        // (a) zombies, then a hidden survivor (EPERM after init reaped them).
+        let started = tokio::time::Instant::now();
+        let mut first = true;
+        let probe = || {
+            if std::mem::take(&mut first) {
+                GroupProbe::OnlyZombies
+            } else {
+                GroupProbe::Present
+            }
+        };
+        assert!(!wait_group_empty(probe, started + window).await);
+        assert!(started.elapsed() >= window);
+
+        // (b) init-less container: zombies on every poll count as killed.
+        let started = tokio::time::Instant::now();
+        assert!(wait_group_empty(|| GroupProbe::OnlyZombies, started + window).await);
+        assert!(started.elapsed() >= window);
+
+        // (c) init reaps the zombies: empty before the deadline.
+        let started = tokio::time::Instant::now();
+        let mut seq = [GroupProbe::OnlyZombies, GroupProbe::Empty].into_iter();
+        let probe = || seq.next().unwrap_or(GroupProbe::Empty);
+        assert!(wait_group_empty(probe, started + window).await);
+        assert!(started.elapsed() < window);
     }
 
     #[tokio::test(start_paused = true)]

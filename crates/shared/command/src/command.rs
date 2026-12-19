@@ -56,6 +56,12 @@ pub async fn send_output(
 /// deadline, a dropped update task) or an early `bail!`. Disarmed on the
 /// normal completion path by taking `handles` out.
 ///
+/// The policy decides the readers on every abandonment route, including the
+/// command's own deadline: `CloseOnAbandon` aborts them, `DrainOnAbandon`
+/// drains them within its bound. A dead group gives EOF at once, so no output
+/// is lost. The deadline path never aborts readers on the strength of a group
+/// probe.
+///
 /// Known ceiling: a `DrainOnAbandon` child abandoned by external
 /// cancellation is **not killed** — nothing bounds the child itself, only
 /// the drain. When the drain bound expires the readers abort, the pipes
@@ -309,7 +315,10 @@ pub(crate) async fn run_command_exec_impl(
         // group, then escalate (SIGTERM the group, wait KILL_GRACE, SIGKILL
         // the group, bounded reap + group-empty check). This runs before
         // `child` (and its kill_on_drop) drops, so the group signals go out
-        // while the pgid is still anchored by the leader.
+        // while the pgid is still anchored by the leader. The readers are not
+        // touched here: `guard` decides them when it drops at the `bail!`,
+        // exactly as on outer cancellation. The group probe behind `reaped` is
+        // diagnostic only; it cannot prove that nobody holds the pipes.
         group_guard.arm();
         let reaped = crate::signals::terminate_group_with_escalation(&mut child).await;
         group_guard.disarm();
@@ -318,14 +327,6 @@ pub(crate) async fn run_command_exec_impl(
                 program,
                 "timed-out command survived the kill escalation; abandoning process group"
             );
-        }
-        // Group confirmed dead: nothing left to drain, abort both readers.
-        // Survivors: leave the readers to `guard`'s policy on drop —
-        // DrainOnAbandon keeps draining so a surviving mutating process never
-        // takes EPIPE mid-write.
-        if reaped && let Some((stdout_handle, stderr_handle)) = guard.handles.take() {
-            stdout_handle.abort();
-            stderr_handle.abort();
         }
         bail!(CommandError::TimedOut);
     };
@@ -1046,35 +1047,57 @@ mod tests {
         );
     }
 
-    /// Real process + real time: documented kill-path exception (testing.md).
-    /// Once a timed-out command's group is confirmed dead, both readers are
-    /// aborted: a writer that left the group but still holds the stdout (or
-    /// stderr) pipe takes EPIPE on its next write instead of being drained.
-    #[tokio::test]
-    async fn confirmed_dead_group_aborts_both_readers() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let out_marker = dir.path().join("out-marker");
-        let err_marker = dir.path().join("err-marker");
-        let writer = |stream: &str, marker: &std::path::Path| {
+    /// Script for the escaped-writer tests: two perl writers leave the group,
+    /// ignore TERM and PIPE, write one line to stdout / stderr about 3 s after
+    /// spawn, and record a positive outcome marker (`<name>-ok` when the write
+    /// succeeded, `<name>-fail` when it took EPIPE). The leader is `exec sleep`
+    /// so no zombie member delays the escalation.
+    fn escaped_writers_script(dir: &std::path::Path) -> String {
+        let writer = |stream: &str, name: &str| {
+            let ok = dir.join(format!("{name}-ok"));
+            let fail = dir.join(format!("{name}-fail"));
             format!(
-                "perl -e 'setpgrp(0,0); $|=1; select(undef,undef,undef,1.5); print {stream} \"late\\n\" or exit 3; \
-                 open F, \">\", \"{}\"; close F' &",
-                marker.display()
+                "perl -e '$SIG{{TERM}}=\"IGNORE\"; $SIG{{PIPE}}=\"IGNORE\"; setpgrp(0,0); $|=1; \
+                 select(undef,undef,undef,3.0); \
+                 $m = (print {stream} \"late\\n\") ? \"{ok}\" : \"{fail}\"; \
+                 open F, \">\", $m; close F' &",
+                ok = ok.display(),
+                fail = fail.display()
             )
         };
-        let script = format!(
-            "{} {} sleep 30",
-            writer("STDOUT", &out_marker),
-            writer("STDERR", &err_marker)
-        );
+        format!(
+            "{} {} exec sleep 30",
+            writer("STDOUT", "out"),
+            writer("STDERR", "err")
+        )
+    }
+
+    /// Wait up to 5 s for either outcome marker of `name` and return whether
+    /// it was the "write succeeded" one. `None` when neither appeared.
+    async fn escaped_write_outcome(dir: &std::path::Path, name: &str) -> Option<bool> {
+        let ok = dir.join(format!("{name}-ok"));
+        let fail = dir.join(format!("{name}-fail"));
+        for _ in 0..100 {
+            if ok.exists() {
+                return Some(true);
+            }
+            if fail.exists() {
+                return Some(false);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        None
+    }
+
+    async fn run_escaped_writers(dir: &std::path::Path, policy: AbandonmentPolicy) {
         let err = run_command_exec_impl(
             "sh",
-            &["-c".to_string(), script],
+            &["-c".to_string(), escaped_writers_script(dir)],
             None,
             &[],
             None,
-            std::time::Duration::from_secs(1),
-            AbandonmentPolicy::DrainOnAbandon,
+            std::time::Duration::from_secs(2),
+            policy,
         )
         .await
         .expect_err("the deadline must fire");
@@ -1082,18 +1105,39 @@ mod tests {
             err.current_context(),
             crate::CommandError::TimedOut
         ));
-        // The writers write at 1.5 s: after the abort (right at the 1 s
-        // deadline) but inside the 1 s passive drain window a survivor policy
-        // would keep open. Wait past the write (they exit by themselves).
-        tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
-        assert!(
-            !out_marker.exists(),
-            "stdout reader was not aborted: the escaped writer's write succeeded"
-        );
-        assert!(
-            !err_marker.exists(),
-            "stderr reader was not aborted: the escaped writer's write succeeded"
-        );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// A `DrainOnAbandon` command that hits its own deadline never has its
+    /// readers aborted: a writer that left the group still holds the pipes and
+    /// its write, inside the drain window, succeeds.
+    #[tokio::test]
+    async fn drain_on_abandon_deadline_never_aborts_readers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        run_escaped_writers(dir.path(), AbandonmentPolicy::DrainOnAbandon).await;
+        for name in ["out", "err"] {
+            assert_eq!(
+                escaped_write_outcome(dir.path(), name).await,
+                Some(true),
+                "{name}: the escaped writer's write must succeed under DrainOnAbandon"
+            );
+        }
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The `CloseOnAbandon` twin: the guard aborts the readers at the
+    /// deadline, so the escaped writer's write takes EPIPE.
+    #[tokio::test]
+    async fn close_on_abandon_deadline_aborts_readers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        run_escaped_writers(dir.path(), AbandonmentPolicy::CloseOnAbandon).await;
+        for name in ["out", "err"] {
+            assert_eq!(
+                escaped_write_outcome(dir.path(), name).await,
+                Some(false),
+                "{name}: the escaped writer's write must fail under CloseOnAbandon"
+            );
+        }
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).
