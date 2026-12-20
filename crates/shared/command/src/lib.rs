@@ -19,7 +19,8 @@ pub use error::{CommandError, Result};
 pub use executor::InteractiveHandle;
 pub use executor::{
     CommandExecutor, CommandMode, CommandOutput, CommandSpec, LocalCommandExecutor,
-    NoopCommandExecutor, StdioTunnel, build_remote_command_string,
+    NoopCommandExecutor, RemoteTimeoutWrapper, StdioTunnel, build_remote_command_string,
+    build_remote_command_string_wrapped,
 };
 pub use remote_executor::{LocalRemoteExecutor, RemoteCommandResult, RemoteExecutor};
 pub use signals::{KILL_GRACE, KILL_REAP_GRACE, kill_process_group};

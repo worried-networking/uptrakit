@@ -115,6 +115,42 @@ pub trait CommandExecutor: Send + Sync {
     }
 }
 
+/// Remote `timeout(1)` wrapper parameters for
+/// [`build_remote_command_string_wrapped`].
+///
+/// `timeout_path` is the absolute path pinned by the per-session behavioural
+/// probe in the SSH agent — never a bare `timeout`, so PATH games on the
+/// remote cannot swap the binary between probe and use.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteTimeoutWrapper {
+    /// Absolute path to the probed `timeout` binary.
+    pub timeout_path: String,
+    /// Budget handed to `timeout` as its duration argument.
+    pub budget: std::time::Duration,
+}
+
+impl RemoteTimeoutWrapper {
+    /// A wrapper for the probed `timeout` at `timeout_path` with `budget`.
+    #[must_use]
+    pub fn new(timeout_path: String, budget: std::time::Duration) -> Self {
+        Self {
+            timeout_path,
+            budget,
+        }
+    }
+}
+
+/// Whole seconds for `timeout`'s duration argument: rounded up, minimum 1.
+/// GNU `timeout` treats `0` as "no timeout", so `0` is never rendered.
+fn wrapper_budget_secs(budget: std::time::Duration) -> u64 {
+    // saturating_add: Duration::MAX must not overflow (panic = "abort").
+    budget
+        .as_secs()
+        .saturating_add(u64::from(budget.subsec_nanos() > 0))
+        .max(1)
+}
+
 /// Convert a [`CommandSpec`] to a single shell-safe command string
 /// suitable for remote execution.
 ///
@@ -125,11 +161,35 @@ pub trait CommandExecutor: Send + Sync {
 /// Returns [`CommandError::UnsupportedShell`] if the shell variant is
 /// not recognized.
 pub fn build_remote_command_string(spec: &CommandSpec) -> crate::Result<String> {
+    build_remote_command_string_wrapped(spec, None)
+}
+
+/// Like [`build_remote_command_string`], optionally prefixing the program
+/// with a remote-side deadline: `timeout -k <KILL_GRACE> <budget>` slots
+/// between the env assignments and the program, keeping `cd` outside.
+///
+/// Caller contract: never pass a wrapper for privileged/sudo commands —
+/// sudoers `TIMEOUT=` (not this wrapper) bounds the root side, and wrapping
+/// `sudo` would only kill the unprivileged sudo front-end.
+///
+/// # Errors
+/// The same errors as [`build_remote_command_string`]: a spec that cannot
+/// be rendered as a remote shell command string.
+pub fn build_remote_command_string_wrapped(
+    spec: &CommandSpec,
+    wrapper: Option<&RemoteTimeoutWrapper>,
+) -> crate::Result<String> {
     let (program, args) = spec.resolve()?;
 
-    let mut parts = Vec::with_capacity(spec.envs.len() + 1 + args.len());
+    let mut parts = Vec::with_capacity(spec.envs.len() + 5 + args.len());
     for (name, value) in &spec.envs {
         parts.push(format!("{name}={}", crate::shell_escape(value)));
+    }
+    if let Some(w) = wrapper {
+        parts.push(crate::shell_escape(&w.timeout_path));
+        parts.push("-k".to_string());
+        parts.push(crate::signals::KILL_GRACE.as_secs().to_string());
+        parts.push(wrapper_budget_secs(w.budget).to_string());
     }
     parts.push(crate::shell_escape(&program));
     for arg in &args {
@@ -244,6 +304,100 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use uptrakit_shared_types::HookShell;
+
+    // ── remote timeout wrapper goldens ─────────────────────────────────
+
+    fn wrapper() -> RemoteTimeoutWrapper {
+        RemoteTimeoutWrapper {
+            timeout_path: "/usr/bin/timeout".to_string(),
+            budget: Duration::from_secs(600),
+        }
+    }
+
+    #[test]
+    fn wrapped_plain_command_golden() {
+        let spec = CommandSpec::exec("echo", vec!["hello world".to_string()]);
+        let cmd = build_remote_command_string_wrapped(&spec, Some(&wrapper()))
+            .expect("exec mode always succeeds");
+        assert_eq!(
+            cmd,
+            format!(
+                "'/usr/bin/timeout' -k {} 600 'echo' 'hello world'",
+                crate::signals::KILL_GRACE.as_secs()
+            )
+        );
+    }
+
+    #[test]
+    fn wrapped_env_command_places_wrapper_after_envs() {
+        let spec =
+            CommandSpec::exec("printenv", vec!["FOO".to_string()]).with_env("FOO", "bar baz");
+        let cmd = build_remote_command_string_wrapped(&spec, Some(&wrapper()))
+            .expect("exec mode always succeeds");
+        assert_eq!(
+            cmd,
+            format!(
+                "FOO='bar baz' '/usr/bin/timeout' -k {} 600 'printenv' 'FOO'",
+                crate::signals::KILL_GRACE.as_secs()
+            )
+        );
+    }
+
+    #[test]
+    fn wrapped_cwd_command_keeps_cd_prefix_outside_wrapper() {
+        let mut spec = CommandSpec::exec("ls", Vec::<String>::new());
+        spec.working_dir = Some("/opt/app data".to_string());
+        let cmd = build_remote_command_string_wrapped(&spec, Some(&wrapper()))
+            .expect("exec mode always succeeds");
+        assert_eq!(
+            cmd,
+            format!(
+                "cd '/opt/app data' && '/usr/bin/timeout' -k {} 600 'ls'",
+                crate::signals::KILL_GRACE.as_secs()
+            )
+        );
+    }
+
+    #[test]
+    fn wrapped_budget_rounds_up_and_never_renders_zero() {
+        let spec = CommandSpec::exec("ls", Vec::<String>::new());
+        for (budget_ms, rendered) in [(1500_u64, "2"), (300, "1"), (0, "1"), (600_000, "600")] {
+            let w = RemoteTimeoutWrapper {
+                timeout_path: "/usr/bin/timeout".to_string(),
+                budget: Duration::from_millis(budget_ms),
+            };
+            let cmd = build_remote_command_string_wrapped(&spec, Some(&w)).expect("exec mode");
+            assert_eq!(
+                cmd,
+                format!(
+                    "'/usr/bin/timeout' -k {} {rendered} 'ls'",
+                    crate::signals::KILL_GRACE.as_secs()
+                ),
+                "budget {budget_ms} ms"
+            );
+        }
+        // Duration::MAX must saturate, not overflow.
+        let w = RemoteTimeoutWrapper {
+            timeout_path: "/usr/bin/timeout".to_string(),
+            budget: Duration::MAX,
+        };
+        let cmd = build_remote_command_string_wrapped(&spec, Some(&w)).expect("exec mode");
+        assert!(cmd.ends_with(&format!(" {} 'ls'", u64::MAX)));
+    }
+
+    #[test]
+    fn unwrapped_matches_legacy_builder() {
+        let mut spec = CommandSpec::exec("ls", vec!["-la".to_string()]).with_env("A", "b c");
+        spec.working_dir = Some("/tmp".to_string());
+        assert_eq!(
+            build_remote_command_string_wrapped(&spec, None).expect("exec mode"),
+            build_remote_command_string(&spec).expect("exec mode"),
+        );
+        assert_eq!(
+            build_remote_command_string(&spec).expect("exec mode"),
+            "cd '/tmp' && A='b c' 'ls' '-la'"
+        );
+    }
 
     // ── CommandSpec constructor tests ──────────────────────────────────
 

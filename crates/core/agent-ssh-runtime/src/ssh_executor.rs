@@ -112,10 +112,22 @@ impl PosixSshCommandExecutor {
         output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
         log_failures: bool,
     ) -> uptrakit_command::Result<CommandOutput> {
-        let remote_cmd = build_remote_command_string(spec)?;
-        tracing::debug!(cmd_len = remote_cmd.len(), "executing remote SSH command");
-
         let resolved = spec.timeout.unwrap_or(DEFAULT_COMMAND_TIMEOUT);
+        let wrapper = if wrapper_eligible(spec) {
+            self.inner
+                .session
+                .timeout_wrapper_path()
+                .await
+                .map(|timeout_path| {
+                    uptrakit_command::RemoteTimeoutWrapper::new(timeout_path, resolved)
+                })
+        } else {
+            None
+        };
+        let wrapper_applied = wrapper.is_some();
+        let remote_cmd =
+            uptrakit_command::build_remote_command_string_wrapped(spec, wrapper.as_ref())?;
+        tracing::debug!(cmd_len = remote_cmd.len(), "executing remote SSH command");
 
         let fut = self.inner.session.exec_command_streaming_outcome(
             &remote_cmd,
@@ -124,9 +136,9 @@ impl PosixSshCommandExecutor {
         );
 
         let result = match fut.await {
-            Ok(outcome) => outcome_into_result(outcome)?,
+            Ok(outcome) => outcome_into_result(outcome, wrapper_applied)?,
             Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
-                return Err(report!(CommandError::TimedOut));
+                return Err(report!(local_deadline_error(wrapper_applied)));
             }
             Err(e) => {
                 return Err(report!(CommandError::CommandSpawn(std::io::Error::other(
@@ -180,6 +192,7 @@ impl CommandExecutor for PosixSshCommandExecutor {
         spec: &CommandSpec,
         output_tx: &mpsc::Sender<UpdateOutputLine>,
     ) -> uptrakit_command::Result<uptrakit_command::executor::InteractiveHandle> {
+        // Not wrapped in timeout(1): drive_interactive_ssh_session owns the interactive deadline, and the PTY session gets SIGHUP when the channel closes.
         let remote_cmd = build_remote_command_string(spec)?;
         tracing::debug!(
             cmd_len = remote_cmd.len(),
@@ -236,11 +249,70 @@ fn log_failed_command_output(exit_code: i32, stderr: &str, stdout: &str) {
     }
 }
 
-/// A signal death with no exit status becomes `KilledBySignal`; anything else
-/// passes its result through.
-fn outcome_into_result(outcome: StreamingOutcome) -> uptrakit_command::Result<RemoteCommandResult> {
+/// Whether this spec may carry the remote `timeout(1)` wrapper. Privileged
+/// specs never do — also when the executor runs as root and no `sudo`
+/// rewrite happens: the sudoers `TIMEOUT=` backstop bounds the root side.
+/// `sudo` front-ends (specs that `apply_sudo` already rewrote to
+/// `privileged: false`, program `sudo`) are excluded too: wrapping `sudo`
+/// would kill the front-end and leave the root child running.
+fn wrapper_eligible(spec: &CommandSpec) -> bool {
+    if spec.privileged {
+        return false;
+    }
+    !matches!(spec.resolve(), Ok((program, _)) if program == "sudo")
+}
+
+/// GNU `timeout` reports 124 (deadline, TERM delivered) or 137 (128+9: the
+/// `-k` escalation SIGKILLed). Trust these as deadline markers only when this
+/// execution carried the wrapper — a program's own 124 must keep surfacing
+/// as `CommandFailed(124)`.
+fn wrapper_deadline_exit(wrapper_applied: bool, exit_code: u32) -> bool {
+    wrapper_applied && matches!(exit_code, 124 | 137)
+}
+
+/// Whether a remote signal death is the wrapper's own deadline kill. GNU
+/// `timeout -k` SIGKILLs its whole process group, itself included, so when
+/// the remote shell exec'd the wrapper the session ends with exit-signal
+/// `KILL` and no exit status. A foreign SIGKILL of a wrapped command (for
+/// example the OOM killer) also lands here; both outcomes are retryable.
+fn wrapper_deadline_signal(wrapper_applied: bool, signal_name: &str) -> bool {
+    wrapper_applied && signal_name == "KILL"
+}
+
+/// Error for a command whose LOCAL SSH deadline fired. The local timer
+/// starts before the remote one and uses the same budget, so it normally
+/// fires first. With the wrapper, the remote process ends at its own
+/// deadline moments later: `TimedOut`. Without it (privileged or `sudo`
+/// specs, hosts that failed the probe), the remote process keeps running
+/// after the channel closes — a non-PTY session gets no SIGHUP — so the
+/// process is abandoned: `TimedOutUnkillable`, which is not retryable (a
+/// retry would stack a second run on the first, for example on a package
+/// manager lock).
+fn local_deadline_error(wrapper_applied: bool) -> CommandError {
+    if wrapper_applied {
+        CommandError::TimedOut
+    } else {
+        CommandError::TimedOutUnkillable
+    }
+}
+
+/// Maps a finished remote execution to its result. A signal death with no
+/// exit status becomes `TimedOut` (the wrapper's own kill) or
+/// `KilledBySignal`; a wrapper deadline exit code becomes `TimedOut`;
+/// anything else passes through. Runs before failed-output logging so a
+/// deadline is not logged as a command failure.
+fn outcome_into_result(
+    outcome: StreamingOutcome,
+    wrapper_applied: bool,
+) -> uptrakit_command::Result<RemoteCommandResult> {
     if let Some(name) = outcome.killed_by_signal.as_deref() {
+        if wrapper_deadline_signal(wrapper_applied, name) {
+            bail!(CommandError::TimedOut);
+        }
         bail!(CommandError::KilledBySignal(ssh_signal_number(name)));
+    }
+    if wrapper_deadline_exit(wrapper_applied, outcome.result.exit_code) {
+        bail!(CommandError::TimedOut);
     }
     Ok(outcome.result)
 }
@@ -269,6 +341,7 @@ fn ssh_signal_number(name: &str) -> i32 {
 /// suitable for remote execution over SSH.
 ///
 /// Delegates to [`uptrakit_command::build_remote_command_string`].
+#[cfg(any(test, feature = "interactive"))]
 pub(crate) fn build_remote_command_string(spec: &CommandSpec) -> uptrakit_command::Result<String> {
     uptrakit_command::build_remote_command_string(spec)
 }
@@ -276,6 +349,81 @@ pub(crate) fn build_remote_command_string(spec: &CommandSpec) -> uptrakit_comman
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn outcome(exit_code: u32, signal: Option<&str>) -> StreamingOutcome {
+        StreamingOutcome {
+            result: RemoteCommandResult {
+                stdout: String::new(),
+                stderr: String::new(),
+                exit_code,
+            },
+            killed_by_signal: signal.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn outcome_maps_wrapper_deadline_exit_and_signal_only_when_wrapped() {
+        for code in [124, 137] {
+            let err = outcome_into_result(outcome(code, None), true).expect_err("deadline");
+            assert!(
+                matches!(err.current_context(), CommandError::TimedOut),
+                "{code}"
+            );
+            let ok = outcome_into_result(outcome(code, None), false).expect("unwrapped passes");
+            assert_eq!(ok.exit_code, code);
+        }
+        let err = outcome_into_result(outcome(u32::MAX, Some("KILL")), true).expect_err("kill");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        let err = outcome_into_result(outcome(u32::MAX, Some("KILL")), false).expect_err("kill");
+        assert!(matches!(
+            err.current_context(),
+            CommandError::KilledBySignal(9)
+        ));
+        let err = outcome_into_result(outcome(u32::MAX, Some("TERM")), true).expect_err("term");
+        assert!(matches!(
+            err.current_context(),
+            CommandError::KilledBySignal(15)
+        ));
+        let ok = outcome_into_result(outcome(1, None), true).expect("plain failure passes");
+        assert_eq!(ok.exit_code, 1);
+    }
+
+    #[test]
+    fn wrapper_eligible_refuses_privileged_and_sudo_specs() {
+        let plain = CommandSpec::exec("ls", Vec::<String>::new());
+        assert!(wrapper_eligible(&plain));
+        assert!(!wrapper_eligible(&plain.clone().privileged()));
+        let sudo = CommandSpec::exec(
+            "sudo",
+            vec!["-n".to_string(), "--".to_string(), "apt-get".to_string()],
+        );
+        assert!(!wrapper_eligible(&sudo));
+    }
+
+    #[test]
+    fn wrapper_deadline_exit_only_when_wrapper_applied() {
+        assert!(wrapper_deadline_exit(true, 124));
+        assert!(wrapper_deadline_exit(true, 137));
+        assert!(!wrapper_deadline_exit(false, 124));
+        assert!(!wrapper_deadline_exit(true, 1));
+        assert!(!wrapper_deadline_exit(true, 143));
+    }
+
+    #[test]
+    fn wrapper_deadline_signal_only_for_kill_when_wrapped() {
+        assert!(wrapper_deadline_signal(true, "KILL"));
+        assert!(!wrapper_deadline_signal(false, "KILL"));
+        assert!(!wrapper_deadline_signal(true, "TERM"));
+    }
+
+    #[test]
+    fn local_deadline_error_is_unkillable_without_wrapper() {
+        assert!(matches!(local_deadline_error(true), CommandError::TimedOut));
+        assert!(matches!(
+            local_deadline_error(false),
+            CommandError::TimedOutUnkillable
+        ));
+    }
 
     #[test]
     fn ssh_signal_number_maps_bare_names_and_unknown_to_zero() {
@@ -311,7 +459,7 @@ mod tests {
             },
             killed_by_signal: Some("KILL".to_owned()),
         };
-        let err = outcome_into_result(outcome).expect_err("signal death is an error");
+        let err = outcome_into_result(outcome, false).expect_err("signal death is an error");
         assert!(
             matches!(err.current_context(), CommandError::KilledBySignal(9)),
             "got {err}"
@@ -328,7 +476,7 @@ mod tests {
             },
             killed_by_signal: None,
         };
-        let result = outcome_into_result(outcome).expect("no signal is Ok");
+        let result = outcome_into_result(outcome, false).expect("no signal is Ok");
         assert_eq!(result.exit_code, 3);
         assert_eq!(result.stdout, "out");
         assert_eq!(result.stderr, "err");

@@ -336,6 +336,21 @@ fn remote_command_finished(eof_seen: bool, exit_code: Option<u32>) -> bool {
     eof_seen && exit_code.is_some()
 }
 
+/// Behavioural verdict of the remote `timeout(1)` probe: `timeout -k 1 1 true`
+/// must exit 0 (BusyBox < 1.30 and toybox reject `-k`) AND an expired
+/// `timeout -k 1 0.2 sleep 5` must exit 124 — BusyBox >= 1.30 passes the first
+/// check but reports expiry as 143, which the 124/137 mapping would misreport
+/// as `CommandFailed(143)`.
+fn timeout_probe_passes(noop_exit: u32, expiry_exit: u32) -> bool {
+    noop_exit == 0 && expiry_exit == 124
+}
+
+/// Deadline for each of the three `timeout(1)` probe commands. The probe
+/// runs before the first real command of a session, so a hung probe must
+/// not consume that command's budget. A probe that times out disables the
+/// wrapper for the session.
+const TIMEOUT_PROBE_STEP_BUDGET: Duration = Duration::from_secs(10);
+
 /// The SSH `exit-signal` name when the remote command ended by a signal
 /// WITHOUT sending an `exit-status`; `None` otherwise (an exit status wins —
 /// the signal is then informational and stays folded into stderr).
@@ -392,6 +407,11 @@ pub(crate) struct SshSession {
     /// (the portion after `SSH-2.0-` / `SSH-1.99-`). `None` when the pre-connect
     /// banner peek failed. Used for OS feature detection — never for security.
     server_software: Option<String>,
+    /// Lazily-probed remote `timeout(1)` verdict: `Some(path)` when the
+    /// remote has a wrapper-compatible binary, `None` when it has not.
+    /// Cached for the session's lifetime; pool IDLE_TTL expiry re-probes
+    /// naturally on reconnect.
+    timeout_probe: tokio::sync::OnceCell<Option<String>>,
 }
 
 impl SshSession {
@@ -455,6 +475,48 @@ impl SshSession {
     pub(crate) async fn exec_command(&self, command: &str) -> Result<RemoteCommandResult> {
         self.exec_command_with_timeout(command, Some(DEFAULT_COMMAND_TIMEOUT))
             .await
+    }
+
+    /// Absolute path of the remote `timeout` binary when the wrapper is
+    /// usable on this session; `None` disables the wrapper (the in-loop
+    /// deadline still bounds every command). Probes at most once per session.
+    pub(crate) async fn timeout_wrapper_path(&self) -> Option<String> {
+        self.timeout_probe
+            .get_or_init(|| async {
+                let path = match self
+                    .exec_command_with_timeout(
+                        "command -v timeout",
+                        Some(TIMEOUT_PROBE_STEP_BUDGET),
+                    )
+                    .await
+                {
+                    Ok(res) if res.exit_code == 0 => res.stdout.trim().to_string(),
+                    _ => return None,
+                };
+                // Remote-reported: accept only one absolute path with no
+                // control characters (shell_escape below still quotes it).
+                if !path.starts_with('/') || path.chars().any(char::is_control) {
+                    return None;
+                }
+                let escaped = uptrakit_command::shell_escape(&path);
+                let noop = self
+                    .exec_command_with_timeout(
+                        &format!("{escaped} -k 1 1 true"),
+                        Some(TIMEOUT_PROBE_STEP_BUDGET),
+                    )
+                    .await
+                    .ok()?;
+                let expiry = self
+                    .exec_command_with_timeout(
+                        &format!("{escaped} -k 1 0.2 sleep 5"),
+                        Some(TIMEOUT_PROBE_STEP_BUDGET),
+                    )
+                    .await
+                    .ok()?;
+                timeout_probe_passes(noop.exit_code, expiry.exit_code).then_some(path)
+            })
+            .await
+            .clone()
     }
 
     /// Execute a command with an explicit deadline (`None` = unbounded; only
@@ -1169,6 +1231,7 @@ pub(crate) async fn connect_and_authenticate(
             handle,
             hostname: config.hostname.clone(),
             server_software,
+            timeout_probe: tokio::sync::OnceCell::new(),
         },
         fp,
     ))
@@ -1858,6 +1921,14 @@ mod tests {
         buf.flush();
         let output = buf.into_output();
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn timeout_probe_passes_only_for_gnu_semantics() {
+        assert!(timeout_probe_passes(0, 124));
+        assert!(!timeout_probe_passes(0, 143));
+        assert!(!timeout_probe_passes(127, 127));
+        assert!(!timeout_probe_passes(1, 124));
     }
 
     #[test]
