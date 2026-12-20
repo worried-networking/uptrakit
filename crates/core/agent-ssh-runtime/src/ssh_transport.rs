@@ -347,6 +347,31 @@ fn signal_without_status(exit_code: Option<u32>, exit_signal: Option<&str>) -> O
     }
 }
 
+/// Build the streaming outcome once the channel loop ended: classify a
+/// signal death, fold any signal note into stderr, and default a missing exit
+/// status to `u32::MAX`.
+fn finish_streaming(
+    stdout: String,
+    mut stderr: String,
+    exit_code: Option<u32>,
+    exit_signal: Option<String>,
+) -> StreamingOutcome {
+    let killed_by_signal =
+        signal_without_status(exit_code, exit_signal.as_deref()).map(str::to_owned);
+    if let Some(sig) = exit_signal {
+        tracing::warn!(signal = %sig, "remote process terminated by signal");
+        stderr.push_str(&format!("\n[remote process terminated by signal {sig}]"));
+    }
+    StreamingOutcome {
+        result: RemoteCommandResult {
+            stdout,
+            stderr,
+            exit_code: exit_code.unwrap_or(u32::MAX),
+        },
+        killed_by_signal,
+    }
+}
+
 /// Result of [`SshSession::exec_command_streaming_outcome`].
 pub(crate) struct StreamingOutcome {
     /// Same value [`SshSession::exec_command_streaming`] returns.
@@ -555,23 +580,12 @@ impl SshSession {
         stdout_buf.flush();
         stderr_buf.flush();
 
-        let killed_by_signal =
-            signal_without_status(exit_code, exit_signal.as_deref()).map(str::to_owned);
-
-        let mut stderr = stderr_buf.into_output();
-        if let Some(sig) = exit_signal {
-            tracing::warn!(signal = %sig, "remote process terminated by signal");
-            stderr.push_str(&format!("\n[remote process terminated by signal {sig}]"));
-        }
-
-        Ok(StreamingOutcome {
-            result: RemoteCommandResult {
-                stdout: stdout_buf.into_output(),
-                stderr,
-                exit_code: exit_code.unwrap_or(u32::MAX),
-            },
-            killed_by_signal,
-        })
+        Ok(finish_streaming(
+            stdout_buf.into_output(),
+            stderr_buf.into_output(),
+            exit_code,
+            exit_signal,
+        ))
     }
 
     /// Execute a command interactively with a PTY on the remote host.
@@ -1461,6 +1475,44 @@ async fn peek_ssh_server_id(hostname: &str, port: u16, timeout: Duration) -> Opt
 mod tests {
     use super::*;
     use russh::client::Handler;
+
+    #[test]
+    fn finish_streaming_table() {
+        // (exit code, signal, expected killed_by_signal, expected exit code, stderr)
+        let cases = [
+            (
+                None,
+                Some("KILL"),
+                Some("KILL"),
+                u32::MAX,
+                "err\n[remote process terminated by signal KILL]",
+            ),
+            (
+                Some(0),
+                Some("TERM"),
+                None,
+                0,
+                "err\n[remote process terminated by signal TERM]",
+            ),
+            (Some(3), None, None, 3, "err"),
+        ];
+        for (code, signal, killed, want_code, want_stderr) in cases {
+            let out = finish_streaming(
+                "out".to_owned(),
+                "err".to_owned(),
+                code,
+                signal.map(str::to_owned),
+            );
+            assert_eq!(
+                out.killed_by_signal.as_deref(),
+                killed,
+                "code={code:?} signal={signal:?}"
+            );
+            assert_eq!(out.result.exit_code, want_code, "code={code:?}");
+            assert_eq!(out.result.stderr, want_stderr, "code={code:?}");
+            assert_eq!(out.result.stdout, "out", "code={code:?}");
+        }
+    }
 
     #[test]
     fn signal_without_status_requires_missing_exit_status() {

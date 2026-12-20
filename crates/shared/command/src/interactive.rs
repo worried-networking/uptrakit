@@ -273,7 +273,9 @@ async fn drive_interactive_session(
                 // unprivileged agent cannot signal), the blocking PTY reader thread
                 // stays parked until the survivor drops the PTY slave — a bounded
                 // one-thread leak per abandoned session.
-                let reaped = reap_child_bounded(child.wait(), child_pid, KILL_REAP_GRACE).await;
+                let reap_deadline = tokio::time::Instant::now() + KILL_REAP_GRACE;
+                let reaped = reap_child_bounded(child.wait(), child_pid, KILL_REAP_GRACE).await
+                    && crate::signals::group_empty_by(child_pid, reap_deadline).await;
                 bail!(crate::signals::deadline_error(reaped));
             }
 
@@ -472,6 +474,40 @@ mod tests {
         assert!(
             matches!(err.current_context(), CommandError::KilledBySignal(2)),
             "a SIGINT death must surface as KilledBySignal(2), got {err}"
+        );
+
+        output_rx.close();
+        while output_rx.recv().await.is_some() {}
+    }
+
+    /// Real PTY + real process + real time: documented kill-path exception
+    /// (testing.md); no Tokio time API is driven, so no `start_paused`.
+    /// A killable child on deadline surfaces `TimedOut`, not unkillable.
+    #[tokio::test]
+    async fn interactive_deadline_kills_group_and_reports_timed_out() {
+        let spec =
+            CommandSpec::shell("sleep 300").with_timeout(std::time::Duration::from_millis(300));
+        let (output_tx, mut output_rx) = mpsc::channel(100);
+
+        let started = std::time::Instant::now();
+        let handle = match run_command_interactive(&spec, &output_tx).await {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!(error = %e, "skipping: PTY unavailable");
+                return;
+            }
+        };
+
+        let result = handle.completion.await.expect("task should not panic");
+        let err = result.expect_err("sleep should be killed at the deadline");
+        assert!(
+            matches!(err.current_context(), CommandError::TimedOut),
+            "a killable child at the deadline must surface TimedOut, got {err}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "the deadline arm must finish promptly, took {:?}",
+            started.elapsed()
         );
 
         output_rx.close();

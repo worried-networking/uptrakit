@@ -519,7 +519,8 @@ mod tests {
     use super::*;
     use crate::CommandExecutor;
 
-    /// Real process + real time: documented kill-path exception (testing.md).
+    /// Real process (documented kill-path exception in testing.md); no Tokio
+    /// time API, so no `start_paused`.
     #[tokio::test]
     async fn foreign_signal_death_surfaces_killed_by_signal() {
         let (tx, _rx) = tokio::sync::mpsc::channel(16);

@@ -23,7 +23,7 @@ use uptrakit_command::{
 
 use crate::error::Error;
 use crate::ssh_stdio_tunnel::SshStdioTunnel;
-use crate::ssh_transport::{SshExecError, SshSession};
+use crate::ssh_transport::{RemoteCommandResult, SshExecError, SshSession, StreamingOutcome};
 
 // ── Raw base ──────────────────────────────────────────────────────────
 
@@ -124,12 +124,7 @@ impl PosixSshCommandExecutor {
         );
 
         let result = match fut.await {
-            Ok(outcome) => {
-                if let Some(name) = outcome.killed_by_signal.as_deref() {
-                    bail!(CommandError::KilledBySignal(ssh_signal_number(name)));
-                }
-                outcome.result
-            }
+            Ok(outcome) => outcome_into_result(outcome)?,
             Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
                 return Err(report!(CommandError::TimedOut));
             }
@@ -241,6 +236,15 @@ fn log_failed_command_output(exit_code: i32, stderr: &str, stdout: &str) {
     }
 }
 
+/// A signal death with no exit status becomes `KilledBySignal`; anything else
+/// passes its result through.
+fn outcome_into_result(outcome: StreamingOutcome) -> uptrakit_command::Result<RemoteCommandResult> {
+    if let Some(name) = outcome.killed_by_signal.as_deref() {
+        bail!(CommandError::KilledBySignal(ssh_signal_number(name)));
+    }
+    Ok(outcome.result)
+}
+
 /// Map an SSH `exit-signal` name (RFC 4254 §6.10, no "SIG" prefix; here the
 /// Debug text of `russh::Sig`) to the local signal number. `0` means "signal
 /// unknown": names with no common mapping, and `Custom("…")` values.
@@ -275,16 +279,59 @@ mod tests {
 
     #[test]
     fn ssh_signal_number_maps_bare_names_and_unknown_to_zero() {
+        // POSIX/Linux signal numbers (identical on macOS for these), written
+        // out independently of the function under test.
         let cases = [
-            ("KILL", 9),
-            ("TERM", 15),
             ("HUP", 1),
+            ("INT", 2),
+            ("QUIT", 3),
+            ("ILL", 4),
+            ("ABRT", 6),
+            ("FPE", 8),
+            ("KILL", 9),
+            ("SEGV", 11),
+            ("PIPE", 13),
+            ("ALRM", 14),
+            ("TERM", 15),
             (r#"Custom("FOO")"#, 0),
             ("", 0),
         ];
         for (name, expected) in cases {
             assert_eq!(ssh_signal_number(name), expected, "name={name:?}");
         }
+    }
+
+    #[test]
+    fn outcome_into_result_maps_signal_death_to_killed_by_signal() {
+        let outcome = StreamingOutcome {
+            result: RemoteCommandResult {
+                stdout: "o".to_owned(),
+                stderr: "e".to_owned(),
+                exit_code: u32::MAX,
+            },
+            killed_by_signal: Some("KILL".to_owned()),
+        };
+        let err = outcome_into_result(outcome).expect_err("signal death is an error");
+        assert!(
+            matches!(err.current_context(), CommandError::KilledBySignal(9)),
+            "got {err}"
+        );
+    }
+
+    #[test]
+    fn outcome_into_result_passes_a_normal_result_through() {
+        let outcome = StreamingOutcome {
+            result: RemoteCommandResult {
+                stdout: "out".to_owned(),
+                stderr: "err".to_owned(),
+                exit_code: 3,
+            },
+            killed_by_signal: None,
+        };
+        let result = outcome_into_result(outcome).expect("no signal is Ok");
+        assert_eq!(result.exit_code, 3);
+        assert_eq!(result.stdout, "out");
+        assert_eq!(result.stderr, "err");
     }
 
     // ── build_remote_command_string tests ─────────────────────────────

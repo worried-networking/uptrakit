@@ -205,6 +205,19 @@ async fn wait_group_empty(
     }
 }
 
+/// Wait until `reap_deadline` for the process group led by `pid` to be empty
+/// (or to hold only zombies), after a group SIGKILL. Warns when members
+/// survive. Used by the interactive deadline arm, which has no injectable
+/// probe; the non-interactive escalation does the same check inline.
+#[cfg(feature = "interactive")]
+pub(crate) async fn group_empty_by(pid: i32, reap_deadline: tokio::time::Instant) -> bool {
+    let empty = wait_group_empty(|| probe_group(pid), reap_deadline).await;
+    if !empty {
+        tracing::warn!(pid, "process group members survived SIGKILL");
+    }
+    empty
+}
+
 /// Send a raw signal number to the process group led by `pid` (interactive
 /// signal forwarding).
 #[cfg(feature = "interactive")]
@@ -342,9 +355,11 @@ async fn escalate_with_probe(
     empty
 }
 
-/// Map the result of a deadline kill to its error: the leader was reaped →
-/// `TimedOut`; it survived the kill (or could not be signalled) →
-/// `TimedOutUnkillable`. Shared by the non-interactive expiry arm and the
+/// Map the result of a deadline kill to its error. `reaped` is true when the
+/// leader was reaped and the process group is empty (or holds only zombies)
+/// within the reap bound, on both the non-interactive and the interactive arm
+/// → `TimedOut`; otherwise (the leader or a group member survived the kill,
+/// or the group could not be signalled) → `TimedOutUnkillable`. Shared by the non-interactive expiry arm and the
 /// interactive deadline arm so both report the three outcomes the same way.
 pub(crate) fn deadline_error(reaped: bool) -> crate::CommandError {
     if reaped {
@@ -869,5 +884,17 @@ mod tests {
         kill_process_group(pid);
         child.wait().await.expect("reap child");
         assert!(alive, "the group must survive an unnamed signal number");
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A group whose leader is gone and reaped is empty at once.
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn group_empty_by_reports_a_gone_group_as_empty() {
+        let mut child = group_spawn("true");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        child.wait().await.expect("reap child");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        assert!(group_empty_by(pid, deadline).await);
     }
 }
