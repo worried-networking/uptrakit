@@ -39,20 +39,52 @@ const SUDOERS_DRIFT_CHECK_BUDGET: Duration = Duration::from_secs(30);
 /// the check itself fails (warn-logged). Reconnects happen after
 /// bootstrap/sync and after agent restarts, so this one trigger covers both
 /// "startup" and "sudoers-relevant config change".
-async fn detect_sudoers_drift(executor: Arc<dyn CommandExecutor>) -> bool {
-    let entries_executor = Arc::clone(&executor);
-    check_sudoers_drift(
-        executor.as_ref(),
-        &uptrakit_command::LocalRemoteExecutor,
-        async move || {
-            compatible_sudo_commands_for_host(entries_executor)
-                .await
-                .into_iter()
-                .flat_map(|(_plugin, entries)| entries)
-                .collect()
-        },
-    )
+async fn detect_sudoers_drift(
+    executor: &dyn CommandExecutor,
+    sources: &dyn SudoersDriftSources,
+) -> bool {
+    check_sudoers_drift(executor, sources.resolver(), async || {
+        sources.declared_entries().await
+    })
     .await
+}
+
+/// Where the connect-time drift check gets its two non-executor inputs: the
+/// resolver that answers `id -u`, `sudo -V` and `command -v` exactly as
+/// `bootstrap-host` resolves them, and the declared sudo entries. A trait so
+/// tests can drive [`AgentRuntime::on_connected`] to a drift result.
+#[async_trait::async_trait]
+trait SudoersDriftSources: Send + Sync {
+    fn resolver(&self) -> &dyn uptrakit_command::RemoteExecutor;
+    async fn declared_entries(&self) -> Vec<SudoCommandEntry>;
+}
+
+/// Production sources: local resolution and the compiled-in plugin catalog.
+struct LiveSudoersDriftSources {
+    executor: Arc<dyn CommandExecutor>,
+}
+
+#[async_trait::async_trait]
+impl SudoersDriftSources for LiveSudoersDriftSources {
+    fn resolver(&self) -> &dyn uptrakit_command::RemoteExecutor {
+        &uptrakit_command::LocalRemoteExecutor
+    }
+
+    async fn declared_entries(&self) -> Vec<SudoCommandEntry> {
+        flatten_declared_entries(
+            compatible_sudo_commands_for_host(Arc::clone(&self.executor)).await,
+        )
+    }
+}
+
+/// Drop the per-plugin grouping: drift compares against the union of entries.
+fn flatten_declared_entries(
+    per_plugin: Vec<(uptrakit_shared_types::PluginTypeId, Vec<SudoCommandEntry>)>,
+) -> Vec<SudoCommandEntry> {
+    per_plugin
+        .into_iter()
+        .flat_map(|(_plugin, entries)| entries)
+        .collect()
 }
 
 /// [`detect_sudoers_drift`] with its collaborators injected: `executor` runs
@@ -264,6 +296,7 @@ pub struct AgentRuntime {
     last_update_accepted: Option<Instant>,
     audit_emitter: RuntimeAuditEmitter,
     executor: Arc<dyn CommandExecutor>,
+    drift_sources: Arc<dyn SudoersDriftSources>,
     audit_rx: tokio::sync::mpsc::UnboundedReceiver<RuntimeAuditEvent>,
     bg_rx: tokio::sync::mpsc::Receiver<ServiceMessage>,
     bg_tx: tokio::sync::mpsc::Sender<ServiceMessage>,
@@ -293,6 +326,9 @@ impl AgentRuntime {
             freeze_file_path,
             last_update_accepted: None,
             audit_emitter: audit_emitter.with_additional_forwarder(forwarder),
+            drift_sources: Arc::new(LiveSudoersDriftSources {
+                executor: Arc::clone(&executor),
+            }),
             executor,
             audit_rx,
             bg_rx,
@@ -362,7 +398,7 @@ impl AgentRuntime {
             uptrakit_agent_core::host_info::collect_host_info(self.executor.as_ref()).await;
         record_sudoers_drift(
             &mut host_info,
-            detect_sudoers_drift(Arc::clone(&self.executor)),
+            detect_sudoers_drift(self.executor.as_ref(), self.drift_sources.as_ref()),
         )
         .await;
         self.machine_id = host_info.machine_id.clone();
@@ -1169,6 +1205,90 @@ mod tests {
         ]);
         let executor = FakeSudoList::answering("", 0);
         assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+    }
+
+    /// Fake [`SudoersDriftSources`]: a scripted resolver and a fixed entry list.
+    struct FakeDriftSources {
+        resolver: FakeResolver,
+        entries: fn() -> Vec<SudoCommandEntry>,
+    }
+
+    #[async_trait::async_trait]
+    impl SudoersDriftSources for FakeDriftSources {
+        fn resolver(&self) -> &dyn uptrakit_command::RemoteExecutor {
+            &self.resolver
+        }
+
+        async fn declared_entries(&self) -> Vec<SudoCommandEntry> {
+            (self.entries)()
+        }
+    }
+
+    /// Connect a runtime whose `sudo -n -l` reply is `grants` and whose drift
+    /// sources are a non-root resolver plus the apt-get entry, then return
+    /// the features of the initial host report.
+    async fn connected_features(grants: &str) -> Vec<String> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = AgentRuntimeConfig::new(
+            Arc::new(FakeSudoList::answering(grants, 0)),
+            temp.path().join("update-freeze"),
+            "test-agent-version".to_string(),
+        );
+        let mut runtime = AgentRuntime::new(config);
+        runtime.drift_sources = Arc::new(FakeDriftSources {
+            resolver: non_root_resolver("/usr/bin/apt-get\n"),
+            entries: apt_update_entries,
+        });
+        let mut transport = MockTransport::new();
+        runtime
+            .on_connected(&mut transport)
+            .await
+            .expect("connect should succeed");
+        let report = runtime
+            .pending_initial_report
+            .take()
+            .expect("initial report is queued on connect");
+        report
+            .hosts
+            .into_iter()
+            .next()
+            .and_then(|host| host.features)
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn on_connected_records_sudoers_drift_when_a_declared_grant_is_missing() {
+        let features = connected_features("    (root) NOPASSWD: /usr/bin/other\n").await;
+        assert!(
+            features.iter().any(|f| f == "sudoers_drift"),
+            "missing grant must record sudoers_drift, got {features:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn on_connected_records_no_drift_when_grants_match() {
+        let features = connected_features(MATCHING_GRANTS).await;
+        assert!(
+            !features.iter().any(|f| f == "sudoers_drift"),
+            "matching grants must not record sudoers_drift, got {features:?}"
+        );
+    }
+
+    #[test]
+    fn declared_entries_are_the_union_across_plugins() {
+        let flattened = flatten_declared_entries(vec![
+            (
+                uptrakit_shared_types::PluginTypeId::from_static("apt"),
+                apt_update_entries(),
+            ),
+            (
+                uptrakit_shared_types::PluginTypeId::from_static("npm"),
+                vec![SudoCommandEntry::new("npm", "Install npm packages")],
+            ),
+        ]);
+        let commands: Vec<&str> = flattened.iter().map(|e| e.command.as_str()).collect();
+        assert_eq!(commands, ["apt-get", "npm"]);
+        assert!(flatten_declared_entries(Vec::new()).is_empty());
     }
 
     fn host_info_with(features: Option<Vec<String>>) -> HostInfo {
