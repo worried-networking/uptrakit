@@ -13,14 +13,64 @@ use uptrakit_agent_core::{
 };
 use uptrakit_audit_log::{RuntimeAuditEmitter, RuntimeAuditEvent, RuntimeAuditForwarder};
 use uptrakit_command::{
-    CommandExecutor, LocalCommandExecutor, SudoAwareCommandExecutor, SudoContext,
+    CommandExecutor, CommandSpec, LocalCommandExecutor, SudoAwareCommandExecutor, SudoContext,
 };
 use uptrakit_plugin_infrastructure_core::{HostCapabilities, HostRuntime, StandardHostRuntime};
+use uptrakit_plugin_infrastructure_registry::compatible_sudo_commands_for_host;
 use uptrakit_shared_types::op_timeouts::{DISCOVERY_OP_TIMEOUT, VERSION_CHECK_OP_TIMEOUT};
 use uptrakit_wire::{
     AuditEventPayload, Capability, ControllerMessage, DisconnectReason, RegisterPayload,
     ReportHostsPayload, ServiceMessage, ServiceTransport, SetUpdateFreezePayload, TransportError,
 };
+
+/// Bound on the connect-time sudoers self-verification. It sits on the
+/// connect path before the initial host report, and its commands carry only
+/// the 600 s default deadline each; past this bound the check is skipped for
+/// this connection (warn-logged, no `sudoers_drift` recorded). Dropping the
+/// check kills its running child (`kill_on_drop` in both executors).
+const SUDOERS_DRIFT_CHECK_BUDGET: Duration = Duration::from_secs(30);
+
+/// Connect-time sudoers self-verification.
+/// Returns `true` when the live grants diverge from the declared entries.
+/// Returns `false` (nothing to verify) when the agent runs as root, when
+/// `sudo -n -l` fails (no passwordless sudo, so no managed drop-in), or when
+/// the check itself fails (warn-logged). Reconnects happen after
+/// bootstrap/sync and after agent restarts, so this one trigger covers both
+/// "startup" and "sudoers-relevant config change".
+async fn detect_sudoers_drift(executor: Arc<dyn CommandExecutor>) -> bool {
+    let resolver = uptrakit_command::LocalRemoteExecutor;
+    if uptrakit_agent_core::sudoers::detect_is_root(&resolver)
+        .await
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    let spec = CommandSpec::exec("sudo", ["-n".to_string(), "-l".to_string()]);
+    let grants = match executor.execute_quiet(&spec).await {
+        Ok(output) if output.exit_code == 0 => output.output,
+        _ => return false,
+    };
+    let entries: Vec<_> = compatible_sudo_commands_for_host(Arc::clone(&executor))
+        .await
+        .into_iter()
+        .flat_map(|(_plugin, entries)| entries)
+        .collect();
+    match uptrakit_agent_core::sudoers::verify_sudoers(&resolver, &grants, &entries).await {
+        Ok(delta) if delta.is_empty() => false,
+        Ok(delta) => {
+            tracing::warn!(
+                missing_commands = ?delta.missing_commands,
+                missing_timeouts = ?delta.missing_timeouts,
+                "sudoers drift: live grants diverge from declared plugin sudo entries"
+            );
+            true
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "sudoers self-verification failed; drift not recorded");
+            false
+        }
+    }
+}
 
 /// Minimum interval between accepted update executions on a single agent.
 pub const UPDATE_COOLDOWN: Duration = Duration::from_secs(5);
@@ -265,8 +315,27 @@ impl AgentRuntime {
                 .await;
         }
 
-        let host_info =
+        let mut host_info =
             uptrakit_agent_core::host_info::collect_host_info(self.executor.as_ref()).await;
+        let drift = tokio::time::timeout(
+            SUDOERS_DRIFT_CHECK_BUDGET,
+            detect_sudoers_drift(Arc::clone(&self.executor)),
+        )
+        .await
+        .unwrap_or_else(|_elapsed| {
+            tracing::warn!(
+                budget_secs = SUDOERS_DRIFT_CHECK_BUDGET.as_secs(),
+                "sudoers self-verification exceeded its budget; drift not recorded"
+            );
+            false
+        });
+        if drift {
+            host_info.features.get_or_insert_with(Vec::new).push(
+                uptrakit_shared_types::host_features::SUDOERS_DRIFT
+                    .as_str()
+                    .to_string(),
+            );
+        }
         self.machine_id = host_info.machine_id.clone();
         self.pending_initial_report = Some(ReportHostsPayload {
             hosts: vec![host_info],

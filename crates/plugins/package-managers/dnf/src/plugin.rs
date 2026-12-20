@@ -113,7 +113,8 @@ impl DnfPlugin {
         vec![
             // Restrict to `dnf makecache` only (with optional flags such as `-q`).
             SudoCommandEntry::new("dnf", "Refresh the DNF package cache")
-                .with_args_suffix(Cow::Borrowed("makecache *")),
+                .with_args_suffix(Cow::Borrowed("makecache *"))
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
             // Restrict to `dnf install -y` only; covers single and batch installs.
             SudoCommandEntry::new("dnf", "Install or upgrade a DNF package")
                 .with_args_suffix(Cow::Borrowed("install -y *")),

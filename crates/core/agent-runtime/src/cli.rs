@@ -113,11 +113,12 @@ async fn provision_host(
             install_helper_script(executor, helper, false)
                 .await
                 .context_to::<BootstrapHostError>()?;
-            resolved.push(ResolvedSudoCommand {
-                command_path: helper.install_path.to_string(),
-                explanation: entry.explanation.clone(),
-                needs_setenv: entry.needs_setenv,
-            });
+            resolved.push(ResolvedSudoCommand::new(
+                helper.install_path.to_string(),
+                entry.explanation.clone(),
+                entry.needs_setenv,
+                entry.root_backstop,
+            ));
         } else if let Some(path) = resolve_command_path(executor, &entry.command)
             .await
             .context_to::<BootstrapHostError>()?
@@ -126,11 +127,12 @@ async fn provision_host(
                 Some(suffix) => format!("{path} {suffix}"),
                 None => path,
             };
-            resolved.push(ResolvedSudoCommand {
+            resolved.push(ResolvedSudoCommand::new(
                 command_path,
-                explanation: entry.explanation.clone(),
-                needs_setenv: entry.needs_setenv,
-            });
+                entry.explanation.clone(),
+                entry.needs_setenv,
+                entry.root_backstop,
+            ));
         } else {
             skipped += 1;
             tracing::warn!(command = %entry.command, "command not found on host; skipping sudo grant");
@@ -278,6 +280,7 @@ mod tests {
         let executor = ScriptedRemoteExecutor::new([
             stdout_result("0\n"),                // id -u → root
             stdout_result(""),                   // helper install (tee + chmod 755)
+            err_result("sudo: not found"),       // sudo -V
             stdout_result("/usr/sbin/visudo\n"), // command -v visudo
             stdout_result(""),                   // combined sudoers write+validate+move
             err_result("no docker group"),       // getent group docker → skip
@@ -304,11 +307,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provision_renders_root_backstop_for_backstopped_entries() {
+        let entries = vec![
+            SudoCommandEntry::new("apt-get", "Refresh the APT package index")
+                .with_args_suffix("update *")
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
+        ];
+        let executor = ScriptedRemoteExecutor::new([
+            stdout_result("0\n"),                     // id -u → root
+            stdout_result("/usr/bin/apt-get\n"),      // command -v apt-get
+            stdout_result("Sudo version 1.9.13p3\n"), // sudo -V
+            stdout_result("/usr/sbin/visudo\n"),      // command -v visudo
+            stdout_result(""),                        // combined sudoers write+validate+move
+            err_result("no docker group"),            // getent group docker → skip
+        ]);
+        provision_host(&executor, "uptrakit", entries)
+            .await
+            .expect("provision");
+        let calls = executor.recorded_calls();
+        let sudoers_call = calls
+            .iter()
+            .find(|c| c.contains("visudo") && c.contains(".tmp"))
+            .expect("sudoers write call");
+        let want = format!(
+            "TIMEOUT={} NOPASSWD: /usr/bin/apt-get update",
+            uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP.as_secs()
+        );
+        assert!(sudoers_call.contains(&want), "{calls:?}");
+    }
+
+    #[tokio::test]
     async fn provision_visudo_failure_propagates_error() {
         let entries = vec![SudoCommandEntry::new("apt-get", "package updates")];
         let executor = ScriptedRemoteExecutor::new([
             stdout_result("0\n"),                   // id -u → root
             stdout_result("/usr/bin/apt-get\n"),    // command -v apt-get
+            err_result("sudo: not found"),          // sudo -V
             stdout_result("/usr/sbin/visudo\n"),    // command -v visudo
             err_result("syntax error near line 3"), // compound write fails
         ]);

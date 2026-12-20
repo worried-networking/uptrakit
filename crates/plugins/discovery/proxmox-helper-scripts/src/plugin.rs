@@ -546,7 +546,8 @@ impl ProxmoxHelperScriptsPlugin {
             .with_helper_script(SudoHelperScript::new(
                 PHS_VERSION_HELPER_PATH,
                 PHS_VERSION_HELPER_CONTENT,
-            )),
+            ))
+            .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
             SudoCommandEntry::new(
                 "update",
                 "Runs /usr/bin/update with PHS_SILENT=1 and TERM=xterm for \
@@ -561,7 +562,8 @@ impl ProxmoxHelperScriptsPlugin {
                     0711 root:root); the fixed argument restricts the grant to exactly \
                     this file",
             )
-            .with_args_suffix(UPDATE_SCRIPT_PATH),
+            .with_args_suffix(UPDATE_SCRIPT_PATH)
+            .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
         ]
     }
 }

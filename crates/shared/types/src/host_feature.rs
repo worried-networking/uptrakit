@@ -63,6 +63,11 @@ pub mod host_features {
     pub const SYSTEMD: HostFeature = HostFeature::from_static("systemd");
     /// RouterOS CLI available. Set during bootstrap when `/system resource print` succeeds.
     pub const ROUTER_OS_CLI: HostFeature = HostFeature::from_static("router_os_cli");
+    /// Sudoers drift: `sudo -n -l` grants diverge from the plugin catalog's
+    /// declared sudo entries (missing command or missing TIMEOUT= backstop).
+    /// Recorded by the agent's connect-time self-verification, never probed
+    /// via PROBEABLE_FEATURES.
+    pub const SUDOERS_DRIFT: HostFeature = HostFeature::from_static("sudoers_drift");
 }
 
 /// Features that can be detected by running a command via `CommandExecutor`.
@@ -90,6 +95,7 @@ mod tests {
             ),
             (host_features::SYSTEMD, r#""systemd""#),
             (host_features::ROUTER_OS_CLI, r#""router_os_cli""#),
+            (host_features::SUDOERS_DRIFT, r#""sudoers_drift""#),
         ];
         for (feature, expected) in cases {
             let json = serde_json::to_string(&feature).expect("serialize");

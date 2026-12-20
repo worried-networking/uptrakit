@@ -68,38 +68,83 @@ fn fhs_first_path() -> String {
 /// Commands run with stdin closed and with the FHS directories prepended to
 /// `PATH` — output of `command -v` here feeds sudoers grant paths, which must
 /// not vary with the caller's environment. Not a general-purpose local shell:
-/// reuse for anything env-sensitive should account for both.
+/// reuse for anything env-sensitive should account for both. Each command runs
+/// under `DEFAULT_COMMAND_TIMEOUT`.
 #[derive(Debug, Default)]
 pub struct LocalRemoteExecutor;
 
 #[async_trait]
 impl RemoteExecutor for LocalRemoteExecutor {
     async fn exec_command(&self, command: &str) -> crate::Result<RemoteCommandResult> {
-        let output = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            // Provisioning runs unattended (PVEHS `/usr/bin/update` calls it);
-            // an inherited stdin would let a prompting child block forever.
-            .stdin(std::process::Stdio::null())
-            .env("PATH", fhs_first_path())
-            .output()
-            .await
-            .map_err(|e| report!(CommandError::CommandSpawn(e)))?;
-        Ok(RemoteCommandResult {
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            exit_code: output
-                .status
-                .code()
-                .and_then(|c| u32::try_from(c).ok())
-                .unwrap_or(u32::MAX),
-        })
+        exec_local(command, crate::DEFAULT_COMMAND_TIMEOUT).await
     }
+}
+
+/// Run `command` under `sh -c` with a deadline. On expiry the output future
+/// is dropped, `kill_on_drop` SIGKILLs the child, and the call fails with
+/// `CommandError::TimedOut`. `kill_on_drop` also covers a caller that drops
+/// the call (for example the connect-time drift-check budget).
+async fn exec_local(
+    command: &str,
+    deadline: std::time::Duration,
+) -> crate::Result<RemoteCommandResult> {
+    let run = tokio::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        // Provisioning runs unattended (PVEHS `/usr/bin/update` calls it);
+        // an inherited stdin would let a prompting child block forever.
+        .stdin(std::process::Stdio::null())
+        .env("PATH", fhs_first_path())
+        .kill_on_drop(true)
+        .output();
+    let output = match tokio::time::timeout(deadline, run).await {
+        Ok(result) => result.map_err(|e| report!(CommandError::CommandSpawn(e)))?,
+        Err(_elapsed) => bail!(CommandError::TimedOut),
+    };
+    Ok(RemoteCommandResult {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        exit_code: output
+            .status
+            .code()
+            .and_then(|c| u32::try_from(c).ok())
+            .unwrap_or(u32::MAX),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    #[tokio::test]
+    async fn local_exec_times_out_and_kills_the_child() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("finished");
+        let script = format!("sleep 1; touch '{}'", marker.display());
+        let err = exec_local(&script, std::time::Duration::from_millis(200))
+            .await
+            .expect_err("deadline must fire");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        assert!(
+            !marker.exists(),
+            "the timed-out child must be killed, not left running"
+        );
+    }
+
+    /// `exec_command` resolves the default command deadline: with the clock
+    /// paused, a long-running child times out after exactly that budget.
+    #[tokio::test(start_paused = true)]
+    async fn exec_command_applies_the_default_command_deadline() {
+        let started = tokio::time::Instant::now();
+        let err = LocalRemoteExecutor
+            .exec_command("exec sleep 30")
+            .await
+            .expect_err("default deadline must fire");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        assert_eq!(started.elapsed(), crate::DEFAULT_COMMAND_TIMEOUT);
+    }
 
     #[tokio::test]
     async fn local_executor_captures_stdout_and_exit_zero() {

@@ -93,7 +93,8 @@ impl PacmanPlugin {
         vec![
             // `-Sy` matches the exact refresh call (no extra args).
             SudoCommandEntry::new("pacman", "Synchronise the Pacman package database")
-                .with_args_suffix("-Sy"),
+                .with_args_suffix("-Sy")
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
             // `-S --noconfirm *` covers single and batch installs.
             SudoCommandEntry::new("pacman", "Install or upgrade a Pacman package")
                 .with_args_suffix("-S --noconfirm *"),

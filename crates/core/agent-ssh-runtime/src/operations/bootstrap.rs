@@ -1220,11 +1220,12 @@ async fn resolve_plugin_sudo_commands(
                 install_helper_script(executor, helper, use_sudo)
                     .await
                     .context_to::<Error>()?;
-                resolved.push(ResolvedSudoCommand {
-                    command_path: helper.install_path.to_string(),
-                    explanation: entry.explanation.clone(),
-                    needs_setenv: entry.needs_setenv,
-                });
+                resolved.push(ResolvedSudoCommand::new(
+                    helper.install_path.to_string(),
+                    entry.explanation.clone(),
+                    entry.needs_setenv,
+                    entry.root_backstop,
+                ));
             } else {
                 match resolve_command_path(executor, &entry.command)
                     .await
@@ -1236,11 +1237,12 @@ async fn resolve_plugin_sudo_commands(
                             Some(suffix) => format!("{path} {suffix}"),
                             None => path,
                         };
-                        resolved.push(ResolvedSudoCommand {
+                        resolved.push(ResolvedSudoCommand::new(
                             command_path,
-                            explanation: entry.explanation.clone(),
-                            needs_setenv: entry.needs_setenv,
-                        });
+                            entry.explanation.clone(),
+                            entry.needs_setenv,
+                            entry.root_backstop,
+                        ));
                     }
                     None => {
                         tracing::debug!(
@@ -1369,10 +1371,13 @@ async fn setup_sudoers_and_plugins(
         infra_results
             .iter()
             .flat_map(|r| r.sudo_commands.iter())
-            .map(|c| ResolvedSudoCommand {
-                command_path: c.command_path.clone(),
-                explanation: c.explanation.clone(),
-                needs_setenv: c.needs_setenv,
+            .map(|c| {
+                ResolvedSudoCommand::new(
+                    c.command_path.clone(),
+                    c.explanation.clone(),
+                    c.needs_setenv,
+                    None,
+                )
             }),
     );
 

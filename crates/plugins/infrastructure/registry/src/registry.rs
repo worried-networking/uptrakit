@@ -220,6 +220,38 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// Pins the M2.4 classification: exactly the seven refresh and read-only
+    /// entries carry the root backstop, all with SUDO_REFRESH_BACKSTOP; no
+    /// mutating entry does.
+    #[test]
+    fn root_backstop_marks_exactly_the_refresh_and_read_only_entries() {
+        let backstopped: Vec<SudoCommandEntry> = all_required_sudo_commands()
+            .into_iter()
+            .flat_map(|(_type_id, entries)| entries)
+            .filter(|entry| entry.root_backstop.is_some())
+            .collect();
+        assert!(backstopped.iter().all(|entry| entry.root_backstop
+            == Some(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP)));
+        let mut got: Vec<(String, Option<String>)> = backstopped
+            .into_iter()
+            .map(|entry| (entry.command, entry.args_suffix.map(|s| s.into_owned())))
+            .collect();
+        got.sort();
+        let want: Vec<(String, Option<String>)> = [
+            ("apk", Some("update")),
+            ("apt-get", Some("update *")),
+            ("cat", Some("/usr/bin/update")),
+            ("dnf", Some("makecache *")),
+            ("pacman", Some("-Sy")),
+            ("pkg", Some("update *")),
+            ("uptrakit-phs-version", None),
+        ]
+        .into_iter()
+        .map(|(command, suffix)| (command.to_string(), suffix.map(str::to_string)))
+        .collect();
+        assert_eq!(got, want);
+    }
+
     /// Every descriptor has a unique type_id.
     #[test]
     fn all_descriptors_unique_type_ids() {

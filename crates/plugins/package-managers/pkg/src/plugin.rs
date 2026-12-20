@@ -78,7 +78,8 @@ impl PkgPlugin {
     fn required_sudo_commands(_config: &serde_json::Value) -> Vec<SudoCommandEntry> {
         vec![
             SudoCommandEntry::new("pkg", "Refresh the pkg package index")
-                .with_args_suffix("update *"),
+                .with_args_suffix("update *")
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
             SudoCommandEntry::new("pkg", "Install or upgrade a pkg package")
                 .with_args_suffix("install -y *"),
         ]

@@ -61,8 +61,8 @@ pub use roles::{
     SoftwareItemLifecycleContext, SoftwareItemPatch,
 };
 pub use traits::{
-    HostCompatibility, PreUpdateHookResult, SudoCommandEntry, SudoHelperScript,
-    UpdateLifecycleContext,
+    HostCompatibility, PreUpdateHookResult, SUDO_REFRESH_BACKSTOP, SudoCommandEntry,
+    SudoHelperScript, UpdateLifecycleContext,
 };
 pub use types::{
     AttestationStatus, DiscoveredSoftware, DiscoveryTarget, PluginCapability, PluginRole,

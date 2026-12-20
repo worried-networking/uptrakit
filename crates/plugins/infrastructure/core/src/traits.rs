@@ -196,7 +196,23 @@ pub struct SudoCommandEntry {
     /// [`CommandSpec::with_env`] in combination with `.privileged()`.
     /// Defaults to `false` for commands that don't need env var forwarding.
     pub needs_setenv: bool,
+    /// Sudoers `TIMEOUT=` backstop for this entry, rendered on the
+    /// `Cmnd_Spec` line when the target's sudo supports it (>= 1.8.20). Set
+    /// only on read-only/refresh commands that never receive per-call or
+    /// per-config timeouts — mutating and interactive commands must stay
+    /// `None` so the root side is never killed mid-transaction.
+    pub root_backstop: Option<std::time::Duration>,
 }
+
+/// Root-side sudoers backstop for refresh/read-only sudo commands: the local
+/// executor budget plus the group-kill grace plus scheduling slack. A
+/// backstop, not a working limit — it only fires when every lower
+/// enforcement layer (local deadline, remote wrapper) has already failed.
+pub const SUDO_REFRESH_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(
+    uptrakit_command::DEFAULT_COMMAND_TIMEOUT.as_secs()
+        + uptrakit_command::KILL_GRACE.as_secs()
+        + 120,
+);
 
 impl SudoCommandEntry {
     /// Create a new [`SudoCommandEntry`] with the given command and explanation.
@@ -210,6 +226,7 @@ impl SudoCommandEntry {
             helper_script: None,
             args_suffix: None,
             needs_setenv: false,
+            root_backstop: None,
         }
     }
 
@@ -231,6 +248,15 @@ impl SudoCommandEntry {
     #[must_use]
     pub fn with_helper_script(mut self, script: SudoHelperScript) -> Self {
         self.helper_script = Some(script);
+        self
+    }
+
+    /// Set the sudoers `TIMEOUT=` backstop (builder pattern). Use
+    /// [`SUDO_REFRESH_BACKSTOP`] for refresh/read-only commands; see the
+    /// authoring rule in docs/development/plugin-guidelines.md.
+    #[must_use]
+    pub fn with_root_backstop(mut self, timeout: std::time::Duration) -> Self {
+        self.root_backstop = Some(timeout);
         self
     }
 }

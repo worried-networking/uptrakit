@@ -254,7 +254,8 @@ impl ApkPlugin {
     fn required_sudo_commands(_config: &serde_json::Value) -> Vec<SudoCommandEntry> {
         vec![
             SudoCommandEntry::new("apk", "Refresh the APK package index")
-                .with_args_suffix("update"),
+                .with_args_suffix("update")
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
             SudoCommandEntry::new("apk", "Install or upgrade an APK package")
                 .with_args_suffix("add *"),
         ]

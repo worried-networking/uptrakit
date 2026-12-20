@@ -28,6 +28,7 @@ mod session_token_type;
 mod severity;
 #[cfg(feature = "http-ssrf")]
 pub mod ssrf;
+pub mod sudo_version;
 mod update_category;
 mod update_status;
 pub mod version_prefix;
@@ -53,5 +54,6 @@ pub use secret_string::SecretString;
 pub use service_status::{ParseServiceStatusError, ServiceStatus};
 pub use session_token_type::{ParseSessionTokenTypeError, SessionTokenType};
 pub use severity::Severity;
+pub use sudo_version::{ParseSudoVersionError, SUDO_TIMEOUT_MIN, SudoVersion};
 pub use update_category::{ParseUpdateCategoryError, UpdateCategory};
 pub use update_status::{ParseUpdateStatusError, UpdateStatus};

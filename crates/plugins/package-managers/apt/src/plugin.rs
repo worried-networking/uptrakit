@@ -115,7 +115,8 @@ impl AptPlugin {
             SudoCommandEntry::new("apt-get", "Refresh the APT package index")
                 // Restrict to `apt-get update` only (with optional flags).
                 .with_args_suffix(Cow::Borrowed("update *"))
-                .with_setenv(),
+                .with_setenv()
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
             SudoCommandEntry::new("apt-get", "Install or upgrade an APT package")
                 // Restrict to `apt-get install` only; covers single and batch installs.
                 .with_args_suffix(Cow::Borrowed("install *"))
