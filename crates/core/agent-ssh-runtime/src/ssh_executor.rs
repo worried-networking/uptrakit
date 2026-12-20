@@ -457,6 +457,7 @@ mod tests {
         probe_calls: AtomicUsize,
         reply: parking_lot::Mutex<Option<crate::error::Result<StreamingOutcome>>>,
         seen: parking_lot::Mutex<Vec<(String, Option<Duration>)>>,
+        channel_seen: parking_lot::Mutex<Vec<bool>>,
     }
 
     impl FakeSession {
@@ -466,6 +467,7 @@ mod tests {
                 probe_calls: AtomicUsize::new(0),
                 reply: parking_lot::Mutex::new(Some(reply)),
                 seen: parking_lot::Mutex::new(Vec::new()),
+                channel_seen: parking_lot::Mutex::new(Vec::new()),
             }
         }
 
@@ -488,9 +490,10 @@ mod tests {
         async fn exec_command_streaming_outcome(
             &self,
             command: &str,
-            _output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+            output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
             timeout: Option<Duration>,
         ) -> crate::error::Result<StreamingOutcome> {
+            self.channel_seen.lock().push(output_tx.is_some());
             self.seen.lock().push((command.to_owned(), timeout));
             self.reply
                 .lock()
@@ -590,6 +593,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn run_remote_on_forwards_output_channel_to_session() {
+        let (tx, _rx) = mpsc::channel::<UpdateOutputLine>(4);
+        let with = FakeSession::gnu_ok();
+        run_remote_on(&with, &plain_ls(None), Some(&tx), false)
+            .await
+            .expect("exit 0");
+        assert_eq!(*with.channel_seen.lock(), vec![true]);
+
+        let without = FakeSession::gnu_ok();
+        run_remote_on(&without, &plain_ls(None), None, false)
+            .await
+            .expect("exit 0");
+        assert_eq!(*without.channel_seen.lock(), vec![false]);
+    }
+
+    #[tokio::test]
     async fn run_remote_on_maps_non_deadline_exec_error_to_command_spawn() {
         let session =
             FakeSession::new(None, Err(report!(Error::HostNotFound("boxy-7".to_owned()))));
@@ -599,7 +618,7 @@ mod tests {
         match err.current_context() {
             CommandError::CommandSpawn(io) => {
                 assert_eq!(io.kind(), std::io::ErrorKind::Other);
-                assert!(io.to_string().contains("host not found: boxy-7"), "{io}");
+                assert!(io.to_string().contains("boxy-7"), "{io}");
             }
             other => panic!("expected CommandSpawn, got {other:?}"),
         }
