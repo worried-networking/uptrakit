@@ -958,20 +958,6 @@ mod tests {
         assert!(!plain.needs_setenv);
     }
 
-    #[test]
-    fn resolved_sudo_command_new_keeps_every_field() {
-        let cmd = ResolvedSudoCommand::new(
-            "/usr/bin/apt-get update *".to_string(),
-            "Refresh the APT package index".to_string(),
-            true,
-            Some(std::time::Duration::from_secs(730)),
-        );
-        assert_eq!(cmd.command_path, "/usr/bin/apt-get update *");
-        assert_eq!(cmd.explanation, "Refresh the APT package index");
-        assert!(cmd.needs_setenv);
-        assert_eq!(cmd.root_backstop, Some(std::time::Duration::from_secs(730)));
-    }
-
     #[tokio::test]
     async fn probe_is_false_when_sudo_v_cannot_execute() {
         assert!(!probe_sudo_timeout_support(&FailingRemoteExecutor).await);

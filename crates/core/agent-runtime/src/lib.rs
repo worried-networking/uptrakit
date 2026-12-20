@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -920,7 +919,9 @@ fn handle_update_stdin_data(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
 
     use serde_json::json;
     use uptrakit_audit_log::{RuntimeAuditEmitter, RuntimeAuditEvent, RuntimeAuditForwarder};
@@ -960,13 +961,13 @@ mod tests {
 
     impl RecordingForwarder {
         fn events(&self) -> Vec<RuntimeAuditEvent> {
-            self.events.lock().expect("lock").clone()
+            self.events.lock().clone()
         }
     }
 
     impl RuntimeAuditForwarder for RecordingForwarder {
         fn forward(&self, event: &RuntimeAuditEvent) {
-            self.events.lock().expect("lock").push(event.clone());
+            self.events.lock().push(event.clone());
         }
     }
 
@@ -1008,7 +1009,7 @@ mod tests {
             &self,
             command: &str,
         ) -> uptrakit_command::Result<RemoteCommandResult> {
-            self.calls.lock().expect("lock").push(command.to_string());
+            self.calls.lock().push(command.to_string());
             match self
                 .rules
                 .iter()
@@ -1060,7 +1061,7 @@ mod tests {
             &self,
             spec: &CommandSpec,
         ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
-            self.specs.lock().expect("lock").push(spec.clone());
+            self.specs.lock().push(spec.clone());
             self.reply
                 .clone()
                 .ok_or_else(|| rootcause::report!(uptrakit_command::CommandError::TimedOut))
@@ -1097,7 +1098,9 @@ mod tests {
         let resolver = FakeResolver::new(vec![("id -u", remote_ok("0\n"))]);
         let executor = FakeSudoList::answering("", 0);
         assert!(!drift(&executor, &resolver, apt_update_entries()).await);
-        assert!(executor.specs.lock().expect("lock").is_empty());
+        assert!(executor.specs.lock().is_empty());
+        // A root agent stops at the identity probe: no `sudo -V`, no path lookup.
+        assert_eq!(resolver.calls.lock().len(), 1);
     }
 
     #[tokio::test]
@@ -1105,7 +1108,7 @@ mod tests {
         let resolver = FakeResolver::new(vec![("id -u", Reply::FailToExecute)]);
         let executor = FakeSudoList::answering("", 0);
         assert!(!drift(&executor, &resolver, apt_update_entries()).await);
-        assert!(executor.specs.lock().expect("lock").is_empty());
+        assert!(executor.specs.lock().is_empty());
     }
 
     #[tokio::test]
@@ -1113,7 +1116,7 @@ mod tests {
         let resolver = non_root_resolver("/usr/bin/apt-get\n");
         let executor = FakeSudoList::answering(MATCHING_GRANTS, 0);
         drift(&executor, &resolver, apt_update_entries()).await;
-        let specs = executor.specs.lock().expect("lock");
+        let specs = executor.specs.lock();
         assert_eq!(specs.len(), 1);
         let exec = match &specs[0].mode {
             uptrakit_command::CommandMode::Exec { program, args } => {
@@ -1148,7 +1151,7 @@ mod tests {
         let matching = FakeSudoList::answering(MATCHING_GRANTS, 0);
         assert!(!drift(&matching, &resolver, apt_update_entries()).await);
 
-        // The declared entries reach the comparison: with no grants listed,
+        // The declared entries reach the comparison: with only an unrelated grant listed,
         // the declared `apt-get update *` is missing.
         let diverging = FakeSudoList::answering("    (root) NOPASSWD: /usr/bin/other\n", 0);
         assert!(drift(&diverging, &resolver, apt_update_entries()).await);

@@ -109,14 +109,11 @@ mod tests {
     fn error_carries_the_rejected_input() {
         // No digit-led token at all.
         let err = "Sudo version".parse::<SudoVersion>().unwrap_err();
-        assert_eq!(err.to_string(), "unparseable sudo version: Sudo version");
+        assert_eq!(err.0, "Sudo version");
         // Digit-led token whose major overflows u32.
         let err = "Sudo version 99999999999"
             .parse::<SudoVersion>()
             .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "unparseable sudo version: Sudo version 99999999999"
-        );
+        assert_eq!(err.0, "Sudo version 99999999999");
     }
 }

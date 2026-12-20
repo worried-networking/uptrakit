@@ -34,6 +34,7 @@ uptrakit-shared-types = { workspace = true }
 uptrakit-wire = { workspace = true }
 
 [dev-dependencies]
+parking_lot = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
