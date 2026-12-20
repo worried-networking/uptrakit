@@ -572,6 +572,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn run_remote_on_returns_stdout_then_stderr_on_success() {
+        let reply = Ok(StreamingOutcome {
+            result: RemoteCommandResult {
+                stdout: "out\n".to_owned(),
+                stderr: "err\n".to_owned(),
+                exit_code: 0,
+            },
+            killed_by_signal: None,
+        });
+        let session = FakeSession::new(None, reply);
+        let got = run_remote_on(&session, &plain_ls(None), None, false)
+            .await
+            .expect("exit 0");
+        assert_eq!(got.output, "out\nerr\n");
+        assert_eq!(got.exit_code, 0);
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_maps_non_deadline_exec_error_to_command_spawn() {
+        let session =
+            FakeSession::new(None, Err(report!(Error::HostNotFound("boxy-7".to_owned()))));
+        let err = run_remote_on(&session, &plain_ls(None), None, false)
+            .await
+            .expect_err("transport error");
+        match err.current_context() {
+            CommandError::CommandSpawn(io) => {
+                assert_eq!(io.kind(), std::io::ErrorKind::Other);
+                assert!(io.to_string().contains("host not found: boxy-7"), "{io}");
+            }
+            other => panic!("expected CommandSpawn, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_maps_exit_code_above_i32_max_to_minus_one() {
+        let session = FakeSession::new(None, Ok(outcome(2_147_483_648, None)));
+        let err = run_remote_on(&session, &plain_ls(None), None, false)
+            .await
+            .expect_err("failure");
+        assert!(
+            matches!(err.current_context(), CommandError::CommandFailed(-1)),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn run_remote_on_maps_local_deadline_by_wrapper_state() {
         let wrapped = FakeSession::new(Some("/usr/bin/timeout"), deadline_error());
         let err = run_remote_on(&wrapped, &plain_ls(None), None, false)
