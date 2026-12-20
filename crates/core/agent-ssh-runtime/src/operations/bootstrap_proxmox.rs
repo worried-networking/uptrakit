@@ -600,11 +600,9 @@ pub(crate) async fn proxmox_bootstrap_execute(
                     install_helper_script(guest_executor.as_ref(), helper, use_sudo)
                         .await
                         .context_to::<Error>()?;
-                    resolved.push(ResolvedSudoCommand::new(
+                    resolved.push(ResolvedSudoCommand::from_entry(
                         helper.install_path.to_string(),
-                        entry.explanation.clone(),
-                        entry.needs_setenv,
-                        entry.root_backstop,
+                        entry,
                     ));
                 } else if let Some(path) =
                     resolve_command_path(guest_executor.as_ref(), &entry.command)
@@ -615,12 +613,7 @@ pub(crate) async fn proxmox_bootstrap_execute(
                         Some(suffix) => format!("{path} {suffix}"),
                         None => path,
                     };
-                    resolved.push(ResolvedSudoCommand::new(
-                        command_path,
-                        entry.explanation.clone(),
-                        entry.needs_setenv,
-                        entry.root_backstop,
-                    ));
+                    resolved.push(ResolvedSudoCommand::from_entry(command_path, entry));
                 }
             }
         }

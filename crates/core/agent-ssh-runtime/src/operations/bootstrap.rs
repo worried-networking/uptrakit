@@ -1923,6 +1923,60 @@ mod tests {
             calls.iter().any(|c| c.contains("sudoers.d/uptrakit-")),
             "sudoers write command must be recorded: {calls:?}"
         );
+
+        // Infra-contributed grants (pct/qm exec) never carry a root backstop:
+        // they run guest commands that receive per-call timeouts.
+        let pct = entries
+            .iter()
+            .find(|e| e.command_path == "/usr/sbin/pct exec *")
+            .expect("pct entry");
+        assert_eq!(pct.root_backstop, None);
+    }
+
+    #[tokio::test]
+    async fn resolve_plugin_sudo_commands_threads_the_root_backstop() {
+        let helper = uptrakit_plugin_infrastructure_registry::SudoHelperScript::new(
+            "/usr/local/bin/test-helper",
+            "#!/bin/sh\nexit 0\n",
+        );
+        let backstop = std::time::Duration::from_secs(730);
+        let cmds = vec![(
+            uptrakit_shared_types::PluginTypeId::new("test.plugin"),
+            vec![
+                SudoCommandEntry::new("test-helper", "helper probe")
+                    .with_helper_script(helper)
+                    .with_root_backstop(backstop),
+                SudoCommandEntry::new("apt-get", "refresh index")
+                    .with_args_suffix("update *")
+                    .with_root_backstop(backstop),
+                SudoCommandEntry::new("apt-get", "install package").with_args_suffix("install *"),
+            ],
+        )];
+        let executor = ScriptedRemoteExecutor::with_matcher(vec![(
+            "command -v",
+            script_result("/usr/bin/apt-get\n", 0),
+        )]);
+        let resolved = resolve_plugin_sudo_commands(&executor, &cmds, false)
+            .await
+            .expect("resolve");
+        let got: Vec<(&str, Option<u64>)> = resolved
+            .iter()
+            .map(|r| {
+                (
+                    r.command_path.as_str(),
+                    r.root_backstop.map(|d| d.as_secs()),
+                )
+            })
+            .collect();
+        // 730 s = 600 s default budget + 10 s kill grace + 120 s slack.
+        assert_eq!(
+            got,
+            vec![
+                ("/usr/local/bin/test-helper", Some(730)),
+                ("/usr/bin/apt-get update *", Some(730)),
+                ("/usr/bin/apt-get install *", None),
+            ]
+        );
     }
 
     #[tokio::test]

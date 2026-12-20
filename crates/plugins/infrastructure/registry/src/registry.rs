@@ -220,7 +220,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// Pins the M2.4 classification: exactly the seven refresh and read-only
+    /// Pins the root-backstop classification: exactly the seven refresh and read-only
     /// entries carry the root backstop, all with SUDO_REFRESH_BACKSTOP; no
     /// mutating entry does.
     #[test]

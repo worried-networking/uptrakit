@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,10 +17,12 @@ use uptrakit_command::{
     CommandExecutor, CommandSpec, LocalCommandExecutor, SudoAwareCommandExecutor, SudoContext,
 };
 use uptrakit_plugin_infrastructure_core::{HostCapabilities, HostRuntime, StandardHostRuntime};
-use uptrakit_plugin_infrastructure_registry::compatible_sudo_commands_for_host;
+use uptrakit_plugin_infrastructure_registry::{
+    SudoCommandEntry, compatible_sudo_commands_for_host,
+};
 use uptrakit_shared_types::op_timeouts::{DISCOVERY_OP_TIMEOUT, VERSION_CHECK_OP_TIMEOUT};
 use uptrakit_wire::{
-    AuditEventPayload, Capability, ControllerMessage, DisconnectReason, RegisterPayload,
+    AuditEventPayload, Capability, ControllerMessage, DisconnectReason, HostInfo, RegisterPayload,
     ReportHostsPayload, ServiceMessage, ServiceTransport, SetUpdateFreezePayload, TransportError,
 };
 
@@ -38,8 +41,31 @@ const SUDOERS_DRIFT_CHECK_BUDGET: Duration = Duration::from_secs(30);
 /// bootstrap/sync and after agent restarts, so this one trigger covers both
 /// "startup" and "sudoers-relevant config change".
 async fn detect_sudoers_drift(executor: Arc<dyn CommandExecutor>) -> bool {
-    let resolver = uptrakit_command::LocalRemoteExecutor;
-    if uptrakit_agent_core::sudoers::detect_is_root(&resolver)
+    let entries_executor = Arc::clone(&executor);
+    check_sudoers_drift(
+        executor.as_ref(),
+        &uptrakit_command::LocalRemoteExecutor,
+        async move || {
+            compatible_sudo_commands_for_host(entries_executor)
+                .await
+                .into_iter()
+                .flat_map(|(_plugin, entries)| entries)
+                .collect()
+        },
+    )
+    .await
+}
+
+/// [`detect_sudoers_drift`] with its collaborators injected: `executor` runs
+/// `sudo -n -l`, `resolver` answers `id -u`, `sudo -V` and `command -v`, and
+/// `entries` yields the declared sudo entries (called only once the live
+/// grants are known).
+async fn check_sudoers_drift(
+    executor: &dyn CommandExecutor,
+    resolver: &dyn uptrakit_command::RemoteExecutor,
+    entries: impl AsyncFnOnce() -> Vec<SudoCommandEntry>,
+) -> bool {
+    if uptrakit_agent_core::sudoers::detect_is_root(resolver)
         .await
         .unwrap_or(true)
     {
@@ -50,12 +76,8 @@ async fn detect_sudoers_drift(executor: Arc<dyn CommandExecutor>) -> bool {
         Ok(output) if output.exit_code == 0 => output.output,
         _ => return false,
     };
-    let entries: Vec<_> = compatible_sudo_commands_for_host(Arc::clone(&executor))
-        .await
-        .into_iter()
-        .flat_map(|(_plugin, entries)| entries)
-        .collect();
-    match uptrakit_agent_core::sudoers::verify_sudoers(&resolver, &grants, &entries).await {
+    let entries = entries().await;
+    match uptrakit_agent_core::sudoers::verify_sudoers(resolver, &grants, &entries).await {
         Ok(delta) if delta.is_empty() => false,
         Ok(delta) => {
             tracing::warn!(
@@ -69,6 +91,28 @@ async fn detect_sudoers_drift(executor: Arc<dyn CommandExecutor>) -> bool {
             tracing::warn!(error = %err, "sudoers self-verification failed; drift not recorded");
             false
         }
+    }
+}
+
+/// Run the drift `check` under [`SUDOERS_DRIFT_CHECK_BUDGET`] and, when it
+/// reports drift, record the `sudoers_drift` feature on `host_info`. A check
+/// that exceeds the budget records nothing.
+async fn record_sudoers_drift(host_info: &mut HostInfo, check: impl Future<Output = bool>) {
+    let drift = tokio::time::timeout(SUDOERS_DRIFT_CHECK_BUDGET, check)
+        .await
+        .unwrap_or_else(|_elapsed| {
+            tracing::warn!(
+                budget_secs = SUDOERS_DRIFT_CHECK_BUDGET.as_secs(),
+                "sudoers self-verification exceeded its budget; drift not recorded"
+            );
+            false
+        });
+    if drift {
+        host_info.features.get_or_insert_with(Vec::new).push(
+            uptrakit_shared_types::host_features::SUDOERS_DRIFT
+                .as_str()
+                .to_string(),
+        );
     }
 }
 
@@ -317,25 +361,11 @@ impl AgentRuntime {
 
         let mut host_info =
             uptrakit_agent_core::host_info::collect_host_info(self.executor.as_ref()).await;
-        let drift = tokio::time::timeout(
-            SUDOERS_DRIFT_CHECK_BUDGET,
+        record_sudoers_drift(
+            &mut host_info,
             detect_sudoers_drift(Arc::clone(&self.executor)),
         )
-        .await
-        .unwrap_or_else(|_elapsed| {
-            tracing::warn!(
-                budget_secs = SUDOERS_DRIFT_CHECK_BUDGET.as_secs(),
-                "sudoers self-verification exceeded its budget; drift not recorded"
-            );
-            false
-        });
-        if drift {
-            host_info.features.get_or_insert_with(Vec::new).push(
-                uptrakit_shared_types::host_features::SUDOERS_DRIFT
-                    .as_str()
-                    .to_string(),
-            );
-        }
+        .await;
         self.machine_id = host_info.machine_id.clone();
         self.pending_initial_report = Some(ReportHostsPayload {
             hosts: vec![host_info],
@@ -894,7 +924,7 @@ mod tests {
 
     use serde_json::json;
     use uptrakit_audit_log::{RuntimeAuditEmitter, RuntimeAuditEvent, RuntimeAuditForwarder};
-    use uptrakit_command::NoopCommandExecutor;
+    use uptrakit_command::{NoopCommandExecutor, RemoteCommandResult};
     use uptrakit_service_sdk::test_support::MockTransport;
     use uptrakit_wire::CheckVersionsPayload;
 
@@ -938,6 +968,265 @@ mod tests {
         fn forward(&self, event: &RuntimeAuditEvent) {
             self.events.lock().expect("lock").push(event.clone());
         }
+    }
+
+    // ── connect-time sudoers drift check ─────────────────────────────────
+
+    /// What a scripted fake answers for a matching command.
+    enum Reply {
+        Run(RemoteCommandResult),
+        FailToExecute,
+    }
+
+    /// [`uptrakit_command::RemoteExecutor`] fake: first rule whose needle is
+    /// contained in the command wins; unmatched commands exit 1 silently.
+    struct FakeResolver {
+        rules: Vec<(&'static str, Reply)>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl FakeResolver {
+        fn new(rules: Vec<(&'static str, Reply)>) -> Self {
+            Self {
+                rules,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    fn remote_ok(stdout: &str) -> Reply {
+        Reply::Run(RemoteCommandResult {
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            exit_code: 0,
+        })
+    }
+
+    #[async_trait::async_trait]
+    impl uptrakit_command::RemoteExecutor for FakeResolver {
+        async fn exec_command(
+            &self,
+            command: &str,
+        ) -> uptrakit_command::Result<RemoteCommandResult> {
+            self.calls.lock().expect("lock").push(command.to_string());
+            match self
+                .rules
+                .iter()
+                .find(|(needle, _)| command.contains(needle))
+            {
+                Some((_, Reply::Run(result))) => Ok(result.clone()),
+                Some((_, Reply::FailToExecute)) => {
+                    Err(rootcause::report!(uptrakit_command::CommandError::TimedOut))
+                }
+                None => Ok(RemoteCommandResult {
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    exit_code: 1,
+                }),
+            }
+        }
+    }
+
+    /// [`CommandExecutor`] fake answering `execute_quiet` with one canned
+    /// result and recording every spec.
+    struct FakeSudoList {
+        reply: Option<uptrakit_command::CommandOutput>,
+        specs: Mutex<Vec<CommandSpec>>,
+    }
+
+    impl FakeSudoList {
+        fn answering(output: &str, exit_code: i32) -> Self {
+            Self {
+                reply: Some(uptrakit_command::CommandOutput {
+                    output: output.to_string(),
+                    exit_code,
+                }),
+                specs: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl CommandExecutor for FakeSudoList {
+        async fn execute(
+            &self,
+            spec: &CommandSpec,
+            _output_tx: &tokio::sync::mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            self.execute_quiet(spec).await
+        }
+
+        async fn execute_quiet(
+            &self,
+            spec: &CommandSpec,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            self.specs.lock().expect("lock").push(spec.clone());
+            self.reply
+                .clone()
+                .ok_or_else(|| rootcause::report!(uptrakit_command::CommandError::TimedOut))
+        }
+    }
+
+    fn non_root_resolver(command_v_stdout: &str) -> FakeResolver {
+        FakeResolver::new(vec![
+            ("id -u", remote_ok("1000\n")),
+            ("sudo -V", remote_ok("Sudo version 1.9.13p3\n")),
+            ("command -v", remote_ok(command_v_stdout)),
+        ])
+    }
+
+    fn apt_update_entries() -> Vec<SudoCommandEntry> {
+        vec![
+            SudoCommandEntry::new("apt-get", "Refresh the APT package index")
+                .with_args_suffix("update *"),
+        ]
+    }
+
+    const MATCHING_GRANTS: &str = "    (root) NOPASSWD: /usr/bin/apt-get update *\n";
+
+    async fn drift(
+        executor: &FakeSudoList,
+        resolver: &FakeResolver,
+        entries: Vec<SudoCommandEntry>,
+    ) -> bool {
+        check_sudoers_drift(executor, resolver, async move || entries).await
+    }
+
+    #[tokio::test]
+    async fn drift_check_skips_a_root_agent_without_listing_sudo() {
+        let resolver = FakeResolver::new(vec![("id -u", remote_ok("0\n"))]);
+        let executor = FakeSudoList::answering("", 0);
+        assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+        assert!(executor.specs.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn drift_check_treats_an_unanswerable_id_probe_as_root() {
+        let resolver = FakeResolver::new(vec![("id -u", Reply::FailToExecute)]);
+        let executor = FakeSudoList::answering("", 0);
+        assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+        assert!(executor.specs.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn drift_check_lists_sudo_with_exactly_n_and_l() {
+        let resolver = non_root_resolver("/usr/bin/apt-get\n");
+        let executor = FakeSudoList::answering(MATCHING_GRANTS, 0);
+        drift(&executor, &resolver, apt_update_entries()).await;
+        let specs = executor.specs.lock().expect("lock");
+        assert_eq!(specs.len(), 1);
+        let exec = match &specs[0].mode {
+            uptrakit_command::CommandMode::Exec { program, args } => {
+                Some((program.clone(), args.clone()))
+            }
+            _ => None,
+        };
+        assert_eq!(
+            exec,
+            Some(("sudo".to_string(), vec!["-n".to_string(), "-l".to_string()]))
+        );
+    }
+
+    #[tokio::test]
+    async fn drift_check_is_false_when_sudo_list_fails() {
+        let resolver = non_root_resolver("/usr/bin/apt-get\n");
+        // Non-zero exit: no passwordless sudo, so there is nothing to verify
+        // even though the declared entry has no grant in this output.
+        let executor = FakeSudoList::answering("sudo: a password is required", 1);
+        assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+        // A `sudo -n -l` that cannot execute at all reads the same way.
+        let executor = FakeSudoList {
+            reply: None,
+            specs: Mutex::new(Vec::new()),
+        };
+        assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+    }
+
+    #[tokio::test]
+    async fn drift_check_is_false_when_grants_match_and_true_when_they_diverge() {
+        let resolver = non_root_resolver("/usr/bin/apt-get\n");
+        let matching = FakeSudoList::answering(MATCHING_GRANTS, 0);
+        assert!(!drift(&matching, &resolver, apt_update_entries()).await);
+
+        // The declared entries reach the comparison: with no grants listed,
+        // the declared `apt-get update *` is missing.
+        let diverging = FakeSudoList::answering("    (root) NOPASSWD: /usr/bin/other\n", 0);
+        assert!(drift(&diverging, &resolver, apt_update_entries()).await);
+
+        // With nothing declared there is nothing to diverge from.
+        assert!(!drift(&diverging, &resolver, Vec::new()).await);
+    }
+
+    #[tokio::test]
+    async fn drift_check_is_false_when_verification_errors() {
+        let resolver = FakeResolver::new(vec![
+            ("id -u", remote_ok("1000\n")),
+            ("sudo -V", remote_ok("Sudo version 1.9.13p3\n")),
+            ("command -v", Reply::FailToExecute),
+        ]);
+        let executor = FakeSudoList::answering("", 0);
+        assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+    }
+
+    fn host_info_with(features: Option<Vec<String>>) -> HostInfo {
+        HostInfo {
+            machine_id: "test-machine".to_string(),
+            os_type: None,
+            os_version: None,
+            architecture: None,
+            hostname: None,
+            ip_address: None,
+            agent_host_id: None,
+            features,
+        }
+    }
+
+    async fn check_after(delay: Duration, result: bool) -> bool {
+        tokio::time::sleep(delay).await;
+        result
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drift_is_recorded_as_exactly_the_sudoers_drift_feature() {
+        let mut info = host_info_with(Some(vec!["other".to_string()]));
+        record_sudoers_drift(&mut info, async { true }).await;
+        assert_eq!(
+            info.features,
+            Some(vec!["other".to_string(), "sudoers_drift".to_string()])
+        );
+        let mut info = host_info_with(None);
+        record_sudoers_drift(&mut info, async { true }).await;
+        assert_eq!(info.features, Some(vec!["sudoers_drift".to_string()]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_drift_pushes_no_feature() {
+        let mut info = host_info_with(Some(vec!["other".to_string()]));
+        record_sudoers_drift(&mut info, async { false }).await;
+        assert_eq!(info.features, Some(vec!["other".to_string()]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drift_check_budget_is_thirty_seconds() {
+        let budget = Duration::from_secs(30);
+        let mut info = host_info_with(None);
+        record_sudoers_drift(
+            &mut info,
+            check_after(budget - Duration::from_millis(1), true),
+        )
+        .await;
+        assert_eq!(info.features, Some(vec!["sudoers_drift".to_string()]));
+
+        let mut info = host_info_with(None);
+        record_sudoers_drift(
+            &mut info,
+            check_after(budget + Duration::from_millis(1), true),
+        )
+        .await;
+        assert_eq!(
+            info.features, None,
+            "a check past the budget records nothing"
+        );
     }
 
     #[tokio::test]

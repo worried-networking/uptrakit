@@ -88,7 +88,17 @@ async fn exec_local(
     command: &str,
     deadline: std::time::Duration,
 ) -> crate::Result<RemoteCommandResult> {
-    let run = tokio::process::Command::new("sh")
+    exec_with_shell("sh", command, deadline).await
+}
+
+/// [`exec_local`] with the shell program injected, so the spawn-failure path
+/// is reachable without removing `sh` from the host.
+async fn exec_with_shell(
+    shell: &str,
+    command: &str,
+    deadline: std::time::Duration,
+) -> crate::Result<RemoteCommandResult> {
+    let run = tokio::process::Command::new(shell)
         .arg("-c")
         .arg(command)
         // Provisioning runs unattended (PVEHS `/usr/bin/update` calls it);
@@ -131,6 +141,43 @@ mod tests {
             !marker.exists(),
             "the timed-out child must be killed, not left running"
         );
+    }
+
+    /// Real child: a child that reads stdin must see EOF at once (stdin is
+    /// closed), not wait on the caller's stdin. A generous real deadline only
+    /// bounds a regression; the passing path returns immediately.
+    #[tokio::test]
+    async fn local_exec_closes_stdin() {
+        let result = exec_local("cat; echo done", std::time::Duration::from_secs(20))
+            .await
+            .expect("cat must see EOF and finish");
+        assert_eq!(result.stdout, "done\n");
+        assert_eq!(result.exit_code, 0);
+    }
+
+    #[tokio::test]
+    async fn spawn_failure_maps_to_command_spawn() {
+        let err = exec_with_shell(
+            "/nonexistent/uptrakit-test-shell",
+            "true",
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .expect_err("spawn must fail");
+        assert!(
+            matches!(err.current_context(), CommandError::CommandSpawn(_)),
+            "{err:?}"
+        );
+    }
+
+    /// A child killed by a signal has no exit code; it reports `u32::MAX`,
+    /// never a success-looking `0`.
+    #[tokio::test]
+    async fn signal_killed_child_reports_u32_max_exit_code() {
+        let result = exec_local("kill -9 $$", std::time::Duration::from_secs(20))
+            .await
+            .expect("the child ran");
+        assert_eq!(result.exit_code, u32::MAX);
     }
 
     /// `exec_command` resolves the default command deadline: with the clock

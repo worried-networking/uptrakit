@@ -98,4 +98,25 @@ mod tests {
         let short: SudoVersion = "2.0".parse().expect("parses");
         assert_eq!(short, SudoVersion::new(2, 0, 0));
     }
+
+    #[test]
+    fn major_only_version_defaults_minor_and_patch_to_zero() {
+        let v: SudoVersion = "Sudo version 2".parse().expect("parses");
+        assert_eq!(v, SudoVersion::new(2, 0, 0));
+    }
+
+    #[test]
+    fn error_carries_the_rejected_input() {
+        // No digit-led token at all.
+        let err = "Sudo version".parse::<SudoVersion>().unwrap_err();
+        assert_eq!(err.to_string(), "unparseable sudo version: Sudo version");
+        // Digit-led token whose major overflows u32.
+        let err = "Sudo version 99999999999"
+            .parse::<SudoVersion>()
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "unparseable sudo version: Sudo version 99999999999"
+        );
+    }
 }

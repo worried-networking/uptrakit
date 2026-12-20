@@ -337,6 +337,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provision_renders_root_backstop_for_backstopped_helper_entries() {
+        let helper = SudoHelperScript::new("/usr/local/bin/test-helper", "#!/bin/sh\nexit 0\n");
+        let entries = vec![
+            SudoCommandEntry::new("test-helper", "read-only version probe")
+                .with_helper_script(helper)
+                .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
+        ];
+        let executor = ScriptedRemoteExecutor::new([
+            stdout_result("0\n"),                     // id -u → root
+            stdout_result(""),                        // helper install (tee + chmod 755)
+            stdout_result("Sudo version 1.9.13p3\n"), // sudo -V
+            stdout_result("/usr/sbin/visudo\n"),      // command -v visudo
+            stdout_result(""),                        // combined sudoers write+validate+move
+            err_result("no docker group"),            // getent group docker → skip
+        ]);
+        provision_host(&executor, "uptrakit", entries)
+            .await
+            .expect("provision");
+        let calls = executor.recorded_calls();
+        let sudoers_call = calls
+            .iter()
+            .find(|c| c.contains("visudo") && c.contains(".tmp"))
+            .expect("sudoers write call");
+        // 730 s = the 600 s default command budget + 10 s kill grace + 120 s slack.
+        assert!(
+            sudoers_call.contains("TIMEOUT=730 NOPASSWD: /usr/local/bin/test-helper"),
+            "{calls:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn provision_visudo_failure_propagates_error() {
         let entries = vec![SudoCommandEntry::new("apt-get", "package updates")];
         let executor = ScriptedRemoteExecutor::new([

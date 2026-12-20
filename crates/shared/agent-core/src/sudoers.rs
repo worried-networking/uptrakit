@@ -86,6 +86,18 @@ impl ResolvedSudoCommand {
             root_backstop,
         }
     }
+
+    /// The resolved form of a declared `entry` at `command_path`: the
+    /// explanation, `SETENV:` flag and `TIMEOUT=` backstop all come from the
+    /// declaration.
+    pub fn from_entry(command_path: String, entry: &SudoCommandEntry) -> Self {
+        Self::new(
+            command_path,
+            entry.explanation.clone(),
+            entry.needs_setenv,
+            entry.root_backstop,
+        )
+    }
 }
 
 /// Describes what to write to the sudoers file.
@@ -912,6 +924,167 @@ mod tests {
             vec!["/usr/local/bin/uptrakit-phs-version".to_string()]
         );
         assert_eq!(exec.recorded_calls(), vec!["sudo -V".to_string()]);
+    }
+
+    /// Executor whose every command fails to execute at all.
+    struct FailingRemoteExecutor;
+
+    #[async_trait]
+    impl RemoteExecutor for FailingRemoteExecutor {
+        async fn exec_command(
+            &self,
+            _command: &str,
+        ) -> uptrakit_command::Result<RemoteCommandResult> {
+            Err(rootcause::report!(uptrakit_command::CommandError::TimedOut))
+        }
+    }
+
+    #[test]
+    fn from_entry_carries_the_declared_explanation_setenv_and_backstop() {
+        let entry = SudoCommandEntry::new("apt-get", "Refresh the APT package index")
+            .with_setenv()
+            .with_root_backstop(SUDO_REFRESH_BACKSTOP);
+        let cmd = ResolvedSudoCommand::from_entry("/usr/bin/apt-get update *".to_string(), &entry);
+        assert_eq!(cmd.command_path, "/usr/bin/apt-get update *");
+        assert_eq!(cmd.explanation, "Refresh the APT package index");
+        assert!(cmd.needs_setenv);
+        // 730 s = 600 s default budget + 10 s kill grace + 120 s slack.
+        assert_eq!(cmd.root_backstop, Some(std::time::Duration::from_secs(730)));
+        let plain = ResolvedSudoCommand::from_entry(
+            "/usr/bin/npm".to_string(),
+            &SudoCommandEntry::new("npm", "npm"),
+        );
+        assert_eq!(plain.root_backstop, None);
+        assert!(!plain.needs_setenv);
+    }
+
+    #[test]
+    fn resolved_sudo_command_new_keeps_every_field() {
+        let cmd = ResolvedSudoCommand::new(
+            "/usr/bin/apt-get update *".to_string(),
+            "Refresh the APT package index".to_string(),
+            true,
+            Some(std::time::Duration::from_secs(730)),
+        );
+        assert_eq!(cmd.command_path, "/usr/bin/apt-get update *");
+        assert_eq!(cmd.explanation, "Refresh the APT package index");
+        assert!(cmd.needs_setenv);
+        assert_eq!(cmd.root_backstop, Some(std::time::Duration::from_secs(730)));
+    }
+
+    #[tokio::test]
+    async fn probe_is_false_when_sudo_v_cannot_execute() {
+        assert!(!probe_sudo_timeout_support(&FailingRemoteExecutor).await);
+    }
+
+    #[tokio::test]
+    async fn probe_is_false_on_nonzero_exit_even_with_a_supported_version() {
+        let exec = ScriptedRemoteExecutor::new([RemoteCommandResult {
+            stdout: SUDO_NEW.to_string(),
+            stderr: String::new(),
+            exit_code: 1,
+        }]);
+        assert!(!probe_sudo_timeout_support(&exec).await);
+    }
+
+    #[tokio::test]
+    async fn probe_reads_the_first_line_only() {
+        // The supported version is on a later line; the first line names
+        // another implementation, so the probe must say no.
+        let exec =
+            ScriptedRemoteExecutor::new([stdout_result("sudo-rs 0.2.8\nSudo version 1.9.13p3\n")]);
+        assert!(!probe_sudo_timeout_support(&exec).await);
+        // And the converse: a supported first line wins over a later one.
+        let exec =
+            ScriptedRemoteExecutor::new([stdout_result("Sudo version 1.9.13p3\nsudo-rs 0.2.8\n")]);
+        assert!(probe_sudo_timeout_support(&exec).await);
+    }
+
+    #[test]
+    fn delta_is_empty_only_when_both_lists_are_empty() {
+        assert!(SudoersDelta::default().is_empty());
+        let only_commands = SudoersDelta {
+            missing_commands: vec!["/usr/bin/apt-get update *".to_string()],
+            missing_timeouts: vec![],
+        };
+        assert!(!only_commands.is_empty());
+        let only_timeouts = SudoersDelta {
+            missing_commands: vec![],
+            missing_timeouts: vec!["/usr/bin/apt-get update *".to_string()],
+        };
+        assert!(!only_timeouts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_propagates_a_resolver_execution_error() {
+        let result = verify_sudoers(&FailingRemoteExecutor, "", &[refresh_entry()]).await;
+        assert!(
+            result.is_err(),
+            "a failed `command -v` must not read as clean"
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_keeps_checking_after_an_unresolved_entry() {
+        let exec = ScriptedRemoteExecutor::new([
+            stdout_result(SUDO_NEW),
+            RemoteCommandResult {
+                stdout: String::new(),
+                stderr: String::new(),
+                exit_code: 1,
+            },
+            stdout_result("/usr/bin/apt-get\n"),
+        ]);
+        // First entry does not resolve; the second one has no grant.
+        let delta = verify_sudoers(&exec, "", &[refresh_entry(), install_entry()])
+            .await
+            .expect("verify");
+        assert_eq!(
+            delta.missing_commands,
+            vec!["/usr/bin/apt-get install *".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_matches_an_entry_without_args_suffix_by_bare_path() {
+        let exec =
+            ScriptedRemoteExecutor::new([stdout_result(SUDO_NEW), stdout_result("/usr/bin/npm\n")]);
+        let entry = SudoCommandEntry::new("npm", "Manage global npm packages");
+        let delta = verify_sudoers(&exec, "    (root) NOPASSWD: /usr/bin/npm\n", &[entry])
+            .await
+            .expect("verify");
+        assert!(delta.is_empty(), "{delta:?}");
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_does_not_match_a_grant_for_a_longer_path() {
+        // `/opt/x/usr/bin/apt-get update *` ends with the declared spec text
+        // but is a different command: the match needs a separating space.
+        let exec = ScriptedRemoteExecutor::new([
+            stdout_result(SUDO_NEW),
+            stdout_result("/usr/bin/apt-get\n"),
+        ]);
+        let grants = "    (root) NOPASSWD: /opt/x/usr/bin/apt-get update *\n";
+        let delta = verify_sudoers(&exec, grants, &[refresh_entry()])
+            .await
+            .expect("verify");
+        assert_eq!(
+            delta.missing_commands,
+            vec!["/usr/bin/apt-get update *".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_reads_comma_separated_options() {
+        let exec = ScriptedRemoteExecutor::new([
+            stdout_result(SUDO_NEW),
+            stdout_result("/usr/bin/apt-get\n"),
+        ]);
+        let grants = "    (root) TIMEOUT=730,SETENV: NOPASSWD: /usr/bin/apt-get update *\n";
+        let delta = verify_sudoers(&exec, grants, &[refresh_entry()])
+            .await
+            .expect("verify");
+        assert!(delta.is_empty(), "{delta:?}");
     }
 
     #[test]
