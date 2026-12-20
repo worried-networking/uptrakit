@@ -148,11 +148,26 @@ mod tests {
     /// bounds a regression; the passing path returns immediately.
     #[tokio::test]
     async fn local_exec_closes_stdin() {
+        // `cat` sees EOF only when stdin is closed or /dev/null; a regression
+        // that inherits the runner's stdin would block it (bounded by the deadline).
         let result = exec_local("cat; echo done", std::time::Duration::from_secs(20))
             .await
             .expect("cat must see EOF and finish");
         assert_eq!(result.stdout, "done\n");
         assert_eq!(result.exit_code, 0);
+    }
+
+    /// The child's stdin is /dev/null regardless of what the test runner's own
+    /// stdin is (so an inherited stdin is caught deterministically).
+    #[tokio::test]
+    async fn local_exec_gives_the_child_dev_null_as_stdin() {
+        let result = exec_local(
+            "[ /dev/stdin -ef /dev/null ] && echo null || echo other",
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .expect("the child ran");
+        assert_eq!(result.stdout, "null\n");
     }
 
     #[tokio::test]

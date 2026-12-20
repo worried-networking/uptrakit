@@ -473,19 +473,12 @@ pub(crate) async fn sync_execute(
                     install_helper_script(&executor, helper, privileged)
                         .await
                         .map_err(|e| format!("failed to install helper script: {e}"))?;
-                    resolved.push(ResolvedSudoCommand::from_entry(
-                        helper.install_path.to_string(),
-                        entry,
-                    ));
+                    resolved.push(ResolvedSudoCommand::for_helper(helper, entry));
                 } else if let Some(path) = resolve_command_path(&executor, &entry.command)
                     .await
                     .map_err(|e| format!("failed to resolve command path: {e}"))?
                 {
-                    let command_path = match &entry.args_suffix {
-                        Some(suffix) => format!("{path} {suffix}"),
-                        None => path,
-                    };
-                    resolved.push(ResolvedSudoCommand::from_entry(command_path, entry));
+                    resolved.push(ResolvedSudoCommand::for_resolved_path(path, entry));
                 }
             }
         }

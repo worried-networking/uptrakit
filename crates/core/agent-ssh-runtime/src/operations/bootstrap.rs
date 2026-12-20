@@ -1924,6 +1924,9 @@ mod tests {
             .find(|e| e.command_path == "/usr/sbin/pct exec *")
             .expect("pct entry");
         assert_eq!(pct.root_backstop, None);
+        // The Proxmox plugin declares the pct entry with `needs_setenv: false`
+        // (plugin.rs infra sudo commands); the SETENV tag must follow it.
+        assert!(!pct.needs_setenv, "pct entry must not gain SETENV");
     }
 
     #[tokio::test]

@@ -98,6 +98,23 @@ impl ResolvedSudoCommand {
             entry.root_backstop,
         )
     }
+
+    /// The grant for a helper-script `entry`: it names the helper's install
+    /// path, never the bare command, and needs no `command -v` resolution.
+    pub fn for_helper(helper: &SudoHelperScript, entry: &SudoCommandEntry) -> Self {
+        Self::from_entry(helper.install_path.to_string(), entry)
+    }
+
+    /// The grant for a plain `entry` whose `command -v` resolved to
+    /// `resolved_path`: the absolute path (not the bare command) followed by
+    /// the entry's `args_suffix`, when it declares one.
+    pub fn for_resolved_path(resolved_path: String, entry: &SudoCommandEntry) -> Self {
+        let command_path = match &entry.args_suffix {
+            Some(suffix) => format!("{resolved_path} {suffix}"),
+            None => resolved_path,
+        };
+        Self::from_entry(command_path, entry)
+    }
 }
 
 /// Describes what to write to the sudoers file.
@@ -1031,6 +1048,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn for_helper_names_the_install_path_not_the_command() {
+        let helper = SudoHelperScript::new("/usr/local/sbin/uptrakit-helper", "#!/bin/sh\n");
+        let entry =
+            SudoCommandEntry::new("helper-cmd", "Run the helper").with_helper_script(helper);
+        let helper = entry.helper_script.as_ref().expect("helper declared");
+        let resolved = ResolvedSudoCommand::for_helper(helper, &entry);
+        assert_eq!(resolved.command_path, "/usr/local/sbin/uptrakit-helper");
+        assert_eq!(resolved.explanation, "Run the helper");
+    }
+
+    #[test]
+    fn for_resolved_path_names_the_resolved_path_with_the_args_suffix() {
+        let with_suffix = SudoCommandEntry::new("apt-get", "Refresh").with_args_suffix("update *");
+        assert_eq!(
+            ResolvedSudoCommand::for_resolved_path("/usr/bin/apt-get".to_string(), &with_suffix)
+                .command_path,
+            "/usr/bin/apt-get update *"
+        );
+        let bare = SudoCommandEntry::new("npm", "Manage npm");
+        assert_eq!(
+            ResolvedSudoCommand::for_resolved_path("/usr/bin/npm".to_string(), &bare).command_path,
+            "/usr/bin/npm"
+        );
+    }
+
     #[tokio::test]
     async fn verify_sudoers_matches_an_entry_without_args_suffix_by_bare_path() {
         let exec =
@@ -1040,6 +1083,50 @@ mod tests {
             .await
             .expect("verify");
         assert!(delta.is_empty(), "{delta:?}");
+    }
+
+    /// Grants hold the escaped spec as `generate_sudoers_content` writes it
+    /// (`,`, `:`, `=`, `\\` get a backslash), so verification must compare
+    /// against the escaped rendering, not the raw command text.
+    #[tokio::test]
+    async fn verify_sudoers_matches_a_grant_with_escaped_args() {
+        let exec = ScriptedRemoteExecutor::new([
+            stdout_result(SUDO_NEW),
+            stdout_result("/usr/bin/apt-get\n"),
+        ]);
+        let entry = SudoCommandEntry::new("apt-get", "Refresh with an option")
+            .with_args_suffix("-o Dpkg::Options=x update *");
+        // `Dpkg::Options=x` escaped: each `:` and the `=` gets one backslash.
+        let grants = "    (root) NOPASSWD: /usr/bin/apt-get -o Dpkg\\:\\:Options\\=x update *\n";
+        let delta = verify_sudoers(&exec, grants, &[entry])
+            .await
+            .expect("verify");
+        assert!(delta.is_empty(), "{delta:?}");
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_matches_a_grant_line_with_trailing_whitespace() {
+        let exec =
+            ScriptedRemoteExecutor::new([stdout_result(SUDO_NEW), stdout_result("/usr/bin/npm\n")]);
+        let entry = SudoCommandEntry::new("npm", "Manage global npm packages");
+        let delta = verify_sudoers(&exec, "    (root) NOPASSWD: /usr/bin/npm  \t\n", &[entry])
+            .await
+            .expect("verify");
+        assert!(delta.is_empty(), "{delta:?}");
+    }
+
+    /// A command path that merely ends in the letters `ALL` is not a blanket
+    /// `ALL` grant: the blanket form needs the separating space.
+    #[tokio::test]
+    async fn verify_sudoers_does_not_treat_a_path_ending_in_all_as_blanket() {
+        let exec =
+            ScriptedRemoteExecutor::new([stdout_result(SUDO_NEW), stdout_result("/usr/bin/npm\n")]);
+        let entry = SudoCommandEntry::new("npm", "Manage global npm packages");
+        let grants = "    (root) NOPASSWD: /usr/local/bin/FIREWALL\n";
+        let delta = verify_sudoers(&exec, grants, &[entry])
+            .await
+            .expect("verify");
+        assert_eq!(delta.missing_commands, vec!["/usr/bin/npm".to_string()]);
     }
 
     #[tokio::test]

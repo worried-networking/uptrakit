@@ -115,5 +115,10 @@ mod tests {
             .parse::<SudoVersion>()
             .unwrap_err();
         assert_eq!(err.0, "Sudo version 99999999999");
+        // The message must carry the payload, so an operator sees what was rejected.
+        assert!(
+            err.to_string().contains("Sudo version 99999999999"),
+            "{err}"
+        );
     }
 }
