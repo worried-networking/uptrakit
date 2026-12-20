@@ -351,6 +351,58 @@ fn timeout_probe_passes(noop_exit: u32, expiry_exit: u32) -> bool {
 /// wrapper for the session.
 const TIMEOUT_PROBE_STEP_BUDGET: Duration = Duration::from_secs(10);
 
+/// Extracts the `timeout` binary path from `command -v timeout` output.
+/// The output is remote-reported, so only one absolute path with no control
+/// characters is accepted (aliases, functions, bare names and multi-line
+/// output are rejected). The caller still shell-escapes the path.
+fn parse_probed_timeout_path(stdout: &str) -> Option<String> {
+    let path = stdout.trim();
+    (path.starts_with('/') && !path.chars().any(char::is_control)).then(|| path.to_string())
+}
+
+/// Runs the three-step `timeout(1)` probe through `exec`, which executes one
+/// remote command under the given deadline. `Some(path)` (unescaped) when the
+/// remote has a GNU-compatible `timeout`; any failure or exec error is `None`.
+async fn probe_timeout_path<F, Fut>(mut exec: F) -> Option<String>
+where
+    F: FnMut(String, Duration) -> Fut,
+    Fut: Future<Output = Result<RemoteCommandResult>>,
+{
+    let lookup = exec("command -v timeout".to_string(), TIMEOUT_PROBE_STEP_BUDGET)
+        .await
+        .ok()?;
+    if lookup.exit_code != 0 {
+        return None;
+    }
+    let path = parse_probed_timeout_path(&lookup.stdout)?;
+    let escaped = uptrakit_command::shell_escape(&path);
+    let noop = exec(format!("{escaped} -k 1 1 true"), TIMEOUT_PROBE_STEP_BUDGET)
+        .await
+        .ok()?;
+    let expiry = exec(
+        format!("{escaped} -k 1 0.2 sleep 5"),
+        TIMEOUT_PROBE_STEP_BUDGET,
+    )
+    .await
+    .ok()?;
+    timeout_probe_passes(noop.exit_code, expiry.exit_code).then_some(path)
+}
+
+/// Session-lifetime cache of the `timeout(1)` probe verdict. A `None`
+/// verdict is cached too; pool IDLE_TTL expiry re-probes on reconnect.
+#[derive(Default)]
+pub(crate) struct TimeoutProbeCache(tokio::sync::OnceCell<Option<String>>);
+
+impl TimeoutProbeCache {
+    /// Returns the cached verdict, awaiting `probe` only on the first call.
+    pub(crate) async fn get_or_probe(
+        &self,
+        probe: impl Future<Output = Option<String>>,
+    ) -> Option<String> {
+        self.0.get_or_init(|| probe).await.clone()
+    }
+}
+
 /// The SSH `exit-signal` name when the remote command ended by a signal
 /// WITHOUT sending an `exit-status`; `None` otherwise (an exit status wins —
 /// the signal is then informational and stays folded into stderr).
@@ -411,7 +463,7 @@ pub(crate) struct SshSession {
     /// remote has a wrapper-compatible binary, `None` when it has not.
     /// Cached for the session's lifetime; pool IDLE_TTL expiry re-probes
     /// naturally on reconnect.
-    timeout_probe: tokio::sync::OnceCell<Option<String>>,
+    timeout_probe: TimeoutProbeCache,
 }
 
 impl SshSession {
@@ -482,41 +534,10 @@ impl SshSession {
     /// deadline still bounds every command). Probes at most once per session.
     pub(crate) async fn timeout_wrapper_path(&self) -> Option<String> {
         self.timeout_probe
-            .get_or_init(|| async {
-                let path = match self
-                    .exec_command_with_timeout(
-                        "command -v timeout",
-                        Some(TIMEOUT_PROBE_STEP_BUDGET),
-                    )
-                    .await
-                {
-                    Ok(res) if res.exit_code == 0 => res.stdout.trim().to_string(),
-                    _ => return None,
-                };
-                // Remote-reported: accept only one absolute path with no
-                // control characters (shell_escape below still quotes it).
-                if !path.starts_with('/') || path.chars().any(char::is_control) {
-                    return None;
-                }
-                let escaped = uptrakit_command::shell_escape(&path);
-                let noop = self
-                    .exec_command_with_timeout(
-                        &format!("{escaped} -k 1 1 true"),
-                        Some(TIMEOUT_PROBE_STEP_BUDGET),
-                    )
-                    .await
-                    .ok()?;
-                let expiry = self
-                    .exec_command_with_timeout(
-                        &format!("{escaped} -k 1 0.2 sleep 5"),
-                        Some(TIMEOUT_PROBE_STEP_BUDGET),
-                    )
-                    .await
-                    .ok()?;
-                timeout_probe_passes(noop.exit_code, expiry.exit_code).then_some(path)
-            })
+            .get_or_probe(probe_timeout_path(|command, budget| async move {
+                self.exec_command_with_timeout(&command, Some(budget)).await
+            }))
             .await
-            .clone()
     }
 
     /// Execute a command with an explicit deadline (`None` = unbounded; only
@@ -1231,7 +1252,7 @@ pub(crate) async fn connect_and_authenticate(
             handle,
             hostname: config.hostname.clone(),
             server_software,
-            timeout_probe: tokio::sync::OnceCell::new(),
+            timeout_probe: TimeoutProbeCache::default(),
         },
         fp,
     ))
@@ -1929,6 +1950,169 @@ mod tests {
         assert!(!timeout_probe_passes(0, 143));
         assert!(!timeout_probe_passes(127, 127));
         assert!(!timeout_probe_passes(1, 124));
+    }
+
+    #[test]
+    fn parse_probed_timeout_path_accepts_only_one_absolute_clean_path() {
+        assert_eq!(
+            parse_probed_timeout_path("/usr/bin/timeout\n").as_deref(),
+            Some("/usr/bin/timeout")
+        );
+        assert_eq!(parse_probed_timeout_path("timeout\n"), None);
+        assert_eq!(
+            parse_probed_timeout_path("alias timeout='busybox timeout'"),
+            None
+        );
+        assert_eq!(
+            parse_probed_timeout_path("/usr/bin/timeout\n/bin/timeout"),
+            None
+        );
+        assert_eq!(parse_probed_timeout_path("/usr/bin/time\tout"), None);
+        assert_eq!(parse_probed_timeout_path(""), None);
+    }
+
+    /// Scripted runner: pops one scripted reply per call and records every
+    /// `(command, budget)` pair.
+    struct ProbeScript {
+        replies: parking_lot::Mutex<std::collections::VecDeque<Result<RemoteCommandResult>>>,
+        calls: parking_lot::Mutex<Vec<(String, Duration)>>,
+    }
+
+    impl ProbeScript {
+        fn new(replies: Vec<Result<RemoteCommandResult>>) -> Self {
+            Self {
+                replies: parking_lot::Mutex::new(replies.into()),
+                calls: parking_lot::Mutex::new(Vec::new()),
+            }
+        }
+
+        async fn run(&self) -> Option<String> {
+            probe_timeout_path(|command, budget| {
+                self.calls.lock().push((command, budget));
+                let reply = self
+                    .replies
+                    .lock()
+                    .pop_front()
+                    .unwrap_or_else(|| Err(report!(Error::SshCommandTimedOut(budget))));
+                async move { reply }
+            })
+            .await
+        }
+
+        fn commands(&self) -> Vec<String> {
+            self.calls.lock().iter().map(|(c, _)| c.clone()).collect()
+        }
+    }
+
+    fn reply(stdout: &str, exit_code: u32) -> Result<RemoteCommandResult> {
+        Ok(RemoteCommandResult {
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            exit_code,
+        })
+    }
+
+    fn exec_error() -> Result<RemoteCommandResult> {
+        Err(report!(Error::SshCommandTimedOut(Duration::from_secs(10))))
+    }
+
+    #[tokio::test]
+    async fn probe_full_success_returns_unescaped_path_and_runs_literal_commands() {
+        let script = ProbeScript::new(vec![
+            reply("/usr/bin/timeout\n", 0),
+            reply("", 0),
+            reply("", 124),
+        ]);
+        assert_eq!(script.run().await.as_deref(), Some("/usr/bin/timeout"));
+        assert_eq!(
+            script.commands(),
+            vec![
+                "command -v timeout",
+                "'/usr/bin/timeout' -k 1 1 true",
+                "'/usr/bin/timeout' -k 1 0.2 sleep 5",
+            ]
+        );
+        for (command, budget) in script.calls.lock().iter() {
+            assert_eq!(*budget, Duration::from_secs(10), "{command}");
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_failed_lookup_without_further_calls() {
+        let script = ProbeScript::new(vec![reply("/usr/bin/timeout\n", 1)]);
+        assert_eq!(script.run().await, None);
+        assert_eq!(script.commands(), vec!["command -v timeout"]);
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_relative_path_without_further_calls() {
+        let script = ProbeScript::new(vec![reply("timeout\n", 0)]);
+        assert_eq!(script.run().await, None);
+        assert_eq!(script.commands().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_noop_failure_and_non_gnu_expiry_code() {
+        let script = ProbeScript::new(vec![
+            reply("/usr/bin/timeout\n", 0),
+            reply("", 1),
+            reply("", 124),
+        ]);
+        assert_eq!(script.run().await, None);
+        let script = ProbeScript::new(vec![
+            reply("/usr/bin/timeout\n", 0),
+            reply("", 0),
+            reply("", 143),
+        ]);
+        assert_eq!(script.run().await, None);
+        // Swapped arguments would read (noop=124, expiry=0) as a pass.
+        let script = ProbeScript::new(vec![
+            reply("/usr/bin/timeout\n", 0),
+            reply("", 124),
+            reply("", 0),
+        ]);
+        assert_eq!(script.run().await, None);
+    }
+
+    #[tokio::test]
+    async fn probe_exec_error_at_any_step_disables_wrapper() {
+        for failing_step in 0..3 {
+            let mut replies = vec![reply("/usr/bin/timeout\n", 0), reply("", 0), reply("", 124)];
+            replies[failing_step] = exec_error();
+            let script = ProbeScript::new(replies);
+            assert_eq!(script.run().await, None, "step {failing_step}");
+            assert_eq!(script.commands().len(), failing_step + 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_cache_probes_once_and_caches_both_verdicts() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let count = AtomicUsize::new(0);
+        let cache = TimeoutProbeCache::default();
+        let probe = || async {
+            count.fetch_add(1, Ordering::SeqCst);
+            Some("/usr/bin/timeout".to_string())
+        };
+        assert_eq!(
+            cache.get_or_probe(probe()).await.as_deref(),
+            Some("/usr/bin/timeout")
+        );
+        assert_eq!(
+            cache.get_or_probe(probe()).await.as_deref(),
+            Some("/usr/bin/timeout")
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        let none_count = AtomicUsize::new(0);
+        let none_cache = TimeoutProbeCache::default();
+        let none_probe = || async {
+            none_count.fetch_add(1, Ordering::SeqCst);
+            None
+        };
+        assert_eq!(none_cache.get_or_probe(none_probe()).await, None);
+        assert_eq!(none_cache.get_or_probe(none_probe()).await, None);
+        assert_eq!(none_count.load(Ordering::SeqCst), 1);
     }
 
     #[test]

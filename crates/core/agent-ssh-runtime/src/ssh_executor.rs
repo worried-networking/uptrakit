@@ -12,6 +12,7 @@
 //! RouterOS-specific command encoding instead.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use rootcause::prelude::*;
@@ -112,55 +113,89 @@ impl PosixSshCommandExecutor {
         output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
         log_failures: bool,
     ) -> uptrakit_command::Result<CommandOutput> {
-        let resolved = spec.timeout.unwrap_or(DEFAULT_COMMAND_TIMEOUT);
-        let wrapper = if wrapper_eligible(spec) {
-            self.inner
-                .session
-                .timeout_wrapper_path()
-                .await
-                .map(|timeout_path| {
-                    uptrakit_command::RemoteTimeoutWrapper::new(timeout_path, resolved)
-                })
-        } else {
-            None
-        };
-        let wrapper_applied = wrapper.is_some();
-        let remote_cmd =
-            uptrakit_command::build_remote_command_string_wrapped(spec, wrapper.as_ref())?;
-        tracing::debug!(cmd_len = remote_cmd.len(), "executing remote SSH command");
-
-        let fut = self.inner.session.exec_command_streaming_outcome(
-            &remote_cmd,
-            output_tx,
-            Some(resolved),
-        );
-
-        let result = match fut.await {
-            Ok(outcome) => outcome_into_result(outcome, wrapper_applied)?,
-            Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
-                return Err(report!(local_deadline_error(wrapper_applied)));
-            }
-            Err(e) => {
-                return Err(report!(CommandError::CommandSpawn(std::io::Error::other(
-                    e.to_string()
-                ))));
-            }
-        };
-
-        if result.exit_code != 0 {
-            let exit_code = i32::try_from(result.exit_code).unwrap_or(-1);
-            if log_failures {
-                log_failed_command_output(exit_code, &result.stderr, &result.stdout);
-            }
-            bail!(CommandError::CommandFailed(exit_code));
-        }
-
-        let mut output = result.stdout;
-        output.push_str(&result.stderr);
-
-        let exit_code = i32::try_from(result.exit_code).unwrap_or(0);
-        Ok(CommandOutput { output, exit_code })
+        run_remote_on(&*self.inner.session, spec, output_tx, log_failures).await
     }
+}
+
+/// The two session operations `run_remote_on` needs; a seam so the wrapper
+/// wiring is testable without an SSH server.
+#[async_trait]
+pub(crate) trait RemoteExec: Send + Sync {
+    /// See [`SshSession::timeout_wrapper_path`].
+    async fn timeout_wrapper_path(&self) -> Option<String>;
+
+    /// See [`SshSession::exec_command_streaming_outcome`].
+    async fn exec_command_streaming_outcome(
+        &self,
+        command: &str,
+        output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+        timeout: Option<Duration>,
+    ) -> crate::error::Result<StreamingOutcome>;
+}
+
+#[async_trait]
+impl RemoteExec for SshSession {
+    async fn timeout_wrapper_path(&self) -> Option<String> {
+        SshSession::timeout_wrapper_path(self).await
+    }
+
+    async fn exec_command_streaming_outcome(
+        &self,
+        command: &str,
+        output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+        timeout: Option<Duration>,
+    ) -> crate::error::Result<StreamingOutcome> {
+        SshSession::exec_command_streaming_outcome(self, command, output_tx, timeout).await
+    }
+}
+
+/// Body of [`PosixSshCommandExecutor::run_remote`], generic over the session.
+async fn run_remote_on<S: RemoteExec>(
+    session: &S,
+    spec: &CommandSpec,
+    output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+    log_failures: bool,
+) -> uptrakit_command::Result<CommandOutput> {
+    let resolved = spec.timeout.unwrap_or(DEFAULT_COMMAND_TIMEOUT);
+    let wrapper = if wrapper_eligible(spec) {
+        session
+            .timeout_wrapper_path()
+            .await
+            .map(|timeout_path| uptrakit_command::RemoteTimeoutWrapper::new(timeout_path, resolved))
+    } else {
+        None
+    };
+    let wrapper_applied = wrapper.is_some();
+    let remote_cmd = uptrakit_command::build_remote_command_string_wrapped(spec, wrapper.as_ref())?;
+    tracing::debug!(cmd_len = remote_cmd.len(), "executing remote SSH command");
+
+    let fut = session.exec_command_streaming_outcome(&remote_cmd, output_tx, Some(resolved));
+
+    let result = match fut.await {
+        Ok(outcome) => outcome_into_result(outcome, wrapper_applied)?,
+        Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
+            return Err(report!(local_deadline_error(wrapper_applied)));
+        }
+        Err(e) => {
+            return Err(report!(CommandError::CommandSpawn(std::io::Error::other(
+                e.to_string()
+            ))));
+        }
+    };
+
+    if result.exit_code != 0 {
+        let exit_code = i32::try_from(result.exit_code).unwrap_or(-1);
+        if log_failures {
+            log_failed_command_output(exit_code, &result.stderr, &result.stdout);
+        }
+        bail!(CommandError::CommandFailed(exit_code));
+    }
+
+    let mut output = result.stdout;
+    output.push_str(&result.stderr);
+
+    let exit_code = i32::try_from(result.exit_code).unwrap_or(0);
+    Ok(CommandOutput { output, exit_code })
 }
 
 #[async_trait]
@@ -192,7 +227,9 @@ impl CommandExecutor for PosixSshCommandExecutor {
         spec: &CommandSpec,
         output_tx: &mpsc::Sender<UpdateOutputLine>,
     ) -> uptrakit_command::Result<uptrakit_command::executor::InteractiveHandle> {
-        // Not wrapped in timeout(1): drive_interactive_ssh_session owns the interactive deadline, and the PTY session gets SIGHUP when the channel closes.
+        // Not wrapped in timeout(1): drive_interactive_ssh_session owns the
+        // interactive deadline, and the PTY session gets SIGHUP when the
+        // channel closes.
         let remote_cmd = build_remote_command_string(spec)?;
         tracing::debug!(
             cmd_len = remote_cmd.len(),
@@ -259,7 +296,15 @@ fn wrapper_eligible(spec: &CommandSpec) -> bool {
     if spec.privileged {
         return false;
     }
-    !matches!(spec.resolve(), Ok((program, _)) if program == "sudo")
+    resolved_program_allows_wrapper(spec.resolve())
+}
+
+/// A spec that cannot be resolved (it will not render either) and a `sudo`
+/// front-end are both ineligible for the wrapper.
+fn resolved_program_allows_wrapper(
+    resolved: uptrakit_command::Result<(String, Vec<String>)>,
+) -> bool {
+    matches!(resolved, Ok((program, _)) if program != "sudo")
 }
 
 /// GNU `timeout` reports 124 (deadline, TERM delivered) or 137 (128+9: the
@@ -348,6 +393,8 @@ pub(crate) fn build_remote_command_string(spec: &CommandSpec) -> uptrakit_comman
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn outcome(exit_code: u32, signal: Option<&str>) -> StreamingOutcome {
@@ -386,6 +433,194 @@ mod tests {
         ));
         let ok = outcome_into_result(outcome(1, None), true).expect("plain failure passes");
         assert_eq!(ok.exit_code, 1);
+    }
+
+    #[test]
+    fn unresolvable_spec_is_not_wrapper_eligible() {
+        let unresolved: uptrakit_command::Result<(String, Vec<String>)> =
+            Err(report!(CommandError::UnsupportedShell("fish".to_string())));
+        assert!(!resolved_program_allows_wrapper(unresolved));
+        assert!(resolved_program_allows_wrapper(Ok((
+            "ls".to_string(),
+            Vec::new()
+        ))));
+        assert!(!resolved_program_allows_wrapper(Ok((
+            "sudo".to_string(),
+            Vec::new()
+        ))));
+    }
+
+    /// Scripted session recording the probe-call count and every
+    /// `(command, local timeout)` it receives.
+    struct FakeSession {
+        probe: Option<String>,
+        probe_calls: AtomicUsize,
+        reply: parking_lot::Mutex<Option<crate::error::Result<StreamingOutcome>>>,
+        seen: parking_lot::Mutex<Vec<(String, Option<Duration>)>>,
+    }
+
+    impl FakeSession {
+        fn new(probe: Option<&str>, reply: crate::error::Result<StreamingOutcome>) -> Self {
+            Self {
+                probe: probe.map(str::to_owned),
+                probe_calls: AtomicUsize::new(0),
+                reply: parking_lot::Mutex::new(Some(reply)),
+                seen: parking_lot::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn gnu_ok() -> Self {
+            Self::new(Some("/usr/bin/timeout"), Ok(outcome(0, None)))
+        }
+
+        fn seen(&self) -> Vec<(String, Option<Duration>)> {
+            self.seen.lock().clone()
+        }
+    }
+
+    #[async_trait]
+    impl RemoteExec for FakeSession {
+        async fn timeout_wrapper_path(&self) -> Option<String> {
+            self.probe_calls.fetch_add(1, Ordering::SeqCst);
+            self.probe.clone()
+        }
+
+        async fn exec_command_streaming_outcome(
+            &self,
+            command: &str,
+            _output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+            timeout: Option<Duration>,
+        ) -> crate::error::Result<StreamingOutcome> {
+            self.seen.lock().push((command.to_owned(), timeout));
+            self.reply
+                .lock()
+                .take()
+                .unwrap_or_else(|| Err(report!(Error::SshCommandTimedOut(Duration::ZERO))))
+        }
+    }
+
+    fn plain_ls(timeout: Option<Duration>) -> CommandSpec {
+        let mut spec = CommandSpec::exec("ls", Vec::<String>::new());
+        spec.timeout = timeout;
+        spec
+    }
+
+    fn deadline_error() -> crate::error::Result<StreamingOutcome> {
+        Err(report!(Error::SshCommandTimedOut(Duration::from_millis(
+            1500
+        ))))
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_wraps_plain_spec_with_resolved_budget_and_local_deadline() {
+        let session = FakeSession::gnu_ok();
+        let spec = plain_ls(Some(Duration::from_millis(1500)));
+        run_remote_on(&session, &spec, None, false)
+            .await
+            .expect("exit 0");
+        assert_eq!(session.probe_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            session.seen(),
+            vec![(
+                "'/usr/bin/timeout' -k 10 2 'ls'".to_string(),
+                Some(Duration::from_millis(1500))
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_defaults_budget_to_default_command_timeout() {
+        let session = FakeSession::gnu_ok();
+        run_remote_on(&session, &plain_ls(None), None, false)
+            .await
+            .expect("exit 0");
+        // DEFAULT_COMMAND_TIMEOUT is 600 s (literal oracle, independent).
+        assert_eq!(
+            session.seen(),
+            vec![(
+                "'/usr/bin/timeout' -k 10 600 'ls'".to_string(),
+                Some(Duration::from_secs(600))
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_never_probes_or_wraps_privileged_and_sudo_specs() {
+        let privileged = plain_ls(None).privileged();
+        let sudo = CommandSpec::exec(
+            "sudo",
+            vec!["-n".to_string(), "--".to_string(), "apt-get".to_string()],
+        );
+        for (spec, expected) in [(privileged, "'ls'"), (sudo, "'sudo' '-n' '--' 'apt-get'")] {
+            let session = FakeSession::gnu_ok();
+            run_remote_on(&session, &spec, None, false)
+                .await
+                .expect("exit 0");
+            assert_eq!(session.probe_calls.load(Ordering::SeqCst), 0, "{expected}");
+            assert_eq!(session.seen()[0].0, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_leaves_command_unwrapped_when_probe_fails() {
+        let session = FakeSession::new(None, Ok(outcome(0, None)));
+        run_remote_on(&session, &plain_ls(None), None, false)
+            .await
+            .expect("exit 0");
+        assert_eq!(session.probe_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(session.seen()[0].0, "'ls'");
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_maps_local_deadline_by_wrapper_state() {
+        let wrapped = FakeSession::new(Some("/usr/bin/timeout"), deadline_error());
+        let err = run_remote_on(&wrapped, &plain_ls(None), None, false)
+            .await
+            .expect_err("deadline");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        let unwrapped = FakeSession::new(None, deadline_error());
+        let err = run_remote_on(&unwrapped, &plain_ls(None), None, false)
+            .await
+            .expect_err("deadline");
+        assert!(matches!(
+            err.current_context(),
+            CommandError::TimedOutUnkillable
+        ));
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_maps_exit_124_by_wrapper_state() {
+        let wrapped = FakeSession::new(Some("/usr/bin/timeout"), Ok(outcome(124, None)));
+        let err = run_remote_on(&wrapped, &plain_ls(None), None, false)
+            .await
+            .expect_err("deadline exit");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        let unwrapped = FakeSession::new(None, Ok(outcome(124, None)));
+        let err = run_remote_on(&unwrapped, &plain_ls(None), None, false)
+            .await
+            .expect_err("plain failure");
+        assert!(matches!(
+            err.current_context(),
+            CommandError::CommandFailed(124)
+        ));
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_maps_kill_signal_by_wrapper_state() {
+        let kill = || Ok(outcome(u32::MAX, Some("KILL")));
+        let wrapped = FakeSession::new(Some("/usr/bin/timeout"), kill());
+        let err = run_remote_on(&wrapped, &plain_ls(None), None, false)
+            .await
+            .expect_err("kill");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        let unwrapped = FakeSession::new(None, kill());
+        let err = run_remote_on(&unwrapped, &plain_ls(None), None, false)
+            .await
+            .expect_err("kill");
+        assert!(matches!(
+            err.current_context(),
+            CommandError::KilledBySignal(9)
+        ));
     }
 
     #[test]

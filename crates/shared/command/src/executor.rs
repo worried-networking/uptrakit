@@ -319,13 +319,7 @@ mod tests {
         let spec = CommandSpec::exec("echo", vec!["hello world".to_string()]);
         let cmd = build_remote_command_string_wrapped(&spec, Some(&wrapper()))
             .expect("exec mode always succeeds");
-        assert_eq!(
-            cmd,
-            format!(
-                "'/usr/bin/timeout' -k {} 600 'echo' 'hello world'",
-                crate::signals::KILL_GRACE.as_secs()
-            )
-        );
+        assert_eq!(cmd, "'/usr/bin/timeout' -k 10 600 'echo' 'hello world'");
     }
 
     #[test]
@@ -336,10 +330,7 @@ mod tests {
             .expect("exec mode always succeeds");
         assert_eq!(
             cmd,
-            format!(
-                "FOO='bar baz' '/usr/bin/timeout' -k {} 600 'printenv' 'FOO'",
-                crate::signals::KILL_GRACE.as_secs()
-            )
+            "FOO='bar baz' '/usr/bin/timeout' -k 10 600 'printenv' 'FOO'"
         );
     }
 
@@ -351,10 +342,7 @@ mod tests {
             .expect("exec mode always succeeds");
         assert_eq!(
             cmd,
-            format!(
-                "cd '/opt/app data' && '/usr/bin/timeout' -k {} 600 'ls'",
-                crate::signals::KILL_GRACE.as_secs()
-            )
+            "cd '/opt/app data' && '/usr/bin/timeout' -k 10 600 'ls'"
         );
     }
 
@@ -369,10 +357,7 @@ mod tests {
             let cmd = build_remote_command_string_wrapped(&spec, Some(&w)).expect("exec mode");
             assert_eq!(
                 cmd,
-                format!(
-                    "'/usr/bin/timeout' -k {} {rendered} 'ls'",
-                    crate::signals::KILL_GRACE.as_secs()
-                ),
+                format!("'/usr/bin/timeout' -k 10 {rendered} 'ls'"),
                 "budget {budget_ms} ms"
             );
         }
