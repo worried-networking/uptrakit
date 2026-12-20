@@ -619,9 +619,28 @@ mod tests {
             CommandError::CommandSpawn(io) => {
                 assert_eq!(io.kind(), std::io::ErrorKind::Other);
                 assert!(io.to_string().contains("boxy-7"), "{io}");
+                // The report Display embeds a source location line, so pin the
+                // whole message shape: the error text on its own line, nothing
+                // appended after the location.
+                let inner = Error::HostNotFound("boxy-7".to_owned()).to_string();
+                let text = io.to_string();
+                assert!(text.contains(&format!("{inner}\n")), "{text:?}");
+                assert!(text.ends_with('\n'), "{text:?}");
             }
             other => panic!("expected CommandSpawn, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn run_remote_on_maps_exit_1_to_command_failed() {
+        let session = FakeSession::new(None, Ok(outcome(1, None)));
+        let err = run_remote_on(&session, &plain_ls(None), None, false)
+            .await
+            .expect_err("failure");
+        assert!(
+            matches!(err.current_context(), CommandError::CommandFailed(1)),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]
