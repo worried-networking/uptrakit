@@ -143,22 +143,12 @@ mod tests {
         );
     }
 
-    /// Real child: a child that reads stdin must see EOF at once (stdin is
-    /// closed), not wait on the caller's stdin. A generous real deadline only
-    /// bounds a regression; the passing path returns immediately.
-    #[tokio::test]
-    async fn local_exec_closes_stdin() {
-        // `cat` sees EOF only when stdin is closed or /dev/null; a regression
-        // that inherits the runner's stdin would block it (bounded by the deadline).
-        let result = exec_local("cat; echo done", std::time::Duration::from_secs(20))
-            .await
-            .expect("cat must see EOF and finish");
-        assert_eq!(result.stdout, "done\n");
-        assert_eq!(result.exit_code, 0);
-    }
-
-    /// The child's stdin is /dev/null regardless of what the test runner's own
-    /// stdin is (so an inherited stdin is caught deterministically).
+    /// Real child: the child's stdin is /dev/null, so a child that reads stdin
+    /// sees EOF at once and never waits on (or steals from) the caller's stdin.
+    /// The check catches an inherited or piped stdin only when the test
+    /// runner's own stdin is not /dev/null (a terminal or a pipe). Under a
+    /// runner that gives tests /dev/null (nextest, `cargo test < /dev/null`),
+    /// an inherited stdin is /dev/null too and this test cannot tell them apart.
     #[tokio::test]
     async fn local_exec_gives_the_child_dev_null_as_stdin() {
         let result = exec_local(
