@@ -915,6 +915,10 @@ mod tests {
         child.wait().await.expect("reap child");
         assert!(!empty, "a live group must not be reported empty");
         assert!(
+            elapsed >= Duration::from_millis(300),
+            "returned before the reap deadline, after {elapsed:?}"
+        );
+        assert!(
             elapsed < Duration::from_secs(10),
             "returned after {elapsed:?}"
         );
