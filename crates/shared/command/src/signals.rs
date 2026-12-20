@@ -359,8 +359,9 @@ async fn escalate_with_probe(
 /// leader was reaped and the process group is empty (or holds only zombies)
 /// within the reap bound, on both the non-interactive and the interactive arm
 /// → `TimedOut`; otherwise (the leader or a group member survived the kill,
-/// or the group could not be signalled) → `TimedOutUnkillable`. Shared by the non-interactive expiry arm and the
-/// interactive deadline arm so both report the three outcomes the same way.
+/// or the group could not be signalled) → `TimedOutUnkillable`. Shared by the
+/// non-interactive expiry arm and the interactive deadline arm so both report
+/// the three outcomes the same way.
 pub(crate) fn deadline_error(reaped: bool) -> crate::CommandError {
     if reaped {
         crate::CommandError::TimedOut
@@ -896,5 +897,26 @@ mod tests {
         child.wait().await.expect("reap child");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         assert!(group_empty_by(pid, deadline).await);
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A live group is reported as not empty, and only after the short reap
+    /// bound, not a longer one.
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn group_empty_by_reports_a_live_group_as_not_empty() {
+        let mut child = group_spawn("sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let started = std::time::Instant::now();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        let empty = group_empty_by(pid, deadline).await;
+        let elapsed = started.elapsed();
+        kill_process_group(pid);
+        child.wait().await.expect("reap child");
+        assert!(!empty, "a live group must not be reported empty");
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "returned after {elapsed:?}"
+        );
     }
 }
