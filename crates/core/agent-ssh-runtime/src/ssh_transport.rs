@@ -2325,6 +2325,7 @@ mod interactive_timeout_tests {
         signals: Vec<russh::Sig>,
         fail_write: bool,
         fail_signal: bool,
+        block_write: bool,
     }
 
     impl FakeChannel {
@@ -2335,6 +2336,7 @@ mod interactive_timeout_tests {
                 signals: Vec::new(),
                 fail_write: false,
                 fail_signal: false,
+                block_write: false,
             }
         }
     }
@@ -2343,6 +2345,10 @@ mod interactive_timeout_tests {
     impl DeadlineChannel for FakeChannel {
         async fn send_bytes(&mut self, bytes: &[u8]) -> std::result::Result<(), russh::Error> {
             self.writes.push(bytes.to_vec());
+            if self.block_write {
+                // Models a write stalled on remote window space.
+                return std::future::pending().await;
+            }
             if self.fail_write {
                 Err(russh::Error::Inconsistent)
             } else {
@@ -2431,8 +2437,28 @@ mod interactive_timeout_tests {
     #[tokio::test(start_paused = true)]
     async fn ladder_kills_once_when_drain_does_not_finish() {
         let mut channel = FakeChannel::new(vec![now(ChannelMsg::Success)]);
+        let started = tokio::time::Instant::now();
         run_ladder(&mut channel).await;
 
+        // Paused time jumps straight to the timer, so the drain bound is exact.
+        assert_eq!(started.elapsed(), INTERACTIVE_SIGINT_GRACE);
+        assert_eq!(channel.signals.len(), 1);
+        assert!(matches!(channel.signals[0], russh::Sig::KILL));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ladder_bounds_a_blocked_interrupt_write() {
+        let mut channel = FakeChannel::new(Vec::new());
+        channel.block_write = true;
+        let started = tokio::time::Instant::now();
+        // The outer limit turns a regression (unbounded write) into a failure
+        // instead of a hang.
+        tokio::time::timeout(Duration::from_secs(60), run_ladder(&mut channel))
+            .await
+            .expect("a blocked write must not keep the ladder from reporting");
+
+        assert_eq!(started.elapsed(), INTERACTIVE_SIGINT_GRACE);
+        assert_eq!(channel.writes, vec![vec![0x03u8]]);
         assert_eq!(channel.signals.len(), 1);
         assert!(matches!(channel.signals[0], russh::Sig::KILL));
     }
