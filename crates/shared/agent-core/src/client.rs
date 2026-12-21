@@ -735,91 +735,94 @@ async fn batch_update_inner(
     // runtimes (RouterOS included) pass through unwrapped.
     let updater_runtime = crate::update::budget_runtime_for_update(&runtime, payload.timeout)
         .unwrap_or_else(|| Arc::clone(&runtime));
-    let batch_results = tokio::time::timeout(timeout_duration, async {
-        // Apply connection context to the plugin config before creating plugin
-        let desc = get_descriptor(payload.plugin_type.as_str()).ok_or_else(|| {
-            let msg = format!(
-                "Failed to create plugin: unknown plugin type '{}'",
-                payload.plugin_type
-            );
-            tracing::error!(msg);
-            msg
-        })?;
-
-        let slot = desc.roles.update_executor.as_ref().ok_or_else(|| {
-            let msg = format!(
-                "plugin {} does not implement UpdateExecutorPlugin",
-                payload.plugin_type
-            );
-            tracing::error!(msg);
-            msg
-        })?;
-
-        // Static capability gate: bail before constructing the plugin if its
-        // declared host_requirements don't match this runtime's capabilities.
-        // Prevents POSIX update_executors from invoking runtime.executor()
-        // (and the now-DEBUG NoopCommandExecutor warning) when mis-assigned to
-        // a non-POSIX host like RouterOS. UnknownOsFamily falls through to
-        // preserve legacy-agent behavior.
-        if let Err(e) = slot
-            .host_requirements
-            .is_compatible_with(runtime.capabilities())
-            && !matches!(e.current_context(), HostCompatibilityError::UnknownOsFamily)
-        {
-            let msg = format!(
-                "plugin {} host_requirements not satisfied: {}",
-                payload.plugin_type,
-                e.current_context()
-            );
-            tracing::debug!(
-                plugin_type = %payload.plugin_type,
-                reason = %e.current_context(),
-                "plugin host_requirements not satisfied; refusing batch update",
-            );
-            return Err(msg);
-        }
-
-        let updater =
-            (slot.create)(&effective_config, Arc::clone(&updater_runtime)).map_err(|e| {
-                let msg = format!("Failed to create plugin: {e}");
-                tracing::error!(error = %e, "failed to create plugin for batch update");
+    let batch_results = tokio::time::timeout(
+        crate::update::outer_wrap_duration(timeout_duration),
+        async {
+            // Apply connection context to the plugin config before creating plugin
+            let desc = get_descriptor(payload.plugin_type.as_str()).ok_or_else(|| {
+                let msg = format!(
+                    "Failed to create plugin: unknown plugin type '{}'",
+                    payload.plugin_type
+                );
+                tracing::error!(msg);
                 msg
             })?;
 
-        // Run pre-update hook plugins
-        let pre_ctx = UpdateLifecycleContext::for_pre_hook(
-            "", // batch has no single package identifier
-            "", // batch has no single to_version
-            None, None,
-        );
-        crate::update::run_batch_pre_hook_plugins(
-            &payload.pre_update_hook_plugins,
-            &pre_ctx,
-            Arc::clone(&runtime),
-        )
-        .await
-        .map_err(|e| format!("Pre-update hook failed: {e}"))?;
-        let results = match updater.execute_batch_update(&items, &output_tx).await {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!(error = %e, "batch update execution failed");
-                return Err(format!("Batch update failed: {e}"));
+            let slot = desc.roles.update_executor.as_ref().ok_or_else(|| {
+                let msg = format!(
+                    "plugin {} does not implement UpdateExecutorPlugin",
+                    payload.plugin_type
+                );
+                tracing::error!(msg);
+                msg
+            })?;
+
+            // Static capability gate: bail before constructing the plugin if its
+            // declared host_requirements don't match this runtime's capabilities.
+            // Prevents POSIX update_executors from invoking runtime.executor()
+            // (and the now-DEBUG NoopCommandExecutor warning) when mis-assigned to
+            // a non-POSIX host like RouterOS. UnknownOsFamily falls through to
+            // preserve legacy-agent behavior.
+            if let Err(e) = slot
+                .host_requirements
+                .is_compatible_with(runtime.capabilities())
+                && !matches!(e.current_context(), HostCompatibilityError::UnknownOsFamily)
+            {
+                let msg = format!(
+                    "plugin {} host_requirements not satisfied: {}",
+                    payload.plugin_type,
+                    e.current_context()
+                );
+                tracing::debug!(
+                    plugin_type = %payload.plugin_type,
+                    reason = %e.current_context(),
+                    "plugin host_requirements not satisfied; refusing batch update",
+                );
+                return Err(msg);
             }
-        };
 
-        // Run post-update hook plugins (non-fatal)
-        let post_ctx = UpdateLifecycleContext::for_post_hook(
-            "", "", None, None, true, // batch succeeded if we got here
-        );
-        crate::update::run_batch_post_hook_plugins(
-            &payload.post_update_hook_plugins,
-            &post_ctx,
-            Arc::clone(&runtime),
-        )
-        .await;
+            let updater =
+                (slot.create)(&effective_config, Arc::clone(&updater_runtime)).map_err(|e| {
+                    let msg = format!("Failed to create plugin: {e}");
+                    tracing::error!(error = %e, "failed to create plugin for batch update");
+                    msg
+                })?;
 
-        Ok(results)
-    })
+            // Run pre-update hook plugins
+            let pre_ctx = UpdateLifecycleContext::for_pre_hook(
+                "", // batch has no single package identifier
+                "", // batch has no single to_version
+                None, None,
+            );
+            crate::update::run_batch_pre_hook_plugins(
+                &payload.pre_update_hook_plugins,
+                &pre_ctx,
+                Arc::clone(&runtime),
+            )
+            .await
+            .map_err(|e| format!("Pre-update hook failed: {e}"))?;
+            let results = match updater.execute_batch_update(&items, &output_tx).await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(error = %e, "batch update execution failed");
+                    return Err(format!("Batch update failed: {e}"));
+                }
+            };
+
+            // Run post-update hook plugins (non-fatal)
+            let post_ctx = UpdateLifecycleContext::for_post_hook(
+                "", "", None, None, true, // batch succeeded if we got here
+            );
+            crate::update::run_batch_post_hook_plugins(
+                &payload.post_update_hook_plugins,
+                &post_ctx,
+                Arc::clone(&runtime),
+            )
+            .await;
+
+            Ok(results)
+        },
+    )
     .await;
 
     // Build per-package results

@@ -41,6 +41,21 @@ const TRUNCATION_MARKER: &str = "\n... [output truncated at 10 MB] ...\n";
 /// the update pipeline (or the whole batch) forever.
 pub(crate) const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// Extra time the outer update-pipeline wraps allow beyond the update
+/// budget: the update command's own deadline fires at the budget, and its
+/// group-kill escalation (SIGTERM, `KILL_GRACE`, SIGKILL, `KILL_REAP_GRACE`)
+/// must finish before an outer wrap drops the pipeline future. 15 s slack
+/// covers reader joins and scheduling.
+pub(crate) const UPDATE_KILL_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(
+    uptrakit_command::KILL_GRACE.as_secs() + uptrakit_command::KILL_REAP_GRACE.as_secs() + 15,
+);
+
+/// Duration of an outer update-pipeline wrap for an update budget: the
+/// budget plus `UPDATE_KILL_ALLOWANCE`, saturating.
+pub(crate) fn outer_wrap_duration(update_budget: std::time::Duration) -> std::time::Duration {
+    update_budget.saturating_add(UPDATE_KILL_ALLOWANCE)
+}
+
 /// Append text to a bounded buffer. Once the buffer reaches `max` bytes,
 /// further text is silently dropped and a single truncation marker is appended.
 fn append_bounded(buffer: &mut String, text: &str, max: usize) {
@@ -242,7 +257,7 @@ pub async fn execute_update(
     // Run with timeout — the pipeline borrows `accumulated_output` mutably;
     // on cancellation (timeout) the borrow is released before the match below.
     let execution_result = tokio::time::timeout(
-        timeout_duration,
+        outer_wrap_duration(timeout_duration),
         execute_update_pipeline(
             &payload,
             &output_tx,
@@ -1140,20 +1155,43 @@ pub struct InteractiveUpdateHandle {
 #[cfg(feature = "interactive")]
 pub type InteractiveChannels = (mpsc::Sender<Vec<u8>>, mpsc::Sender<i32>, mpsc::Receiver<()>);
 
-/// Fill the dispatch payload's update timeout into a spec that carries no
-/// plugin-set timeout, and mark it drain-on-abandon (update commands mutate
-/// host state — a dropped update task must not SIGKILL them mid-flight).
-/// Plugin-set timeouts are always respected.
+/// Least time an update command must have left to be started. Below it the
+/// command is refused, not started: a mutating command (a package install)
+/// killed seconds after it started can leave the package database wedged,
+/// which is worse than not starting it. Longer than one kill escalation.
+const MIN_UPDATE_COMMAND_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Fill the time remaining until the shared update deadline into a spec
+/// that carries no plugin-set timeout, and mark it drain-on-abandon (update
+/// commands mutate host state — a dropped update task must not SIGKILL them
+/// mid-flight). Plugin-set timeouts are always respected.
+///
+/// The deadline is shared by every command of one update (or one batch), so
+/// a command's own deadline fires before the outer pipeline wrap, which runs
+/// `UPDATE_KILL_ALLOWANCE` longer: the group-kill escalation in
+/// `uptrakit-command` then runs instead of a silent outer-wrap drop.
+///
+/// # Errors
+/// `CommandError::TimedOut` when the spec has no own timeout and less than
+/// `MIN_UPDATE_COMMAND_BUDGET` remains: the command must not be started.
 fn apply_update_budget(
     spec: &uptrakit_command::CommandSpec,
-    update_timeout: std::time::Duration,
-) -> uptrakit_command::CommandSpec {
+    update_deadline: tokio::time::Instant,
+) -> uptrakit_command::Result<uptrakit_command::CommandSpec> {
     let mut spec = spec.clone();
     if spec.timeout.is_none() {
-        spec.timeout = Some(update_timeout);
+        let remaining = update_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining < MIN_UPDATE_COMMAND_BUDGET {
+            tracing::warn!(
+                remaining_secs = remaining.as_secs(),
+                "update budget spent before the command could start; not starting it"
+            );
+            bail!(uptrakit_command::CommandError::TimedOut);
+        }
+        spec.timeout = Some(remaining);
     }
     spec.abandonment = uptrakit_command::AbandonmentPolicy::DrainOnAbandon;
-    spec
+    Ok(spec)
 }
 
 /// Wraps the runtime executor for **non-interactive** updates so that every
@@ -1173,7 +1211,8 @@ fn apply_update_budget(
 /// it.
 pub(crate) struct BudgetForwardingExecutor {
     pub(crate) inner: Arc<dyn CommandExecutor>,
-    pub(crate) update_timeout: std::time::Duration,
+    /// Absolute deadline shared by every command of this update.
+    pub(crate) update_deadline: tokio::time::Instant,
 }
 
 #[async_trait::async_trait]
@@ -1184,7 +1223,7 @@ impl CommandExecutor for BudgetForwardingExecutor {
         output_tx: &mpsc::Sender<uptrakit_command::UpdateOutputLine>,
     ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
         self.inner
-            .execute(&apply_update_budget(spec, self.update_timeout), output_tx)
+            .execute(&apply_update_budget(spec, self.update_deadline)?, output_tx)
             .await
     }
 
@@ -1193,7 +1232,7 @@ impl CommandExecutor for BudgetForwardingExecutor {
         spec: &uptrakit_command::CommandSpec,
     ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
         self.inner
-            .execute_quiet(&apply_update_budget(spec, self.update_timeout))
+            .execute_quiet(&apply_update_budget(spec, self.update_deadline)?)
             .await
     }
 
@@ -1220,7 +1259,7 @@ impl CommandExecutor for BudgetForwardingExecutor {
         output_tx: &mpsc::Sender<uptrakit_command::UpdateOutputLine>,
     ) -> uptrakit_command::Result<uptrakit_command::InteractiveHandle> {
         self.inner
-            .execute_interactive(&apply_update_budget(spec, self.update_timeout), output_tx)
+            .execute_interactive(&apply_update_budget(spec, self.update_deadline)?, output_tx)
             .await
     }
 }
@@ -1233,9 +1272,12 @@ impl CommandExecutor for BudgetForwardingExecutor {
 /// rebuild is wrapped; any other runtime returns `None` and callers keep the
 /// original. RouterOS commands never use the generic `CommandExecutor` (its
 /// `executor()` is a Noop), so nothing is lost by the pass-through.
+///
+/// The shared update deadline is `update_budget` after the call instant, so
+/// callers invoke this before the outer pipeline wrap starts.
 pub(crate) fn budget_runtime_for_update(
     runtime: &Arc<dyn HostRuntime>,
-    update_timeout: std::time::Duration,
+    update_budget: std::time::Duration,
 ) -> Option<Arc<dyn HostRuntime>> {
     use uptrakit_plugin_infrastructure_registry::{StandardHostRuntime, construct_host_runtime};
     runtime
@@ -1246,7 +1288,7 @@ pub(crate) fn budget_runtime_for_update(
             let budget_executor: Arc<dyn uptrakit_command::CommandExecutor> =
                 Arc::new(BudgetForwardingExecutor {
                     inner: runtime.executor(),
-                    update_timeout,
+                    update_deadline: tokio::time::Instant::now() + update_budget,
                 });
             construct_host_runtime(budget_executor, runtime.capabilities().clone())
         })
@@ -1275,10 +1317,11 @@ pub(crate) fn budget_runtime_for_update(
 struct ForwardingInteractiveExecutor {
     inner: Arc<dyn CommandExecutor>,
     channels_tx: parking_lot::Mutex<Option<tokio::sync::oneshot::Sender<InteractiveChannels>>>,
-    /// Update timeout from the dispatch payload, used to fill `spec.timeout`
-    /// on promotion when the plugin didn't set one (see [`CommandExecutor::execute`]
-    /// below). Plugin-set timeouts are always respected.
-    update_timeout: std::time::Duration,
+    /// Absolute deadline shared by every command of this update; the time
+    /// remaining fills `spec.timeout` on promotion when the plugin didn't set
+    /// one (see [`CommandExecutor::execute`] below). Plugin-set timeouts are
+    /// always respected.
+    update_deadline: tokio::time::Instant,
 }
 
 /// Kills the PTY child's process group if the pipeline future is cancelled
@@ -1327,7 +1370,7 @@ impl CommandExecutor for ForwardingInteractiveExecutor {
             // Propagate the update deadline into the PTY session when the plugin
             // didn't set its own timeout — otherwise an interactive command could
             // run unbounded. Plugin-set timeouts are always respected.
-            let promoted_spec = apply_update_budget(spec, self.update_timeout);
+            let promoted_spec = apply_update_budget(spec, self.update_deadline)?;
             match self
                 .inner
                 .execute_interactive(&promoted_spec, output_tx)
@@ -1379,7 +1422,7 @@ impl CommandExecutor for ForwardingInteractiveExecutor {
         spec: &uptrakit_command::CommandSpec,
     ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
         self.inner
-            .execute_quiet(&apply_update_budget(spec, self.update_timeout))
+            .execute_quiet(&apply_update_budget(spec, self.update_deadline)?)
             .await
     }
 
@@ -1438,13 +1481,14 @@ pub fn execute_update_interactive(
     use uptrakit_plugin_infrastructure_registry::construct_host_runtime;
     let inner_executor = runtime.executor();
     let caps = runtime.capabilities().clone();
-    // Read before `payload` moves into the spawned pipeline task below.
-    let update_timeout = payload.timeout;
+    // Taken before `payload` moves into the spawned pipeline task below, and
+    // before the outer wrap starts, so it is never later than outer start + budget.
+    let update_deadline = tokio::time::Instant::now() + payload.timeout;
     let forwarding_executor: Arc<dyn uptrakit_command::CommandExecutor> =
         Arc::new(ForwardingInteractiveExecutor {
             inner: inner_executor,
             channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
-            update_timeout,
+            update_deadline,
         });
     let forwarding_runtime = construct_host_runtime(forwarding_executor, caps);
 
@@ -1473,6 +1517,7 @@ mod tests {
     )]
 
     use super::*;
+    use std::time::Duration;
     use uptrakit_wire::plugin_ids;
 
     fn test_payload() -> ExecuteUpdatePayload {
@@ -1773,14 +1818,14 @@ mod tests {
     /// update task must not SIGKILL them mid-flight. Uses
     /// `uptrakit_wire::DEFAULT_UPDATE_TIMEOUT` directly rather than
     /// hand-writing 7200.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn budget_forwarding_fills_timeout_and_drain_policy() {
         let stub = Arc::new(RecordingExecutor {
             recorded: parking_lot::Mutex::new(None),
         });
         let forwarding = BudgetForwardingExecutor {
             inner: stub.clone(),
-            update_timeout: uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
+            update_deadline: tokio::time::Instant::now() + uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
         };
         let (output_tx, _output_rx) = mpsc::channel(10);
         let spec = uptrakit_command::CommandSpec::shell("true");
@@ -1800,14 +1845,14 @@ mod tests {
 
     /// A plugin-set timeout survives budget forwarding untouched; the drain
     /// policy is still applied.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn budget_forwarding_respects_plugin_set_timeout() {
         let stub = Arc::new(RecordingExecutor {
             recorded: parking_lot::Mutex::new(None),
         });
         let forwarding = BudgetForwardingExecutor {
             inner: stub.clone(),
-            update_timeout: uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
+            update_deadline: tokio::time::Instant::now() + uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
         };
         let (output_tx, _output_rx) = mpsc::channel(10);
         let spec = uptrakit_command::CommandSpec::shell("true")
@@ -1826,12 +1871,88 @@ mod tests {
         );
     }
 
+    /// Every command of one update shares one absolute deadline: a command
+    /// started late gets only the remaining time, so its own deadline fires
+    /// before the outer pipeline wrap (which runs UPDATE_KILL_ALLOWANCE longer).
+    #[tokio::test(start_paused = true)]
+    async fn budget_forwarding_gives_remaining_time_until_shared_deadline() {
+        let stub = Arc::new(RecordingExecutor {
+            recorded: parking_lot::Mutex::new(None),
+        });
+        let forwarding = BudgetForwardingExecutor {
+            inner: stub.clone(),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(100),
+        };
+        let spec = uptrakit_command::CommandSpec::exec("apt-get", Vec::<String>::new());
+
+        tokio::time::advance(Duration::from_secs(40)).await;
+        forwarding
+            .execute_quiet(&spec)
+            .await
+            .expect("stub succeeds");
+        let got = stub
+            .recorded
+            .lock()
+            .take()
+            .expect("stub should record spec");
+        assert_eq!(got.timeout, Some(Duration::from_secs(60)));
+
+        // 15 s left, below MIN_UPDATE_COMMAND_BUDGET: refused, never started.
+        tokio::time::advance(Duration::from_secs(45)).await;
+        let err = forwarding
+            .execute_quiet(&spec)
+            .await
+            .expect_err("a spent budget must not start the command");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            stub.recorded.lock().is_none(),
+            "the inner executor must not run"
+        );
+
+        // A plugin-set timeout is respected unchanged, also past the deadline.
+        tokio::time::advance(Duration::from_secs(200)).await;
+        let own = spec.clone().with_timeout(Duration::from_secs(5));
+        forwarding.execute_quiet(&own).await.expect("stub succeeds");
+        let got = stub
+            .recorded
+            .lock()
+            .take()
+            .expect("stub should record spec");
+        assert_eq!(got.timeout, Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn min_update_command_budget_outlasts_one_escalation() {
+        assert!(
+            MIN_UPDATE_COMMAND_BUDGET
+                > uptrakit_command::KILL_GRACE + uptrakit_command::KILL_REAP_GRACE
+        );
+    }
+
+    #[test]
+    fn update_kill_allowance_covers_the_escalation() {
+        assert!(
+            UPDATE_KILL_ALLOWANCE
+                > uptrakit_command::KILL_GRACE + uptrakit_command::KILL_REAP_GRACE
+        );
+    }
+
+    #[test]
+    fn outer_wrap_duration_adds_the_kill_allowance() {
+        let budget = Duration::from_secs(3600);
+        assert_eq!(outer_wrap_duration(budget), budget + UPDATE_KILL_ALLOWANCE);
+        assert_eq!(outer_wrap_duration(Duration::MAX), Duration::MAX);
+    }
+
     /// `budget_runtime_for_update` wraps a `StandardHostRuntime` (forwarding
     /// the budget through its executor) but returns `None` for any other
     /// `HostRuntime` impl. Red check for the RouterOS downcast hazard: make
     /// the helper wrap unconditionally and the second half of this test
     /// fails.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn budget_runtime_for_update_gates_on_standard_runtime() {
         use uptrakit_plugin_infrastructure_core::{HostCapabilities, StandardHostRuntime};
 
@@ -1892,12 +2013,13 @@ mod tests {
     /// `CommandExecutor` method. Before the fix it dropped the stdio tunnel,
     /// so GitHub-release updates on SSH hosts failed with
     /// "stdio tunnel not supported by this executor".
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn budget_forwarding_executor_forwards_all_capabilities() {
         let gaps = uptrakit_command::test_support::forwarding_gaps(|inner| {
             Arc::new(BudgetForwardingExecutor {
                 inner,
-                update_timeout: uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
+                update_deadline: tokio::time::Instant::now()
+                    + uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
             }) as Arc<dyn CommandExecutor>
         })
         .await;
@@ -1910,13 +2032,14 @@ mod tests {
     /// `ForwardingInteractiveExecutor` must forward the stdio tunnel too, so an
     /// interactive GitHub-release update can still upload its asset.
     #[cfg(feature = "interactive")]
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn forwarding_interactive_executor_forwards_all_capabilities() {
         let gaps = uptrakit_command::test_support::forwarding_gaps(|inner| {
             Arc::new(ForwardingInteractiveExecutor {
                 inner,
                 channels_tx: parking_lot::Mutex::new(None),
-                update_timeout: uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
+                update_deadline: tokio::time::Instant::now()
+                    + uptrakit_wire::DEFAULT_UPDATE_TIMEOUT,
             }) as Arc<dyn CommandExecutor>
         })
         .await;
@@ -1930,12 +2053,12 @@ mod tests {
     /// spec as `execute`: the dispatch timeout fills an unset timeout and the
     /// abandonment policy becomes `DrainOnAbandon`.
     #[cfg(feature = "interactive")]
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn budget_forwarding_applies_budget_to_execute_interactive() {
         let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
         let forwarding = BudgetForwardingExecutor {
             inner: probe.clone(),
-            update_timeout: std::time::Duration::from_secs(4321),
+            update_deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(4321),
         };
         let (output_tx, _output_rx) = mpsc::channel(10);
         let outcome = forwarding
@@ -1961,6 +2084,8 @@ mod tests {
     /// `budget_runtime_for_update` uploads the asset over the inner executor's
     /// stdio tunnel and reaches the budgeted `install` step. Before the fix it
     /// failed with "failed to open upload channel".
+    // Real time on purpose: real httpmock socket I/O must not run on a paused
+    // clock (see the mock-server exception in docs/development/testing.md).
     #[tokio::test]
     async fn github_update_through_budget_runtime_uploads_and_installs() {
         use tokio::io::AsyncReadExt as _;
@@ -1971,7 +2096,7 @@ mod tests {
         use uptrakit_plugin_releases_github::{GitHubConfig, GitHubPlugin};
 
         const ASSET_BODY: &[u8] = b"pocket-id-binary-v2.16.0";
-        let update_timeout = std::time::Duration::from_secs(4321);
+        let update_budget = std::time::Duration::from_secs(4321);
 
         let server = httpmock::MockServer::start_async().await;
         let download = server
@@ -1987,7 +2112,7 @@ mod tests {
             probe.clone(),
             HostCapabilities::default(),
         ));
-        let budget_runtime = budget_runtime_for_update(&runtime, update_timeout)
+        let budget_runtime = budget_runtime_for_update(&runtime, update_budget)
             .expect("StandardHostRuntime must be wrapped");
 
         let config = GitHubConfig {
@@ -2048,7 +2173,14 @@ mod tests {
             other => panic!("install must be an Exec spec, got {other:?}"),
         }
         assert!(install.privileged);
-        assert_eq!(install.timeout, Some(update_timeout));
+        // Real time (httpmock I/O, so no paused clock): the install spec gets
+        // the time remaining until the shared update deadline, a little less
+        // than the full budget.
+        let budget = install.timeout.expect("install spec is budgeted");
+        assert!(
+            budget <= update_budget && budget > update_budget - std::time::Duration::from_secs(60),
+            "install budget {budget:?} is not the remaining update budget"
+        );
         assert_eq!(
             install.abandonment,
             uptrakit_command::AbandonmentPolicy::DrainOnAbandon
@@ -2110,13 +2242,13 @@ mod interactive_lifecycle_tests {
         }
     }
 
-    /// Promotion fills `spec.timeout` from `update_timeout` only when the
+    /// Promotion fills `spec.timeout` from the shared update deadline only when the
     /// plugin left it `None`; a plugin-set timeout survives untouched. Also
     /// pins that the promoted timeout survives `SudoAwareCommandExecutor`'s
     /// `apply_sudo` transform — the recording stub sits *behind* the sudo
     /// layer, so observing the timeout there proves it reached the point
     /// `run_command_interactive` would receive it.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn promotion_fills_timeout_and_survives_sudo_layer() {
         // Case 1: plugin left spec.timeout unset — promotion fills it in.
         let stub = Arc::new(RecordingExecutor {
@@ -2130,7 +2262,7 @@ mod interactive_lifecycle_tests {
         let forwarding = ForwardingInteractiveExecutor {
             inner: sudo_wrapped,
             channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
-            update_timeout: Duration::from_secs(123),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(123),
         };
         let (output_tx, _output_rx) = mpsc::channel(10);
         let spec = CommandSpec::shell("true");
@@ -2155,7 +2287,7 @@ mod interactive_lifecycle_tests {
         let forwarding2 = ForwardingInteractiveExecutor {
             inner: sudo_wrapped2,
             channels_tx: parking_lot::Mutex::new(Some(channels_tx2)),
-            update_timeout: Duration::from_secs(123),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(123),
         };
         let spec_with_timeout = CommandSpec::shell("true").with_timeout(Duration::from_secs(5));
         let _ = forwarding2.execute(&spec_with_timeout, &output_tx).await;
@@ -2170,9 +2302,9 @@ mod interactive_lifecycle_tests {
 
     /// Red check for the :1187-equivalent fix: when `execute_interactive`
     /// fails, the non-interactive fallback must run the *promoted* spec
-    /// (timeout filled from `update_timeout`), not the plugin's original
+    /// (timeout filled from the shared update deadline), not the plugin's original
     /// unbudgeted spec. Revert that fix and this test fails.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn interactive_fallback_uses_promoted_spec() {
         struct FallbackRecordingExecutor {
             recorded: parking_lot::Mutex<Option<CommandSpec>>,
@@ -2226,7 +2358,7 @@ mod interactive_lifecycle_tests {
         let forwarding = ForwardingInteractiveExecutor {
             inner: stub.clone(),
             channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
-            update_timeout: Duration::from_secs(123),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(123),
         };
         let (output_tx, _output_rx) = mpsc::channel(10);
         let spec = CommandSpec::shell("true");
@@ -2242,7 +2374,7 @@ mod interactive_lifecycle_tests {
 
     /// Red check for the `execute_quiet` fix: quiet execution through
     /// `ForwardingInteractiveExecutor` must also apply the update budget.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn forwarding_execute_quiet_promotes_timeout() {
         struct QuietRecordingExecutor {
             recorded: parking_lot::Mutex<Option<CommandSpec>>,
@@ -2280,7 +2412,7 @@ mod interactive_lifecycle_tests {
         let forwarding = ForwardingInteractiveExecutor {
             inner: stub.clone(),
             channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
-            update_timeout: Duration::from_secs(123),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(123),
         };
         let spec = CommandSpec::shell("true");
         let _ = forwarding.execute_quiet(&spec).await;
@@ -2309,7 +2441,7 @@ mod interactive_lifecycle_tests {
         let forwarding = Arc::new(ForwardingInteractiveExecutor {
             inner: local,
             channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
-            update_timeout: Duration::from_secs(300),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(300),
         });
 
         let (output_tx, mut output_rx) = mpsc::channel(100);

@@ -121,6 +121,12 @@ the paused state.
   under stress testing (nextest `--stress-count`). Keep DB-backed tests
   on real time and use only short real-time delays (under 200 ms) where
   needed.
+- Tests that do real socket I/O against a local mock server (for example
+  `httpmock`) must **not** use `start_paused = true`: a paused runtime
+  auto-advances to the next pending timer while it waits on the socket, so
+  request timeouts can fire before the server answers. Assert time-derived
+  values as a window that tolerates real elapsed time, and comment the
+  exception at the test.
 - Code that calls `OffsetDateTime::now_utc()` (wall-clock time, not
   Tokio's virtual clock) cannot use `start_paused = true` — it has no
   effect on `time::OffsetDateTime`. See
