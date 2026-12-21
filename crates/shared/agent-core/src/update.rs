@@ -1924,6 +1924,209 @@ mod tests {
         assert_eq!(got.timeout, Some(Duration::from_secs(5)));
     }
 
+    /// Exactly `MIN_UPDATE_COMMAND_BUDGET` remaining still starts the command
+    /// with all of that time; one second less refuses it. Pins both the 30 s
+    /// value and the strictness of the comparison.
+    #[tokio::test(start_paused = true)]
+    async fn budget_forwarding_boundary_at_min_update_command_budget() {
+        let stub = Arc::new(RecordingExecutor {
+            recorded: parking_lot::Mutex::new(None),
+        });
+        let forwarding = BudgetForwardingExecutor {
+            inner: stub.clone(),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(100),
+        };
+        let spec = uptrakit_command::CommandSpec::exec("apt-get", Vec::<String>::new());
+
+        // Exactly 30 s remaining: started with Some(30 s).
+        tokio::time::advance(Duration::from_secs(70)).await;
+        forwarding
+            .execute_quiet(&spec)
+            .await
+            .expect("exactly the minimum budget starts the command");
+        let got = stub
+            .recorded
+            .lock()
+            .take()
+            .expect("stub should record spec");
+        assert_eq!(got.timeout, Some(MIN_UPDATE_COMMAND_BUDGET));
+
+        // 29 s remaining: refused, nothing recorded.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let err = forwarding
+            .execute_quiet(&spec)
+            .await
+            .expect_err("below the minimum budget must not start the command");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            stub.recorded.lock().is_none(),
+            "the inner executor must not run"
+        );
+    }
+
+    /// Once the shared deadline has passed, a spec with no own timeout is
+    /// refused (never started unbounded, never given a zero timeout).
+    #[tokio::test(start_paused = true)]
+    async fn budget_forwarding_refuses_after_deadline_has_passed() {
+        let stub = Arc::new(RecordingExecutor {
+            recorded: parking_lot::Mutex::new(None),
+        });
+        let forwarding = BudgetForwardingExecutor {
+            inner: stub.clone(),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(10),
+        };
+        tokio::time::advance(Duration::from_secs(20)).await;
+        let err = forwarding
+            .execute_quiet(&uptrakit_command::CommandSpec::shell("true"))
+            .await
+            .expect_err("a passed deadline must not start the command");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            stub.recorded.lock().is_none(),
+            "the inner executor must not run"
+        );
+    }
+
+    /// `BudgetForwardingExecutor::execute` refuses a no-timeout spec when
+    /// less than the minimum budget remains.
+    #[tokio::test(start_paused = true)]
+    async fn budget_forwarding_execute_refuses_spent_budget() {
+        let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
+        let forwarding = BudgetForwardingExecutor {
+            inner: probe.clone(),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(15),
+        };
+        let (output_tx, _output_rx) = mpsc::channel(10);
+        let err = forwarding
+            .execute(&uptrakit_command::CommandSpec::shell("true"), &output_tx)
+            .await
+            .expect_err("a spent budget must not start the command");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            probe.executed_specs().is_empty(),
+            "the inner executor must not run"
+        );
+    }
+
+    /// `BudgetForwardingExecutor::execute_interactive` refuses a no-timeout
+    /// spec when less than the minimum budget remains.
+    #[cfg(feature = "interactive")]
+    #[tokio::test(start_paused = true)]
+    async fn budget_forwarding_execute_interactive_refuses_spent_budget() {
+        let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
+        let forwarding = BudgetForwardingExecutor {
+            inner: probe.clone(),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(15),
+        };
+        let (output_tx, _output_rx) = mpsc::channel(10);
+        let Err(err) = forwarding
+            .execute_interactive(&uptrakit_command::CommandSpec::shell("true"), &output_tx)
+            .await
+        else {
+            panic!("a spent budget must not start the command");
+        };
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            probe.interactive_specs().is_empty(),
+            "the inner executor must not run"
+        );
+    }
+
+    /// `CommandExecutor` stub whose `execute` and `execute_quiet` take `delay`
+    /// on the (paused) clock, then succeed. Ignores the spec timeout, like a
+    /// command that outlives its own deadline.
+    struct SleepingExecutor {
+        delay: Duration,
+    }
+
+    #[async_trait::async_trait]
+    impl CommandExecutor for SleepingExecutor {
+        async fn execute(
+            &self,
+            _spec: &uptrakit_command::CommandSpec,
+            _output_tx: &mpsc::Sender<UpdateOutputLine>,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            tokio::time::sleep(self.delay).await;
+            Ok(uptrakit_command::CommandOutput {
+                output: String::new(),
+                exit_code: 0,
+            })
+        }
+
+        async fn execute_quiet(
+            &self,
+            _spec: &uptrakit_command::CommandSpec,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            tokio::time::sleep(self.delay).await;
+            Ok(uptrakit_command::CommandOutput {
+                output: String::new(),
+                exit_code: 0,
+            })
+        }
+    }
+
+    /// Runs `execute_update` for a `generic.shell` update whose command takes
+    /// `delay` against the payload's 60 s budget.
+    async fn run_update_taking(delay: Duration) -> UpdateExecutionResult {
+        use uptrakit_plugin_infrastructure_core::{HostCapabilities, StandardHostRuntime};
+
+        let mut payload = test_payload();
+        payload.execute_update_plugin = PluginAssignment {
+            plugin_type: plugin_ids::GENERIC_SHELL.clone(),
+            package_identifier: "test-app".to_string(),
+            config: serde_json::json!({ "update_command": "true" }),
+        };
+        let runtime: Arc<dyn HostRuntime> = Arc::new(StandardHostRuntime::new(
+            Arc::new(SleepingExecutor { delay }),
+            HostCapabilities::default(),
+        ));
+        let (output_tx, _output_rx) = mpsc::channel::<UpdateOutputMessage>(100);
+        let (early_result_tx, _early_result_rx) = tokio::sync::mpsc::unbounded_channel();
+        execute_update(payload, runtime, output_tx, early_result_tx, None).await
+    }
+
+    /// The single-update outer wrap is the budget plus `UPDATE_KILL_ALLOWANCE`:
+    /// an update step finishing after the budget but inside the allowance
+    /// (the command's own kill escalation window) still completes.
+    #[tokio::test(start_paused = true)]
+    async fn execute_update_outer_wrap_allows_the_kill_allowance() {
+        let budget = test_payload().timeout;
+        let delay = budget + Duration::from_secs(20);
+        assert!(delay < outer_wrap_duration(budget), "scenario sanity");
+
+        let outcome = run_update_taking(delay).await;
+        assert_eq!(outcome.result.status, UpdateFinalStatus::Completed);
+        assert_eq!(outcome.result.error, None);
+    }
+
+    /// Past the budget plus `UPDATE_KILL_ALLOWANCE` the outer wrap drops the
+    /// pipeline and the update fails with the timeout message.
+    #[tokio::test(start_paused = true)]
+    async fn execute_update_outer_wrap_times_out_past_the_allowance() {
+        let budget = test_payload().timeout;
+        let delay = budget + Duration::from_secs(40);
+        assert!(delay > outer_wrap_duration(budget), "scenario sanity");
+
+        let outcome = run_update_taking(delay).await;
+        assert_eq!(outcome.result.status, UpdateFinalStatus::Failed);
+        assert_eq!(
+            outcome.result.error.as_deref(),
+            Some("Update timed out after 60s")
+        );
+    }
+
     #[test]
     fn min_update_command_budget_outlasts_one_escalation() {
         assert!(
@@ -2425,12 +2628,108 @@ mod interactive_lifecycle_tests {
         assert_eq!(got.timeout, Some(Duration::from_secs(123)));
     }
 
+    /// `ForwardingInteractiveExecutor::execute` refuses promotion when a
+    /// no-timeout spec has less than the minimum budget left: the inner
+    /// executor never runs and the channels sender is dropped, so the
+    /// receiver resolves with an error instead of hanging.
+    #[tokio::test(start_paused = true)]
+    async fn forwarding_execute_refuses_spent_budget_and_drops_channels() {
+        let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
+        let (channels_tx, channels_rx) = tokio::sync::oneshot::channel();
+        let forwarding = ForwardingInteractiveExecutor {
+            inner: probe.clone(),
+            channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(15),
+        };
+        let (output_tx, _output_rx) = mpsc::channel(10);
+        let err = forwarding
+            .execute(&CommandSpec::shell("true"), &output_tx)
+            .await
+            .expect_err("a spent budget must not start the command");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            probe.interactive_specs().is_empty() && probe.executed_specs().is_empty(),
+            "the inner executor must not run"
+        );
+        let resolved = tokio::time::timeout(Duration::from_secs(1), channels_rx)
+            .await
+            .expect("the channels receiver must resolve, not hang");
+        assert!(resolved.is_err(), "the sender must be dropped, not used");
+    }
+
+    /// `ForwardingInteractiveExecutor::execute_quiet` refuses a no-timeout
+    /// spec when less than the minimum budget remains.
+    #[tokio::test(start_paused = true)]
+    async fn forwarding_execute_quiet_refuses_spent_budget() {
+        let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
+        let (channels_tx, _channels_rx) = tokio::sync::oneshot::channel();
+        let forwarding = ForwardingInteractiveExecutor {
+            inner: probe.clone(),
+            channels_tx: parking_lot::Mutex::new(Some(channels_tx)),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(15),
+        };
+        let err = forwarding
+            .execute_quiet(&CommandSpec::shell("true"))
+            .await
+            .expect_err("a spent budget must not start the command");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert!(
+            probe.executed_specs().is_empty(),
+            "the inner executor must not run"
+        );
+    }
+
+    /// The interactive entry point takes the shared update deadline from the
+    /// dispatch payload's timeout: the promoted spec carries exactly that
+    /// timeout (no time has passed on the paused clock). A deadline based on
+    /// any other duration changes the recorded timeout.
+    #[tokio::test(start_paused = true)]
+    async fn execute_update_interactive_deadline_is_the_payload_timeout() {
+        let recording = Arc::new(RecordingExecutor {
+            recorded: parking_lot::Mutex::new(None),
+        });
+        let recording_dyn: Arc<dyn CommandExecutor> = recording.clone();
+        let runtime = uptrakit_plugin_infrastructure_registry::construct_host_runtime(
+            recording_dyn,
+            uptrakit_plugin_infrastructure_core::HostCapabilities::default(),
+        );
+
+        let mut payload = test_payload();
+        payload.interactive = true;
+        payload.timeout = Duration::from_secs(777);
+        payload.execute_update_plugin = PluginAssignment {
+            plugin_type: uptrakit_wire::plugin_ids::GENERIC_SHELL.clone(),
+            package_identifier: "test-app".to_string(),
+            config: serde_json::json!({ "update_command": "true" }),
+        };
+        let expected = payload.timeout;
+        let (output_tx, _output_rx) = mpsc::channel::<UpdateOutputMessage>(100);
+        let (early_result_tx, _early_result_rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let handle = execute_update_interactive(payload, runtime, output_tx, early_result_tx);
+        handle.handle.await.expect("update task should not panic");
+
+        let promoted = recording
+            .recorded
+            .lock()
+            .take()
+            .expect("the update command must be promoted to execute_interactive");
+        assert_eq!(promoted.timeout, Some(expected));
+    }
+
     /// Through `ForwardingInteractiveExecutor` with a real `LocalCommandExecutor`
     /// inner, cancel the pipeline future mid-await and assert the orphaned PTY
     /// child's process group is killed. Uses real wall-clock time deliberately
     /// (see AGENTS ledger #76): a real child's exit is OS-clock-driven, so
     /// `start_paused` would hang or false-green here. Skipped when the initial
-    /// promotion errors (PTY unavailable in the sandbox).
+    /// promotion errors with a genuine PTY failure (PTY unavailable in the
+    /// sandbox); a budget refusal (`TimedOut`) fails the test.
     #[tokio::test]
     async fn cancelling_pipeline_group_kills_orphaned_pty_child() {
         use uptrakit_command::LocalCommandExecutor;
@@ -2460,9 +2759,19 @@ mod interactive_lifecycle_tests {
         output_rx.close();
         while output_rx.try_recv().is_ok() {}
 
-        if timed.is_ok() {
+        if let Ok(outcome) = timed {
             // Interactive execution finished within 500ms — PTY unavailable or
-            // command failed fast; nothing meaningful to assert. Skip.
+            // command failed fast; nothing meaningful to assert. Skip. A budget
+            // refusal is not a PTY failure: it must not pass silently.
+            if let Err(e) = outcome {
+                assert!(
+                    !matches!(
+                        e.current_context(),
+                        uptrakit_command::CommandError::TimedOut
+                    ),
+                    "the update budget refused the command; not a PTY failure: {e:?}"
+                );
+            }
             return;
         }
 

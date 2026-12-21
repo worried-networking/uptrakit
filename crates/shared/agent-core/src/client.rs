@@ -1280,6 +1280,110 @@ mod tests {
         );
     }
 
+    /// `CommandExecutor` stub whose `execute` and `execute_quiet` take `delay`
+    /// on the (paused) clock, then succeed. Ignores the spec timeout, like a
+    /// command that outlives its own deadline.
+    struct SleepingExecutor {
+        delay: std::time::Duration,
+    }
+
+    #[async_trait::async_trait]
+    impl uptrakit_command::CommandExecutor for SleepingExecutor {
+        async fn execute(
+            &self,
+            _spec: &uptrakit_command::CommandSpec,
+            _output_tx: &tokio::sync::mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            tokio::time::sleep(self.delay).await;
+            Ok(uptrakit_command::CommandOutput {
+                output: String::new(),
+                exit_code: 0,
+            })
+        }
+
+        async fn execute_quiet(
+            &self,
+            _spec: &uptrakit_command::CommandSpec,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            tokio::time::sleep(self.delay).await;
+            Ok(uptrakit_command::CommandOutput {
+                output: String::new(),
+                exit_code: 0,
+            })
+        }
+    }
+
+    /// Runs a one-item `generic.shell` batch whose update command takes
+    /// `delay` against a 60 s batch budget.
+    async fn run_batch_taking(
+        delay: std::time::Duration,
+    ) -> (
+        ExecuteBatchUpdatePayload,
+        Vec<uptrakit_wire::BatchUpdateItemResult>,
+    ) {
+        use uptrakit_plugin_infrastructure_core::{HostCapabilities, StandardHostRuntime};
+
+        let mut payload = make_batch_payload(
+            uptrakit_wire::plugin_ids::GENERIC_SHELL.clone(),
+            std::time::Duration::from_secs(60),
+        );
+        payload.plugin_config = serde_json::json!({ "update_command": "true" });
+        let runtime: Arc<dyn super::HostRuntime> = Arc::new(StandardHostRuntime::new(
+            Arc::new(SleepingExecutor { delay }),
+            HostCapabilities::default(),
+        ));
+        let results = super::batch_update_inner(&payload, runtime, &ctx()).await;
+        (payload, results)
+    }
+
+    /// The batch outer wrap is the budget plus `UPDATE_KILL_ALLOWANCE`: an
+    /// update step finishing after the budget but inside the allowance still
+    /// completes every item.
+    #[tokio::test(start_paused = true)]
+    async fn batch_outer_wrap_allows_the_kill_allowance() {
+        let budget = std::time::Duration::from_secs(60);
+        let delay = budget + std::time::Duration::from_secs(20);
+        assert!(
+            delay < crate::update::outer_wrap_duration(budget),
+            "scenario sanity"
+        );
+
+        let (payload, results) = run_batch_taking(delay).await;
+        assert_eq!(results.len(), payload.updates.len());
+        for r in &results {
+            assert_eq!(r.status, UpdateFinalStatus::Completed, "{:?}", r.error);
+            assert_eq!(r.error, None);
+        }
+    }
+
+    /// Past the budget plus `UPDATE_KILL_ALLOWANCE` the outer wrap drops the
+    /// batch and every item fails with the timeout message.
+    #[tokio::test(start_paused = true)]
+    async fn batch_outer_wrap_times_out_past_the_allowance() {
+        let budget = std::time::Duration::from_secs(60);
+        let delay = budget + std::time::Duration::from_secs(40);
+        assert!(
+            delay > crate::update::outer_wrap_duration(budget),
+            "scenario sanity"
+        );
+
+        let (payload, results) = run_batch_taking(delay).await;
+        assert_eq!(results.len(), payload.updates.len());
+        for r in &results {
+            assert_eq!(r.status, UpdateFinalStatus::Failed);
+            assert_eq!(
+                r.error.as_deref(),
+                Some(
+                    format!(
+                        "Batch update timed out after {}s",
+                        payload.timeout.as_secs()
+                    )
+                    .as_str()
+                )
+            );
+        }
+    }
+
     #[tokio::test]
     async fn run_check_versions_with_empty_assignments() {
         let payload = CheckVersionsPayload {
