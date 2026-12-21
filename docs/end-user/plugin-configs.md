@@ -405,7 +405,7 @@ installing a specific version string. The target version shown in Uptrakit is in
 snap automatically installs the latest revision on the channel.
 
 **Requires `sudo`.** Snap refresh requires root. Uptrakit configures passwordless sudo for the
-`snap` command via `uptrakit-agent bootstrap`. See [Snap Plugin](snap-plugin.md) for full details.
+`snap` command via `uptrakit-agent bootstrap-host`. See [Snap Plugin](snap-plugin.md) for full details.
 
 ### `package-manager.cargo` configuration fields
 

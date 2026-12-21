@@ -25,7 +25,7 @@ The Snap plugin manages packages installed via the `snap` command. It:
 - `snapd` must be installed and running on the host.
 - The `snap` command must be available on `PATH`.
 - The agent service account must have passwordless `sudo` access to run `snap` (configured
-  automatically by `uptrakit-agent bootstrap`).
+  automatically by `uptrakit-agent bootstrap-host`).
 
 ## Configuration fields
 
