@@ -49,3 +49,4 @@
 - [0046 — Agent-side guard for fire-and-forget operation overlap](0046-agent-side-guard-for-fire-and-forget-operation-overlap.md)
 - [0047 — Typed redirect policy for outbound HTTP clients](0047-typed-redirect-policy-for-outbound-http-clients.md)
 - [0048 — Software Discovery never overwrites host software item plugin config](0048-software-discovery-never-overwrites-host-software-item-plugin-config.md)
+- [0049 — Layered command deadlines and kill policy](0049-layered-command-deadlines-and-kill-policy.md)

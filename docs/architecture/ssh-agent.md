@@ -502,6 +502,10 @@ transparently.
 - A 10 MB output limit prevents OOM from runaway commands (matching `LocalCommandExecutor`).
 - Transport errors map to `CommandError::CommandSpawn` and non-zero exit codes map to
   `CommandError::CommandFailed`, maintaining consistent error semantics across executors.
+- Deadlines are layered: eligible non-privileged commands are prefixed with a probed remote `timeout -k` wrapper, a
+  local SSH deadline maps to `TimedOut` (wrapped) or the non-retryable `TimedOutUnkillable` (not wrapped), and a
+  remote signal death maps to `KilledBySignal`. See
+  [Command Executor — Remote deadline wrapper](../development/command-executor.md#remote-deadline-wrapper).
 
 ### StdioTunnel support
 

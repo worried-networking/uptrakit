@@ -66,17 +66,37 @@ The bound on a single command execution inside the `CommandExecutor` implementat
 explicit `timeout`; the default is never written back into the spec.
 _Avoid_: timeout (too generic — this is specifically the in-executor resolved bound)
 
+**Report Deadline**:
+The in-function bound after which a command call reports failure, enforced inside the executor
+rather than by an outer wrap (layer 1 of the layered command deadlines). The Command Deadline is its
+per-command instance.
+_Avoid_: timeout (too generic — name the layer)
+
+**Kill Escalation**:
+The SIGTERM → `KILL_GRACE` → SIGKILL → `KILL_REAP_GRACE` sequence run against a command's whole process
+group when its deadline fires, locally; remotely, the probed `timeout -k` wrapper does the same job
+(layer 2).
+_Avoid_: kill (one signal is not the escalation), terminate
+
+**Root Backstop**:
+The sudoers `TIMEOUT=` limit on refresh-class root commands, which the host's sudo enforces even when the
+agent is gone (layer 3). In code: `SudoCommandEntry::root_backstop` and `with_root_backstop`.
+_Avoid_: sudo timeout, command timeout
+
 **Abandonment Policy**:
 Per-`CommandSpec` behavior (`CloseOnAbandon` / `DrainOnAbandon`) governing what happens if the
 execution future is dropped externally before the command finishes. `CloseOnAbandon` (default)
-kills the child immediately; `DrainOnAbandon` lets it run to completion with output drained,
+kills the child's whole process group immediately; `DrainOnAbandon` lets it run to completion with output drained,
 used for Update commands that must not be interrupted mid-flight.
 _Avoid_: cancellation policy (this is about the future being dropped, not an explicit cancel call)
 
 **Update Budget**:
-The dispatch payload's `timeout` (7200s default), forwarded into a non-interactive Update's
-`CommandSpec` via `BudgetForwardingExecutor` whenever the plugin did not already set its own
-timeout. Plugin-set timeouts are always respected over the budget.
+The dispatch payload's `timeout` (7200s default). It sets one absolute update deadline, taken when the
+budget wrapper is built (before version detection; on the interactive path as well, for every
+`execute()`). Each update command without a plugin-set timeout gets the time remaining until that
+deadline; plugin-set timeouts always win. A command with less than `MIN_UPDATE_COMMAND_BUDGET` (30s)
+left is refused with `CommandError::TimedOut` and never started. The outer pipeline wraps run
+`payload.timeout` plus `UPDATE_KILL_ALLOWANCE`.
 _Avoid_: update timeout (ambiguous with the outer pipeline timeout that races it)
 
 **Operation Budget**:

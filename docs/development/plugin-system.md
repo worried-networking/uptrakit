@@ -490,11 +490,11 @@ different requirements.
 
 Named constants cover common cases:
 
-| Constant                             | OS families           | Features                            | Controller-only |
-| :----------------------------------- | :-------------------- | :---------------------------------- | :-------------: |
-| `HostRequirements::POSIX`            | Linux, macOS, FreeBSD | `PosixShell`                        |       No        |
-| `HostRequirements::POSIX_PRIVILEGED` | Linux, macOS, FreeBSD | `PosixShell`, `PrivilegeEscalation` |       No        |
-| `HostRequirements::CONTROLLER_ONLY`  | any                   | none                                |       Yes       |
+| Constant                             | OS families           | Features                              | Controller-only |
+| :----------------------------------- | :-------------------- | :------------------------------------ | :-------------: |
+| `HostRequirements::POSIX`            | Linux, macOS, FreeBSD | `POSIX_SHELL`                         |       No        |
+| `HostRequirements::POSIX_PRIVILEGED` | Linux, macOS, FreeBSD | `POSIX_SHELL`, `PRIVILEGE_ESCALATION` |       No        |
+| `HostRequirements::CONTROLLER_ONLY`  | any                   | none                                  |       Yes       |
 
 Per-role overrides in `declare_plugin!`:
 

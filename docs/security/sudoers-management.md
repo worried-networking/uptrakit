@@ -79,8 +79,10 @@ During bootstrap or sync:
    - **With `args_suffix`**: the resolved absolute path is appended with the suffix
      (e.g. `systemctl` → `/usr/bin/systemctl stop *`). This restricts which subcommands
      the managed account can run without needing a helper script.
-3. Resolved entries become `<username> ALL=(root) NOPASSWD: <absolute-path>` lines, with `SETENV:` inserted
-   only when `SudoCommandEntry::needs_setenv` is `true` for that entry.
+3. Resolved entries become `<username> ALL=(root) [TIMEOUT=<n> ]NOPASSWD: <absolute-path>` lines, with `SETENV:`
+   inserted only when `SudoCommandEntry::needs_setenv` is `true` for that entry, and `TIMEOUT=` only when the entry
+   carries a root backstop and the target's sudo supports it (see
+   [Command timeout backstop](#command-timeout-backstop-timeout)).
 4. The resolved entries are handed to `uptrakit_agent_core::sudoers::write_sudoers_file`,
    which performs a validated activation sequence: it writes the content to a
    `<file>.tmp` temp file, `chmod`s it to `440`, validates it with `visudo -cf`,
@@ -139,6 +141,83 @@ file and their helper scripts are **not** installed. This is important for hosts
 with read-only filesystems (e.g. Flatcar Linux's `/usr/local/bin`) where helper
 script installation would otherwise fail the entire bootstrap.
 
+### Command timeout backstop (`TIMEOUT=`)
+
+The root backstop is the third of three layered command deadlines (see [Command Executor](https://github.com/worried-networking/uptrakit/blob/main/docs/development/command-executor.md)
+and the layered-deadlines ADR): the executor's own report deadline, the kill escalation (process-group kill locally,
+`timeout -k` wrapper remotely), and the sudoers `TIMEOUT=` limit. The sudoers limit is enforced by the host's `sudo`
+even when the agent is gone, so it fires only when the local deadline and the remote wrapper both failed.
+
+- **Version gate.** `write_sudoers_file` probes `sudo -V` first. `TIMEOUT=` is emitted only when the first line reads
+  `Sudo version X.Y.Z` with a version of at least 1.8.20 (`SUDO_TIMEOUT_MIN`, `probe_sudo_timeout_support` in
+  `crates/shared/agent-core/src/sudoers.rs`). An older sudo gets the file unchanged, byte for byte. Other sudo
+  implementations never get `TIMEOUT=`: the probe requires the `Sudo version` prefix, and sudo-rs (the default `sudo` on
+  recent Ubuntu releases) rejects `TIMEOUT` in `visudo`, so **sudo-rs hosts have no root backstop**. A probe failure of
+  any kind disables the backstop. `visudo -cf` on the temp file remains the second defence.
+- **Rendered grammar.** `{user} ALL=(root) TIMEOUT={n} NOPASSWD: [SETENV: ]{cmd}`. The `TIMEOUT=` command option goes
+  before the tag list (`NOPASSWD:`, `SETENV:`) in the `Cmnd_Spec`.
+- **Value.** `SUDO_REFRESH_BACKSTOP` (`crates/plugins/infrastructure/core/src/traits.rs`) is
+  `DEFAULT_COMMAND_TIMEOUT` (600 s) + `KILL_GRACE` (10 s) + 120 s slack = 730 s. It is derived from those constants, so
+  it moves with them. It is a backstop, not a working limit.
+- **Classification policy.** Only read-only and refresh-only commands that never receive a per-call or per-config
+  timeout override get `.with_root_backstop(SUDO_REFRESH_BACKSTOP)`. Mutating commands (install, upgrade, service
+  control) and interactive commands get none: a root-side kill in the middle of a package transaction can wedge the
+  package database, which the layered model deliberately avoids. The current entries:
+
+  | Entry                                                                                                                     | Backstop | Why                                      |
+  | ------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------- |
+  | APT `apt-get update *`                                                                                                    | yes      | Index refresh                            |
+  | APK `apk update`                                                                                                          | yes      | Index refresh                            |
+  | DNF `dnf makecache *`                                                                                                     | yes      | Cache refresh                            |
+  | Pacman `pacman -Sy`                                                                                                       | yes      | Database sync                            |
+  | BSD pkg `pkg update *`                                                                                                    | yes      | Index refresh                            |
+  | Proxmox Helper Scripts `uptrakit-phs-version` (helper script)                                                             | yes      | Read-only version probe                  |
+  | Proxmox Helper Scripts `cat /usr/bin/update`                                                                              | yes      | Read-only fallback read                  |
+  | APT `install *` and batch `upgrade *`; APK `add *`; DNF `install -y *`; Pacman `-S --noconfirm *`; BSD pkg `install -y *` | no       | Mutating                                 |
+  | Snap `refresh *`                                                                                                          | no       | Mutating (refreshes installed snaps)     |
+  | npm `install -g *`, GitHub Releases `install`, `systemctl stop *` / `start *`, PHS `update`                               | no       | Mutating, service control or interactive |
+
+  The list is the set of `with_root_backstop` call sites in the plugin crates; a plugin author adds one by following
+  the [authoring rule](https://github.com/worried-networking/uptrakit/blob/main/docs/development/plugin-guidelines.md)
+  in the plugin guidelines.
+
+- **Coverage.** Every sudoers write goes through `write_sudoers_file`: SSH bootstrap and sync, the Proxmox bootstrap,
+  and the `agent bootstrap-host` subcommand. The PVE helper-script installer
+  (`scripts/pvehs/install/uptrakit-install.sh`) runs `bootstrap-host`, so it receives the same `TIMEOUT=` lines. A
+  sudoers file written by hand gets the backstop only by hand.
+- **Degraded state.** With sudo older than 1.8.20, or sudo-rs, there is no root-side backstop; the lower layers still
+  bound the call.
+- **Observed behaviour (probe on sudo 1.9.13p3).** On expiry sudo kills only the direct command and exits 129
+  (SIGHUP); children of that command survive as root, re-parented to PID 1, also with `Defaults use_pty`. This residual
+  is why the backstop stays scoped to shallow index-refresh and read-only commands.
+- **Manual canary procedure.** On a disposable host, install a backstopped entry whose command forks `sleep 3600`,
+  wedge it, wait out the `TIMEOUT=`, and observe that the grandchild outlives the direct command. The residual window
+  is `KILL_GRACE` plus slack. A re-dispatch inside that window can fail on package-manager lock contention; that is
+  logged, not given a distinct error type.
+
+### Sudo invocation hardening
+
+Managed non-interactive sudo invocations run `sudo -n NAME=VALUE… -- PROG ARGS…` (`SudoAwareCommandExecutor::apply_sudo`,
+`crates/shared/command/src/sudo.rs`): `-n` makes sudo fail fast instead of prompting into a piped stdin, `--` ends
+option parsing so a dash-leading program name is never read as a sudo option, and env assignments go before `--`.
+Interactive (PTY) updates omit `-n` and keep prompting. Shell-mode specs are passed through unchanged (see the PHS
+update example below). `-n` and `--` are sudo options, not command tokens, so sudoers matching is unaffected.
+
+### Sudoers drift check
+
+On every connect, a non-root agent compares `sudo -n -l` with the declared sudo entries of its plugins
+(`verify_sudoers` in `crates/shared/agent-core/src/sudoers.rs`, called from the connect path in
+`crates/core/agent-runtime/src/lib.rs`) within `SUDOERS_DRIFT_CHECK_BUDGET` (30 s). It warn-logs the delta (missing
+commands and missing `TIMEOUT=` limits) and records the `sudoers_drift` host feature (see
+[Host runtime](https://github.com/worried-networking/uptrakit/blob/main/docs/development/host-runtime.md)). Nothing is rewritten:
+resync stays operator-driven (the agent has no root to write sudoers). The check is skipped when the agent runs as
+root or when `sudo -n -l` fails, and a check that exceeds its budget records nothing. The `TIMEOUT=` comparison
+applies only when the host's sudo supports `TIMEOUT=`.
+
+Drift means "differs from what `bootstrap-host` would write". A hand-written sudoers that puts several commands on one
+line, or that uses another path to the same binary, reports drift although sudo permits the command. A blanket `ALL`
+grant counts as permitting every command.
+
 ## Helper scripts
 
 Some operations cannot be safely restricted using sudoers wildcards. In sudoers, `*`
@@ -193,16 +272,13 @@ Override `required_sudo_commands()` and supply a `SudoHelperScript`:
 
 ```rust
 fn required_sudo_commands(&self) -> Vec<SudoCommandEntry> {
-    vec![SudoCommandEntry {
-        command: "my-helper".into(),
-        explanation: "Short description of why root access is needed".into(),
-        helper_script: Some(SudoHelperScript {
-            install_path: "/usr/local/bin/my-helper",
-            content: include_str!("my_helper.sh"),
-        }),
-        args_suffix: None,
-        needs_setenv: false,
-    }]
+    vec![
+        SudoCommandEntry::new("my-helper", "Short description of why root access is needed")
+            .with_helper_script(SudoHelperScript::new(
+                "/usr/local/bin/my-helper",
+                include_str!("my_helper.sh"),
+            )),
+    ]
 }
 ```
 
@@ -218,13 +294,8 @@ When a command only needs certain subcommands (e.g. `systemctl stop` and `system
 but not `systemctl mask` or `systemctl disable`), use `args_suffix` instead of a helper script:
 
 ```rust
-SudoCommandEntry {
-    command: "systemctl".to_string(),
-    explanation: "Stop services before asset installation".to_string(),
-    helper_script: None,
-    args_suffix: Some(std::borrow::Cow::Borrowed("stop *")),
-    needs_setenv: false,
-}
+SudoCommandEntry::new("systemctl", "Stop services before asset installation")
+    .with_args_suffix("stop *")
 ```
 
 This resolves to a sudoers entry like:
@@ -385,19 +456,21 @@ uptrakit surfaces ssh-agent.hosts --target-provider-id <PROVIDER_ID> sync <host-
 # Managed by Uptrakit - DO NOT EDIT MANUALLY
 # Regenerated by uptrakit: SSH host sync or 'bootstrap-host'
 # <absolute-path>[<args-suffix>]: <explanation>
-<username> ALL=(root) NOPASSWD: [SETENV: ]<absolute-path>[<args-suffix>]
+<username> ALL=(root) [TIMEOUT=<n> ]NOPASSWD: [SETENV: ]<absolute-path>[<args-suffix>]
 ```
+
+`TIMEOUT=<n>` (seconds) appears only on entries that carry a root backstop, and only when the target's sudo supports it.
 
 When a plugin sets `args_suffix`, the resolved path includes the suffix verbatim in comments,
 and the generated sudoers rule escapes the sudoers-special characters that appear in literal
 argument tokens:
 
 ```text
-# /usr/bin/apt-get update *: Package index refresh requires root privileges
-uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get update *
-# /usr/bin/apt-get install *: Package installation requires root privileges
+# /usr/bin/apt-get update *: Refresh the APT package index
+uptrakit ALL=(root) TIMEOUT=730 NOPASSWD: SETENV: /usr/bin/apt-get update *
+# /usr/bin/apt-get install *: Install or upgrade an APT package
 uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get install *
-# /usr/bin/apt-get -o Dir::Etc::Preferences=/tmp/uptrakit-apt-batch.pref upgrade *: Batch package upgrade (pinned versions) requires root privileges
+# /usr/bin/apt-get -o Dir::Etc::Preferences=/tmp/uptrakit-apt-batch.pref upgrade *: Upgrade packages using a pinned preferences file (batch update)
 uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get -o Dir\:\:Etc\:\:Preferences\=/tmp/uptrakit-apt-batch.pref upgrade *
 ```
 

@@ -111,8 +111,15 @@ Any new `ControllerMessage` variant that triggers command execution on agents
 Individual pre/post-update lifecycle hook plugin executions have a 5-minute
 timeout (`HOOK_TIMEOUT = 300s`), enforced via `tokio::time::timeout(...)`
 around each hook trait call in agent-core (`crates/shared/agent-core/src/update.rs`).
-On timeout, the underlying command executor's own cleanup guard kills the
-hook's child process (`kill_on_drop(true)`, the default `AbandonmentPolicy`).
+The 300 s wrap fires before a hook command's own 600 s default deadline and
+cancels it. Hook specs use the default `CloseOnAbandon` policy, so on the local
+agent the cancelled command's whole process group is SIGKILLed (`GroupKillGuard`
+in `uptrakit-command`), not only the direct child; root-owned members of a
+privileged hook's group (the `sudo` child) cannot be signalled by the unprivileged
+agent. On an SSH-managed host the
+cancelled hook's remote process is bounded by the remote `timeout(1)` wrapper at
+the hook command's own deadline when the session's probe passed and the hook is
+not privileged; otherwise it keeps running.
 A pre-hook timeout fails the update; a post-hook timeout is logged as a
 warning and does not block the remaining hooks. This prevents a single
 malicious or stuck hook from consuming the entire update timeout budget.

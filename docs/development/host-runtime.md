@@ -59,21 +59,31 @@ from `OsFamily` -- the agent detects each one independently. This prevents miscl
 minimal images, and non-standard configurations.
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[non_exhaustive]
-#[serde(rename_all = "snake_case")]
-pub enum HostFeature {
-    PosixShell,          // agent checks: `which sh`
-    PrivilegeEscalation, // agent checks: `sudo -n true`
-    Systemd,             // agent checks: `systemctl --version`
-    RouterOsCli,         // agent checks: SSH banner or `/system/identity/print` (groundwork only)
-}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct HostFeature(Cow<'static, str>);
 ```
 
-All variants are `Copy` and implement `Ord`, which enables use in `BTreeSet` for deterministic serialization.
+`HostFeature` is a string newtype, not an enum. Well-known features are zero-allocation constants built with
+`HostFeature::from_static` and collected in the `host_features` module of the same file; features from the DB or the
+wire are built with `HostFeature::new` and stored losslessly, so a feature reported by a newer agent survives
+deserialization and re-serialization unchanged (forward compatible, unlike `OsFamily`, which returns `None` for
+unknown strings). `HostFeature` is `Clone` but not `Copy`, and implements `Ord`, which enables use in `BTreeSet` for
+deterministic serialization. The serialized form is the bare string.
 
-Serialization uses `snake_case` names: `"posix_shell"`, `"privilege_escalation"`, `"systemd"`, `"router_os_cli"`.
-Unknown feature strings fail deserialization (unlike `OsFamily`, which returns `None`).
+| Constant                              | String                   | How it is set                                                              |
+| ------------------------------------- | ------------------------ | -------------------------------------------------------------------------- |
+| `host_features::POSIX_SHELL`          | `"posix_shell"`          | Agent probe: `sh -c true`                                                  |
+| `host_features::PRIVILEGE_ESCALATION` | `"privilege_escalation"` | Agent probe: `sudo -n -l`                                                  |
+| `host_features::SYSTEMD`              | `"systemd"`              | Agent probe: `systemctl --version`                                         |
+| `host_features::ROUTER_OS_CLI`        | `"router_os_cli"`        | Set during RouterOS bootstrap when `/system resource print` succeeds       |
+| `host_features::SUDOERS_DRIFT`        | `"sudoers_drift"`        | Recorded by the agent's connect-time sudoers check; not probed (see below) |
+
+The first three are listed in `PROBEABLE_FEATURES`, which the standard probing function runs through a
+`CommandExecutor`. `sudoers_drift` is **not** probed through `PROBEABLE_FEATURES`: the agent's connect-time sudoers
+self-verification (`detect_sudoers_drift` in `crates/core/agent-runtime/src/lib.rs`) pushes it onto the reported
+`HostInfo.features` only when the live `sudo -n -l` grants diverge from the plugin catalog's declared sudo entries. See
+[Sudoers Management](../security/sudoers-management.md#sudoers-drift-check).
 
 ## HostCapabilities
 
@@ -145,21 +155,21 @@ pub struct HostRequirements {
 
 ### Named Constants
 
-| Constant           | OS Families                 | Required Features                   | Controller Only |
-| ------------------ | --------------------------- | ----------------------------------- | --------------- |
-| `CONTROLLER_ONLY`  | (any)                       | (none)                              | `true`          |
-| `NONE`             | alias for `CONTROLLER_ONLY` |                                     |                 |
-| `POSIX`            | Linux, MacOs, FreeBsd       | `PosixShell`                        | `false`         |
-| `POSIX_PRIVILEGED` | Linux, MacOs, FreeBsd       | `PosixShell`, `PrivilegeEscalation` | `false`         |
+| Constant           | OS Families                 | Required Features                     | Controller Only |
+| ------------------ | --------------------------- | ------------------------------------- | --------------- |
+| `CONTROLLER_ONLY`  | (any)                       | (none)                                | `true`          |
+| `NONE`             | alias for `CONTROLLER_ONLY` |                                       |                 |
+| `POSIX`            | Linux, MacOs, FreeBsd       | `POSIX_SHELL`                         | `false`         |
+| `POSIX_PRIVILEGED` | Linux, MacOs, FreeBsd       | `POSIX_SHELL`, `PRIVILEGE_ESCALATION` | `false`         |
 
-Custom requirements use `HostRequirements::new()`, which is `const fn` and usable in `static` contexts:
+Custom requirements use `HostRequirements::new()`, which is `const fn` and usable in `static` contexts. `HostFeature`
+holds a `Cow<'static, str>` whose destructor cannot run at compile time, so the feature slice lives in a `static`:
 
 ```rust
-const LINUX_SYSTEMD: HostRequirements = HostRequirements::new(
-    &[OsFamily::Linux],
-    &[HostFeature::PosixShell, HostFeature::Systemd],
-    false,
-);
+static LINUX_SYSTEMD_FEATURES: [HostFeature; 2] =
+    [host_features::POSIX_SHELL, host_features::SYSTEMD];
+const LINUX_SYSTEMD: HostRequirements =
+    HostRequirements::new(&[OsFamily::Linux], &LINUX_SYSTEMD_FEATURES, false);
 ```
 
 ### Validation
@@ -355,9 +365,9 @@ If the OS family or features do not already exist, add variants:
 
 - **`OsFamily`** -- add the variant (e.g., `RouterOs` already exists as groundwork) and update
   `from_os_type()` and `Display`.
-- **`HostFeature`** -- add agent-probed capabilities (e.g., `RouterOsCli` already exists as groundwork).
+- **`HostFeature`** -- add a constant to `host_features` for an agent-probed capability (e.g., `ROUTER_OS_CLI` already exists as groundwork).
 
-Both enums are `#[non_exhaustive]`, so adding variants is non-breaking.
+`OsFamily` is `#[non_exhaustive]`, so adding variants is non-breaking; adding a `HostFeature` constant is additive by construction.
 
 ### 2. Runtime Implementation
 

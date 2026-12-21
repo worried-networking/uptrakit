@@ -92,8 +92,11 @@ The same attack applies via:
   wildcard `_ =>` arm.
 - **Per-hook timeout.** _(Implemented)_ Individual pre/post-update hooks have a
   5-minute timeout (`HOOK_TIMEOUT = 300s`). A single hook cannot consume the entire
-  update timeout budget. On timeout, the hook is killed (via `kill_on_drop(true)`)
-  and the pre-hook site fails the update (post-hook is logged, non-fatal). See
+  update timeout budget. On timeout, the cancelled hook command's whole process
+  group is SIGKILLed on the local agent (`GroupKillGuard`; hook commands are `CloseOnAbandon`). On an SSH-managed host the
+  remote process is bounded by the remote `timeout(1)` wrapper at the hook command's own 600 s deadline when the probe
+  passed and the hook is not privileged, and otherwise keeps running. The pre-hook site fails the update (post-hook is
+  logged, non-fatal). See
   `crates/shared/agent-core/src/update.rs`.
 - **Agent-side update rate limiting.** _(Implemented)_ Both agents enforce an
   `UPDATE_COOLDOWN` of 5 seconds between consecutive update executions. For the SSH

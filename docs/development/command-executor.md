@@ -34,16 +34,16 @@ pub struct CommandSpec {
 
 Convenience constructors:
 
-| Constructor                               | Description                                                                                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `CommandSpec::exec(program, args)`        | Direct program execution (no shell).                                                                                                                   |
-| `CommandSpec::shell(command)`             | Shell command via Bash with fail-early settings (`set -euo pipefail`).                                                                                 |
-| `CommandSpec::shell_with(command, shell)` | Shell command with a specific shell (`Bash`, `Sh`).                                                                                                    |
-| `.with_working_dir(dir)`                  | Builder method to set the working directory.                                                                                                           |
-| `.privileged()`                           | Mark the command as requiring elevated privileges (used with `SudoAwareCommandExecutor`).                                                              |
-| `.with_timeout(duration)`                 | Set a maximum execution time; on expiry the executor returns `CommandError::TimedOut`.                                                                 |
-| `.with_env(name, value)`                  | Add an environment variable (local: set on the process; SSH: `NAME='VALUE'` prefix; sudo: inline `NAME=VALUE` before the program, requires `SETENV:`). |
-| `.drain_on_abandon()`                     | Set `abandonment` to `AbandonmentPolicy::DrainOnAbandon` (see below).                                                                                  |
+| Constructor                               | Description                                                                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CommandSpec::exec(program, args)`        | Direct program execution (no shell).                                                                                                                    |
+| `CommandSpec::shell(command)`             | Shell command via Bash with fail-early settings (`set -euo pipefail`).                                                                                  |
+| `CommandSpec::shell_with(command, shell)` | Shell command with a specific shell (`Bash`, `Sh`).                                                                                                     |
+| `.with_working_dir(dir)`                  | Builder method to set the working directory.                                                                                                            |
+| `.privileged()`                           | Mark the command as requiring elevated privileges (used with `SudoAwareCommandExecutor`).                                                               |
+| `.with_timeout(duration)`                 | Set a maximum execution time; on expiry the executor kills the command and returns a deadline error (see [Deadline outcomes](#deadline-outcomes)).      |
+| `.with_env(name, value)`                  | Add an environment variable (local: set on the process; SSH: `NAME='VALUE'` prefix; sudo: `NAME=VALUE` between `sudo -n` and `--`, requires `SETENV:`). |
+| `.drain_on_abandon()`                     | Set `abandonment` to `AbandonmentPolicy::DrainOnAbandon` (see below).                                                                                   |
 
 #### Command deadline and abandonment
 
@@ -51,21 +51,102 @@ Every execution path is bounded by a deadline. When `spec.timeout` is `None`, th
 `DEFAULT_COMMAND_TIMEOUT` (600s) **at the execution decision point** inside `run_command_exec_impl`
 — the default is never written back into the `CommandSpec` itself, so callers that inspect the spec
 after dispatch (promotion, update-budget forwarding) still observe `timeout: None` and can substitute
-their own budget before execution. At 80% of the resolved budget a structured `tracing::warn!` fires;
-at the deadline the command returns `CommandError::TimedOut` and the child is killed via
-`child.start_kill()`.
+their own budget before execution. At 80% of the resolved budget a structured `tracing::warn!` fires; at the deadline the executor kills the command's
+whole process group (see [Kill escalation](#kill-escalation)) and returns a deadline error.
 
 `abandonment: AbandonmentPolicy` governs what happens if the execution future itself is dropped
 before completion (e.g. the caller's task is cancelled) — orthogonal to the timeout above:
 
-- `AbandonmentPolicy::CloseOnAbandon` (default): `kill_on_drop(true)` is set on the spawned child, so
-  dropping the future SIGKILLs it immediately. Correct for read-only commands (version checks,
-  detection) where a half-finished side effect is harmless.
+- `AbandonmentPolicy::CloseOnAbandon` (default): `kill_on_drop(true)` is set on the spawned child and a
+  `GroupKillGuard` is armed at spawn, so dropping the future (an outer cancellation) SIGKILLs the command's
+  whole process group, not only the leader that `kill_on_drop` reaches. Correct for read-only commands
+  (version checks, detection) where a half-finished side effect is harmless.
 - `AbandonmentPolicy::DrainOnAbandon` (via `.drain_on_abandon()`): the child is left to run to
-  completion in the background; its stdout/stderr pipes are drained by a detached
-  `ReaderAbandonGuard` so it never blocks on a full pipe, bounded by one full command budget measured
-  from the moment of abandonment. Used for update commands, which mutate host state and must not be
-  interrupted mid-flight by a dropped task.
+  completion in the background (`kill_on_drop` is off and the guard is not armed at spawn); its
+  stdout/stderr pipes are drained by a detached `ReaderAbandonGuard` so it never blocks on a full pipe,
+  bounded by one full command budget measured from the moment of abandonment. Used for update commands,
+  which mutate host state and must not be interrupted mid-flight by a dropped task.
+
+The policy does not change deadline expiry: the budget is the hard bound under both policies, so a
+`DrainOnAbandon` command that reaches its own deadline is killed like any other. The policy decides only what
+happens to the output readers on the way out. When the future ends (deadline or external cancellation),
+`ReaderAbandonGuard`'s drop aborts the readers for `CloseOnAbandon` and drains them for `DrainOnAbandon`. The
+deadline path never aborts readers on the strength of the group probe: the probe is diagnostic only and cannot
+prove that nobody holds the pipes. This records a deviation from the original milestone wording, which aborted
+both readers unconditionally on a timeout.
+
+#### Kill escalation
+
+`run_command_exec_impl` (`crates/shared/command/src/command.rs`) spawns every non-interactive command into its own
+process group (`process_group(0)`, the safe std/tokio API; no `unsafe` `pre_exec`), so a kill reaches pipeline
+members and grandchildren and not only the direct child. The interactive (PTY) path already starts its own
+session with `setsid()` in `pre_exec`. The escalation lives in `crates/shared/command/src/signals.rs`
+(`terminate_group_with_escalation`):
+
+1. SIGTERM to the group. `EPERM` means every remaining member is owned by another user (for example the root
+   child of `sudo`): the kill is reported as failed at once.
+2. Wait up to `KILL_GRACE` (10 s) for the leader to exit.
+3. SIGKILL to the group, **always** — also when the leader exited during the grace, because a member that ignores
+   SIGTERM must not outlive the deadline.
+4. Wait up to `KILL_REAP_GRACE` (5 s) for the leader to be reaped and for the group to be empty. A group signal
+   counts as delivered when any member received it (Linux), so a mixed group (agent-owned plus root-owned members,
+   for example a Shell-mode script that runs `sudo`) passes steps 1 and 3 without `EPERM`; only this empty-group
+   check catches it, and the kill is then reported as failed.
+
+The group-empty check is a signal-0 probe plus a procfs scan (`GroupProbe`: `Empty`, `Present`, `OnlyZombies`).
+On Linux, zombie members count as killed. The shipped image runs the controller (and its embedded agent) as PID 1
+without an init (`docker/Dockerfile` `ENTRYPOINT`), so killed members are re-parented to a PID 1 that never reaps
+them and stay zombies until the container stops; under such a PID 1 a timeout returns up to `KILL_REAP_GRACE`
+later. A `hidepid` procfs mount hides root-owned members from the scan. When signal-0 succeeds only because agent-owned
+zombies remain in the group, a hidden root-owned survivor is not seen and the group counts as killed; once no
+agent-owned member is left, signal-0 fails with `EPERM` and the survivor is reported. On macOS there is no procfs
+and the check relies on signal-0 alone.
+
+`GroupKillGuard` (`signals.rs`) is held from spawn to completion. It is armed at spawn for `CloseOnAbandon` specs
+and armed for every spec once the deadline fires, so a cancellation during the escalation still ends in the group
+SIGKILL. It is disarmed when the leader exits on its own and after the escalation: a later signal could hit a
+reused process group or a background process that the command started on purpose. A `DrainOnAbandon` command
+cancelled from outside before its deadline is abandoned passively and keeps running.
+
+A command started from a foreground terminal (development, `cargo run`, a manually started agent) is no longer in
+the terminal's foreground process group because of `process_group(0)`: Ctrl-C does not reach it, and a child that
+opens `/dev/tty` (a host-key or password prompt) is stopped by SIGTTIN/SIGTTOU until the deadline kill. This is
+harmless under a systemd unit.
+
+#### Deadline outcomes
+
+A command that does not finish normally ends in one of these `CommandError` variants (the enum is
+`#[non_exhaustive]`; `crates/shared/command/src/error.rs`):
+
+| Variant              | Meaning                                                                                                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TimedOut`           | The deadline fired and the command is dead: leader reaped and group empty (or zombies only), or, remotely, the wrapper ended it. Retryable.                            |
+| `KilledBySignal(n)`  | The command died from a signal the executor did not send (an OOM kill, an external SIGTERM). `n` is the raw signal number; `0` means the signal is unknown. Retryable. |
+| `TimedOutUnkillable` | The deadline fired and the leader or a group member survived the escalation, or the group could not be signalled. The process may still hold resources: not retryable. |
+
+`deadline_error(reaped)` in `signals.rs` maps the escalation result to the first or third variant on both the
+non-interactive and the interactive local arm. `uptrakit-plugin-infrastructure-core` maps `KilledBySignal` and
+`TimedOutUnkillable` to the matching `PluginError` variants explicitly, and `PluginError::is_retryable()` is `true`
+for `TimedOut` and `KilledBySignal` and `false` for `TimedOutUnkillable`: a retry would stack a second run on a
+process that may still hold a package-manager lock. `0` (signal unknown) appears when the local path could not read
+the number or an SSH signal name has no local mapping.
+
+#### Update budget and the outer wraps
+
+An update command (`BudgetForwardingExecutor` and `ForwardingInteractiveExecutor`, `crates/shared/agent-core/src/update.rs`)
+runs under one absolute deadline per update or batch: `payload.timeout` counted from the moment the budget wrapper is
+built (`budget_runtime_for_update`), which is before version detection. Each command without a plugin-set timeout
+receives the time remaining; a plugin-set timeout wins. A command that would start with less than
+`MIN_UPDATE_COMMAND_BUDGET` (30 s) remaining is not started: `apply_update_budget` returns `CommandError::TimedOut`
+and the update fails with a timeout, because a mutating command killed seconds after it began can leave a package
+database wedged.
+
+The outer update-pipeline wraps (`execute_update` in `update.rs`, the batch path in `client.rs`) run
+`outer_wrap_duration(budget)`, which is the budget plus `UPDATE_KILL_ALLOWANCE` (30 s = `KILL_GRACE` +
+`KILL_REAP_GRACE` + 15 s). The command's own deadline therefore fires first and its escalation completes before an
+outer wrap could drop the pipeline future. Lifecycle hooks are bounded separately by `HOOK_TIMEOUT` (300 s), which
+fires before a hook command's own 600 s default deadline; the cancelled hook is a `CloseOnAbandon` command, so its
+whole process group is SIGKILLed through `GroupKillGuard`.
 
 #### The `privileged` flag
 
@@ -188,7 +269,9 @@ non-root user, sudo available, auto policy. This matches the old hardcoded-sudo 
 
 1. If `!spec.privileged` or `!context.should_use_sudo()` — passes the spec through unchanged.
 2. If `spec.privileged && context.should_use_sudo()` and mode is `Exec { program, args }`:
-   - Rewrites to `Exec { program: "sudo", args: [-n?, VAR=val…, "--", old_program] + old_args }`.
+   - Rewrites to `Exec { program: "sudo", args: [-n?, NAME=VALUE…, "--", old_program] + old_args }`, i.e.
+     `sudo -n NAME=VALUE… -- PROG ARGS…` for `execute` / `execute_quiet` and `sudo NAME=VALUE… -- PROG ARGS…` for
+     `execute_interactive`.
    - `-n` is added only on the non-interactive paths (`execute`, `execute_quiet`), so sudo fails fast instead of
      prompting into a pipe. `execute_interactive` omits `-n` so sudo can prompt on the PTY.
    - Any `envs` on the spec are forwarded as inline `NAME=VALUE` assignments **before** the `--` marker
@@ -281,7 +364,7 @@ expansion, compound statements).
 
 ## `SshCommandExecutor`
 
-The SSH-backed implementation lives in `crates/core/agent-ssh/src/ssh_executor.rs`. It runs commands
+The SSH-backed implementation lives in `crates/core/agent-ssh-runtime/src/ssh_executor.rs`. It runs commands
 on remote hosts via an `SshSession` from the SSH transport layer.
 
 In practice, `SshCommandExecutor` is always wrapped with `SudoAwareCommandExecutor` in the SSH agent's handler functions — never used bare:
@@ -307,12 +390,62 @@ let output = executor
 
 1. `CommandSpec::resolve()` converts the spec to `(program, args)` regardless of mode. Shell mode
    specs are resolved to `(shell_executable, ["-c", wrapped_command])`.
-2. `build_remote_command_string()` shell-escapes every component with `shell_escape()` and joins
-   them into a single command string. When `working_dir` is set, it prepends `cd '<dir>' &&`.
-3. The command string is passed to `SshSession::exec_command_streaming()`, which runs it on the
-   remote host and optionally streams output lines through an `mpsc::Sender<UpdateOutputLine>`.
+2. `build_remote_command_string_wrapped()` shell-escapes every component with `shell_escape()` and joins
+   them into a single command string. When `working_dir` is set, it prepends `cd '<dir>' &&`. When a
+   `RemoteTimeoutWrapper` is passed, `timeout -k <KILL_GRACE> <budget>` is inserted between the env assignments and
+   the program (see [Remote deadline wrapper](#remote-deadline-wrapper)).
+3. The command string is passed to `SshSession::exec_command_streaming_outcome()`, which runs it on the
+   remote host and optionally streams output lines through an `mpsc::Sender<UpdateOutputLine>`. The outcome
+   carries the exit code and, when the remote ended by a signal without an exit status, the signal name.
 4. Transport errors map to `CommandError::CommandSpawn` and non-zero exit codes map to
-   `CommandError::CommandFailed`, matching `LocalCommandExecutor` semantics.
+   `CommandError::CommandFailed`, matching `LocalCommandExecutor` semantics. A signal death without exit status
+   maps to `KilledBySignal(n)` (`n` from the SSH signal name, `0` for an unknown name), and a deadline maps as
+   described below.
+
+The executor lives in `crates/core/agent-ssh-runtime/src/ssh_executor.rs` (`PosixSshCommandExecutor`).
+
+### Remote deadline wrapper
+
+The remote side has no process group the agent can signal, so a plain SSH command that hits its local deadline
+would keep running on the host (a non-PTY session gets no SIGHUP when the channel closes). For eligible commands
+`run_remote_on` therefore prefixes the program with GNU `timeout -k`:
+
+- **Per-session behavioural probe.** `SshSession::timeout_wrapper_path()` probes once per session (cached in
+  `TimeoutProbeCache`, `crates/core/agent-ssh-runtime/src/ssh_transport.rs`): `command -v timeout`, then
+  `timeout -k 1 1 true` must exit 0, then `timeout -k 1 0.2 sleep 5` must exit 124. BusyBox below 1.30 and toybox
+  reject `-k`; BusyBox 1.30 and later reports expiry as 143. Both fail closed: no wrapper. A failed probe, or a
+  probe command that exceeds `TIMEOUT_PROBE_STEP_BUDGET` (10 s each), disables the wrapper for the session.
+- **Pinned absolute path.** The wrapper uses the path `command -v` reported (one absolute path, no control
+  characters), shell-escaped, never a bare `timeout`.
+- **Eligibility** (`wrapper_eligible`). Privileged specs are never wrapped, also when the agent runs as root and no
+  `sudo` rewrite happens. A spec whose resolved program is `sudo` (a spec that `SudoAwareCommandExecutor` already
+  rewrote) is never wrapped, and neither is a spec that cannot be resolved: wrapping `sudo` would kill only the
+  unprivileged front-end. The sudoers `TIMEOUT=` backstop (see [Sudoers Management](../security/sudoers-management.md))
+  covers the root side of selected commands. A Shell-mode spec whose command string calls `sudo` itself is still
+  eligible, and the wrapper then bounds the shell, not the root child.
+- **Exit mapping** (`outcome_into_result`). Exit codes 124 and 137 and a remote exit-signal `KILL` map to
+  `TimedOut` only when the wrapper was applied to this execution; otherwise a program's own 124 stays
+  `CommandFailed(124)`.
+- **Local deadline** (`local_deadline_error`). The local SSH deadline maps to `TimedOut` when the wrapper was
+  applied and to the non-retryable `TimedOutUnkillable` when it was not, because the unwrapped remote process keeps
+  running.
+- **Known gap.** The remote budget starts after the local one and rounds up to whole seconds, so a wrapped remote
+  process can live up to about `KILL_GRACE` + 1 s after the local `TimedOut`. A version-check retry (backoff from
+  5 s, `run_with_retry` in `crates/shared/agent-core/src/version_check.rs`) can briefly overlap it. This is
+  accepted: version checks are read-only, and update commands are never retried (`run_with_retry` is called only
+  from the version-check path in `uptrakit-agent-core`).
+- **Interactive SSH is not wrapped.**
+
+### Interactive SSH deadline
+
+When an interactive SSH session reaches its budget, `terminate_on_deadline`
+(`crates/core/agent-ssh-runtime/src/ssh_transport.rs`) sends `\x03` through the PTY and drains output for up to
+`INTERACTIVE_SIGINT_GRACE` (5 s). Only if the drain did not end does it send the SSH `signal KILL`; it then flushes
+pending output, and returns `CommandError::TimedOut` (always `TimedOut`, also when the remote exited during the
+drain). Closing the channel makes sshd hang up the PTY, and the kernel sends SIGHUP to the session without a
+permission check. sshd sends the SSH `KILL` as the login user, so for a privileged (sudo) session only that PTY
+hangup reaches the root processes. The local interactive (PTY) path uses `KILL_REAP_GRACE` for its bounded reap and
+the group-empty check, then `deadline_error`.
 
 ### Output limits
 
@@ -343,9 +476,9 @@ streams that bypass sudo wrapping.
 
 ### `SshStdioTunnel`
 
-`SshCommandExecutor` (`crates/core/agent-ssh/src/ssh_executor.rs`) implements `supports_stdio_tunnel()`
+`SshCommandExecutor` (`crates/core/agent-ssh-runtime/src/ssh_executor.rs`) implements `supports_stdio_tunnel()`
 returning `true` and opens tunnels via `SshSession::open_channel_for_command()`. The returned
-`SshStdioTunnel` (`crates/core/agent-ssh/src/ssh_stdio_tunnel.rs`) wraps a `russh::ChannelStream` and
+`SshStdioTunnel` (`crates/core/agent-ssh-runtime/src/ssh_stdio_tunnel.rs`) wraps a `russh::ChannelStream` and
 implements `AsyncRead + AsyncWrite` by delegating through pin projection.
 
 ### Docker socket proxy

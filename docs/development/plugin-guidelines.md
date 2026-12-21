@@ -856,7 +856,10 @@ See [Command Executor](command-executor.md) for the full trait reference, `Comma
 Every `CommandSpec` executes under a deadline; which one depends on the kind of command:
 
 - **Update-path commands** (an update/install/removal invocation dispatched through the controller's update flow) are covered automatically by the
-  dispatch payload's update budget -- no per-plugin `with_timeout` call is needed.
+  dispatch payload's update budget -- no per-plugin `with_timeout` call is needed. The budget is one shared deadline per update (or batch), so each
+  command receives the time remaining, not the full budget, and a command that would start with less than `MIN_UPDATE_COMMAND_BUDGET` (30s) left is
+  refused with `CommandError::TimedOut` instead of being started. See [Update budget and the outer
+  wraps](command-executor.md#update-budget-and-the-outer-wraps).
 - **Version detection and index-refresh commands** ride the executor's `DEFAULT_COMMAND_TIMEOUT` (600s) when the spec sets no timeout of its own --
   again, no change needed for most plugins.
 - **Plugins that run arbitrary user-supplied scripts** (rather than a fixed, known command) should expose an explicit timeout field on their config,
@@ -867,6 +870,10 @@ Every `CommandSpec` executes under a deadline; which one depends on the kind of 
 
 A plugin-set timeout on an update-path `CommandSpec` still applies as the effective deadline: budget-forwarding only fills in a timeout when the
 spec doesn't already carry one.
+
+When any of these deadlines fires, the executor kills the command's whole process group (SIGTERM, then SIGKILL) and reports `TimedOut`, or the
+non-retryable `TimedOutUnkillable` when a process survives; see [Kill escalation](command-executor.md#kill-escalation) and
+[Deadline outcomes](command-executor.md#deadline-outcomes).
 
 **Interaction with config tests:** interactive config-test runs (the "Test Configuration" UI flow) are capped at `CONFIG_TEST_OP_TIMEOUT` (25s)
 regardless of any plugin-level timeout. A `timeout_seconds` set far above 25s is honored on real detect/update runs, but a `version_command` that
@@ -900,13 +907,10 @@ If your plugin needs passwordless `sudo` to run certain commands, implement `req
 use uptrakit_plugin_infrastructure_core::SudoCommandEntry;
 
 fn required_sudo_commands(&self) -> Vec<SudoCommandEntry> {
-    vec![SudoCommandEntry {
-        command: "apt-get".into(),
-        explanation: "Package installation and index refresh require root privileges".into(),
-        helper_script: None,
-        args_suffix: None,
-        needs_setenv: false,
-    }]
+    vec![SudoCommandEntry::new(
+        "apt-get",
+        "Package installation and index refresh require root privileges",
+    )]
 }
 ```
 
@@ -921,6 +925,11 @@ fn required_sudo_commands(&self) -> Vec<SudoCommandEntry> {
 - Return an empty `vec![]` (the default) when your plugin never needs elevated privileges.
 - Do **not** hardcode `sudo` in your `CommandSpec` programs or arguments. Instead, call `.privileged()` on the spec and declare the corresponding
   command here so the sudoers file can be kept minimal.
+- **Root backstop.** Call `.with_root_backstop(SUDO_REFRESH_BACKSTOP)` on entries that are read-only or refresh-only and never receive per-call
+  `with_timeout` or per-config timeout overrides. Never set it on mutating (install, upgrade, service-control) or interactive entries: a root-side
+  kill in the middle of a transaction corrupts state that the layered deadline model deliberately protects. The generator renders the entry with a
+  sudoers `TIMEOUT=` limit when the target's sudo supports it (1.8.20 or later; sudo-rs never does). See the classification table in
+  [Sudoers Management](../security/sudoers-management.md#command-timeout-backstop-timeout).
 
 The `PluginRegistry::all_required_sudo_commands()` static method aggregates declarations from all registered plugins (using the same minimal-config
 instantiation as `create_plugin_for_discovery()`). The bootstrap and `sync` SSH agent commands call this to build a per-command sudoers entry.

@@ -142,7 +142,20 @@ the paused state.
   hundred milliseconds for a deadline to fire, a second or two to prove an
   abandoned child did or did not run to completion); keep every delay the
   shortest one the assertion tolerates, and comment the exception at the
-  test.
+  test. The same exception covers the group-kill escalation tests
+  (`escalation_*` in `crates/shared/command/src/signals.rs`), the guard tests
+  (`armed_guard_kills_group_on_drop_and_disarmed_guard_does_not` in
+  `signals.rs`, `outer_cancellation_kills_close_on_abandon_group` in
+  `command.rs`) and the signal-death test
+  (`foreign_signal_death_surfaces_killed_by_signal` in `command.rs`): they run
+  a real process in real time and carry the exception comment.
+  `group_kill_escalates_to_sigkill_when_term_is_trapped` shortens the
+  SIGTERM-to-SIGKILL grace through the `escalate_with_probe` seam so it stays
+  fast and runs by default; run it alone with
+  `cargo test -p uptrakit-command group_kill_escalates`. Conditions that an
+  unprivileged test cannot create (a root-owned member that survives SIGKILL,
+  an `EPERM` on the SIGTERM) are injected through the same seam's probe and
+  signaller instead.
 
 ## Wall-Clock Time Injection
 
