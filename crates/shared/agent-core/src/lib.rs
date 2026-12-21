@@ -11,6 +11,8 @@ pub mod connection_context;
 pub mod error;
 pub mod host_info;
 pub mod sudoers;
+#[cfg(test)]
+mod test_support;
 pub mod update;
 pub mod version_check;
 

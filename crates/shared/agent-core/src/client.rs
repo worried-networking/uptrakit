@@ -1280,39 +1280,6 @@ mod tests {
         );
     }
 
-    /// `CommandExecutor` stub whose `execute` and `execute_quiet` take `delay`
-    /// on the (paused) clock, then succeed. Ignores the spec timeout, like a
-    /// command that outlives its own deadline.
-    struct SleepingExecutor {
-        delay: std::time::Duration,
-    }
-
-    #[async_trait::async_trait]
-    impl uptrakit_command::CommandExecutor for SleepingExecutor {
-        async fn execute(
-            &self,
-            _spec: &uptrakit_command::CommandSpec,
-            _output_tx: &tokio::sync::mpsc::Sender<uptrakit_command::UpdateOutputLine>,
-        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
-            tokio::time::sleep(self.delay).await;
-            Ok(uptrakit_command::CommandOutput {
-                output: String::new(),
-                exit_code: 0,
-            })
-        }
-
-        async fn execute_quiet(
-            &self,
-            _spec: &uptrakit_command::CommandSpec,
-        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
-            tokio::time::sleep(self.delay).await;
-            Ok(uptrakit_command::CommandOutput {
-                output: String::new(),
-                exit_code: 0,
-            })
-        }
-    }
-
     /// Runs a one-item `generic.shell` batch whose update command takes
     /// `delay` against a 60 s batch budget.
     async fn run_batch_taking(
@@ -1329,7 +1296,7 @@ mod tests {
         );
         payload.plugin_config = serde_json::json!({ "update_command": "true" });
         let runtime: Arc<dyn super::HostRuntime> = Arc::new(StandardHostRuntime::new(
-            Arc::new(SleepingExecutor { delay }),
+            Arc::new(crate::test_support::SleepingExecutor { delay }),
             HostCapabilities::default(),
         ));
         let results = super::batch_update_inner(&payload, runtime, &ctx()).await;
