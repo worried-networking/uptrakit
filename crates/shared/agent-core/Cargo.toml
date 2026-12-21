@@ -39,6 +39,7 @@ serde_json = { workspace = true }
 uptrakit-command = { workspace = true, features = ["test-support"] }
 uptrakit-plugin-releases-github = { workspace = true }
 httpmock = { workspace = true }
+tracing-test = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "test-util", "io-util"] }
 
 [lints]

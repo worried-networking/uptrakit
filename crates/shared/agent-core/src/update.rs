@@ -1311,8 +1311,8 @@ pub(crate) fn budget_runtime_for_update(
 ///
 /// If `execute_interactive()` fails (executor doesn't support it or setup
 /// errors), drops the oneshot sender and falls back to non-interactive
-/// `execute()`. Subsequent `execute()` calls always pass through to the
-/// inner executor.
+/// `execute()`. Subsequent `execute()` calls are not promoted to a PTY but
+/// still receive the shared-deadline budget (or are refused when it is spent).
 #[cfg(feature = "interactive")]
 struct ForwardingInteractiveExecutor {
     inner: Arc<dyn CommandExecutor>,
@@ -1364,7 +1364,8 @@ impl CommandExecutor for ForwardingInteractiveExecutor {
         output_tx: &mpsc::Sender<uptrakit_command::UpdateOutputLine>,
     ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
         // Take the sender on the first execute() call to attempt interactive
-        // promotion. Subsequent calls pass through directly.
+        // promotion. Later calls are not promoted but still get the
+        // shared-deadline budget (or are refused when it is spent).
         let maybe_tx = self.channels_tx.lock().take();
         if let Some(tx) = maybe_tx {
             // Propagate the update deadline into the PTY session when the plugin
@@ -1413,7 +1414,9 @@ impl CommandExecutor for ForwardingInteractiveExecutor {
                 }
             }
         } else {
-            self.inner.execute(spec, output_tx).await
+            self.inner
+                .execute(&apply_update_budget(spec, self.update_deadline)?, output_tx)
+                .await
         }
     }
 
@@ -1966,6 +1969,36 @@ mod tests {
             stub.recorded.lock().is_none(),
             "the inner executor must not run"
         );
+    }
+
+    /// The refusal logs a WARN-level line saying the command was not started.
+    #[tracing_test::traced_test]
+    #[tokio::test(start_paused = true)]
+    async fn budget_refusal_logs_warning() {
+        let stub = Arc::new(RecordingExecutor {
+            recorded: parking_lot::Mutex::new(None),
+        });
+        let forwarding = BudgetForwardingExecutor {
+            inner: stub,
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(10),
+        };
+        forwarding
+            .execute_quiet(&uptrakit_command::CommandSpec::shell("true"))
+            .await
+            .expect_err("a spent budget must refuse the command");
+        logs_assert(|lines: &[&str]| {
+            let found = lines.iter().any(|line| {
+                line.contains(" WARN ")
+                    && line.contains(
+                        "update budget spent before the command could start; not starting it",
+                    )
+            });
+            if found {
+                Ok(())
+            } else {
+                Err(format!("no WARN refusal line in {lines:?}"))
+            }
+        });
     }
 
     /// Once the shared deadline has passed, a spec with no own timeout is
@@ -2594,6 +2627,45 @@ mod interactive_lifecycle_tests {
             .take()
             .expect("stub should record spec");
         assert_eq!(got.timeout, Some(Duration::from_secs(123)));
+    }
+
+    /// An `execute()` after the promotion attempt (channels sender already
+    /// taken) is not promoted but still gets the shared-deadline budget and
+    /// drain-on-abandon; with less than the minimum left it is refused.
+    #[tokio::test(start_paused = true)]
+    async fn forwarding_later_execute_gets_budget_or_is_refused() {
+        let probe = Arc::new(uptrakit_command::test_support::CapabilityProbeExecutor::new());
+        let forwarding = ForwardingInteractiveExecutor {
+            inner: probe.clone(),
+            channels_tx: parking_lot::Mutex::new(None),
+            update_deadline: tokio::time::Instant::now() + Duration::from_secs(100),
+        };
+        let (output_tx, _output_rx) = mpsc::channel(10);
+        let spec = CommandSpec::shell("true");
+
+        tokio::time::advance(Duration::from_secs(40)).await;
+        forwarding
+            .execute(&spec, &output_tx)
+            .await
+            .expect("60 s remaining starts the command");
+        let recorded = probe.executed_specs();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].timeout, Some(Duration::from_secs(60)));
+        assert_eq!(
+            recorded[0].abandonment,
+            uptrakit_command::AbandonmentPolicy::DrainOnAbandon
+        );
+
+        tokio::time::advance(Duration::from_secs(40)).await;
+        let err = forwarding
+            .execute(&spec, &output_tx)
+            .await
+            .expect_err("20 s remaining is below the minimum budget");
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        assert_eq!(probe.executed_specs().len(), 1, "nothing more recorded");
     }
 
     /// `ForwardingInteractiveExecutor::execute` refuses promotion when a
