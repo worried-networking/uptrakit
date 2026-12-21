@@ -336,6 +336,17 @@ fn remote_command_finished(eof_seen: bool, exit_code: Option<u32>) -> bool {
     eof_seen && exit_code.is_some()
 }
 
+/// Whether the post-SIGINT drain on an interactive deadline is over: the
+/// remote reported its exit (`ExitStatus`), closed its side (`Eof`/`Close`),
+/// or the channel ended (`None`). Output messages keep the drain running.
+#[cfg(feature = "interactive")]
+fn sigint_drain_finished(msg: Option<&ChannelMsg>) -> bool {
+    matches!(
+        msg,
+        None | Some(ChannelMsg::ExitStatus { .. } | ChannelMsg::Eof | ChannelMsg::Close)
+    )
+}
+
 /// Behavioural verdict of the remote `timeout(1)` probe: `timeout -k 1 1 true`
 /// must exit 0 (BusyBox < 1.30 and toybox reject `-k`) AND an expired
 /// `timeout -k 1 0.2 sleep 5` must exit 124 — BusyBox >= 1.30 passes the first
@@ -775,6 +786,10 @@ impl SshSession {
         /// Coalescing over 50 ms (20 Hz) reduces message rate dramatically while
         /// keeping the UI refresh rate imperceptible to a human operator.
         const PTY_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+        /// Drain window after sending `\x03` on deadline expiry: long enough
+        /// for a SIGINT-honouring remote to exit and deliver its status,
+        /// short enough not to stall the already-failed update noticeably.
+        const INTERACTIVE_SIGINT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
         let mut state = InteractiveSessionState::new();
 
@@ -856,7 +871,49 @@ impl SshSession {
 
                 () = &mut deadline => {
                     tracing::warn!(timeout = ?timeout, "interactive SSH update exceeded its timeout");
+                    // Best-effort remote termination ladder: \x03 through the
+                    // PTY line discipline (SIGINT to the remote foreground
+                    // group), a bounded drain that keeps forwarding output,
+                    // then the SSH "signal" message. sshd sends that signal as
+                    // the login user, so it can end an unprivileged session
+                    // but not the root processes of a sudo session, and
+                    // servers without "signal" support ignore it. Returning
+                    // drops the channel, which closes it: sshd hangs up the
+                    // PTY, and the kernel sends SIGHUP to the session without
+                    // a permission check. That is the step that also reaches
+                    // privileged sessions.
+                    if channel.data(&[0x03u8][..]).await.is_err() {
+                        tracing::warn!("failed to send interrupt to remote PTY");
+                    }
+                    let drained = tokio::time::timeout(INTERACTIVE_SIGINT_GRACE, async {
+                        loop {
+                            let msg = channel.wait().await;
+                            match &msg {
+                                Some(ChannelMsg::Data { data }) => {
+                                    state.handle_channel_data(data, OutputStreamType::Stdout, output_tx);
+                                }
+                                Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
+                                    state.handle_channel_data(data, OutputStreamType::Stderr, output_tx);
+                                }
+                                _ => {}
+                            }
+                            if sigint_drain_finished(msg.as_ref()) {
+                                break;
+                            }
+                        }
+                    })
+                    .await
+                    .is_ok();
+                    if !drained
+                        && let Err(err) = channel.signal(russh::Sig::KILL).await
+                    {
+                        // Best effort: the server may not support the request,
+                        // and the channel may already be gone.
+                        tracing::debug!(error = %err, "SSH kill signal not delivered");
+                    }
                     state.flush_pending_output(output_tx, "final ");
+                    // The deadline is the cause, also when the remote exited
+                    // during the drain (e.g. 130 after SIGINT).
                     bail!(CommandError::TimedOut);
                 }
             }
@@ -2121,6 +2178,21 @@ mod tests {
         assert!(!remote_command_finished(true, None));
         assert!(!remote_command_finished(false, Some(0)));
         assert!(remote_command_finished(true, Some(1)));
+    }
+
+    #[cfg(feature = "interactive")]
+    #[test]
+    fn sigint_drain_finished_stops_on_exit_or_close_only() {
+        assert!(sigint_drain_finished(None));
+        assert!(sigint_drain_finished(Some(&ChannelMsg::ExitStatus {
+            exit_status: 130
+        })));
+        assert!(sigint_drain_finished(Some(&ChannelMsg::Eof)));
+        assert!(sigint_drain_finished(Some(&ChannelMsg::Close)));
+        assert!(!sigint_drain_finished(Some(&ChannelMsg::Success)));
+        assert!(!sigint_drain_finished(Some(&ChannelMsg::WindowAdjusted {
+            new_size: 1
+        })));
     }
 
     #[test]
