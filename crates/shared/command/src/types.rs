@@ -105,7 +105,9 @@ pub struct CommandSpec {
     ///
     /// When `true` and the active executor is a [`crate::sudo::SudoAwareCommandExecutor`],
     /// `sudo` is prepended to `Exec`-mode commands if the current user is
-    /// non-root and passwordless sudo is available. Has no effect on `Shell`
+    /// non-root and passwordless sudo is available. Managed sudo runs with
+    /// `-n` (non-interactive, fail fast instead of prompting; omitted for
+    /// interactive PTY execution) and `--` (end of options). Has no effect on `Shell`
     /// mode — shell commands must handle privilege escalation themselves.
     pub privileged: bool,
     /// Extra environment variables to set for the process.
@@ -114,7 +116,7 @@ pub struct CommandSpec {
     /// directly on the spawned process. For SSH execution they are prepended
     /// as `NAME='VALUE'` assignments in the remote command string. When sudo
     /// is in use they are forwarded as inline `NAME=VALUE` assignments before
-    /// the program name (`sudo NAME=VALUE PROG …`); the sudoers entry must
+    /// the `--` marker and program name (`sudo [-n] NAME=VALUE -- PROG …`); the sudoers entry must
     /// carry `SETENV:` for sudo to accept this form.
     pub envs: Vec<(String, String)>,
     /// What happens to the running command if the executor future is dropped
@@ -204,7 +206,7 @@ impl CommandSpec {
     /// For local execution the variable is set directly on the spawned process.
     /// For SSH execution it is prepended as a `NAME='VALUE'` assignment.
     /// When sudo is used it is forwarded as an inline `NAME=VALUE` assignment
-    /// before the program name (`sudo NAME=VALUE PROG …`); the sudoers entry
+    /// before the `--` marker and program name (`sudo [-n] NAME=VALUE -- PROG …`); the sudoers entry
     /// must carry `SETENV:` for sudo to accept this form.
     #[must_use]
     pub fn with_env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {

@@ -161,22 +161,40 @@ impl SudoAwareCommandExecutor {
     /// - `spec.mode` is [`CommandMode::Exec`].
     ///
     /// Shell-mode specs are always returned unchanged (with a warning).
-    fn apply_sudo(&self, spec: &CommandSpec) -> CommandSpec {
+    ///
+    /// The rendered argv is `sudo -n NAME=VALUE… -- PROG ARGS…` when
+    /// `interactive` is `false`: `-n` makes sudo fail fast instead of
+    /// prompting into a piped or closed stdin. When `interactive` is `true`
+    /// (a PTY is attached, so sudo can prompt) `-n` is omitted:
+    /// `sudo NAME=VALUE… -- PROG ARGS…`. Env assignments precede `--`; `--`
+    /// ends option parsing so a dash-leading program name is never taken as
+    /// a sudo flag.
+    fn apply_sudo(&self, spec: &CommandSpec, interactive: bool) -> CommandSpec {
         if !spec.privileged || !self.context.should_use_sudo() {
             return spec.clone();
         }
 
         match &spec.mode {
             CommandMode::Exec { program, args } => {
-                // Forward env vars as inline `NAME=VALUE` assignments before the program
-                // name so sudo parses them natively (requires `SETENV:` in the sudoers
-                // entry). Using `sudo env NAME=VALUE PROG` would cause sudo to authorise
-                // `/usr/bin/env` instead of `PROG`, which would not match the
-                // specific-program `NOPASSWD: SETENV: /path/to/PROG` entries.
-                let mut new_args = Vec::with_capacity(spec.envs.len() + 1 + args.len());
+                let mut new_args = Vec::with_capacity(spec.envs.len() + args.len() + 3);
+                if !interactive {
+                    // -n: never prompt. Non-interactive stdin is a pipe (or
+                    // closed); a password prompt would hang until the
+                    // deadline instead of failing fast with a clear error.
+                    new_args.push("-n".to_string());
+                }
+                // Forward env vars as inline `NAME=VALUE` assignments so sudo
+                // parses them natively (requires `SETENV:` in the sudoers
+                // entry). `sudo env NAME=VALUE PROG` would make sudo authorise
+                // `/usr/bin/env` instead of `PROG`. They MUST come before
+                // "--": after it, sudo takes the first `NAME=VALUE` as the
+                // command (observed with sudo 1.9.13).
                 for (name, value) in &spec.envs {
                     new_args.push(format!("{name}={value}"));
                 }
+                // --: end of option parsing — a program name beginning with
+                // "-" can never be consumed as a sudo flag.
+                new_args.push("--".to_string());
                 new_args.push(program.clone());
                 new_args.extend(args.iter().cloned());
                 CommandSpec {
@@ -211,12 +229,12 @@ impl CommandExecutor for SudoAwareCommandExecutor {
         spec: &CommandSpec,
         output_tx: &mpsc::Sender<UpdateOutputLine>,
     ) -> crate::Result<CommandOutput> {
-        let modified = self.apply_sudo(spec);
+        let modified = self.apply_sudo(spec, false);
         self.inner.execute(&modified, output_tx).await
     }
 
     async fn execute_quiet(&self, spec: &CommandSpec) -> crate::Result<CommandOutput> {
-        let modified = self.apply_sudo(spec);
+        let modified = self.apply_sudo(spec, false);
         self.inner.execute_quiet(&modified).await
     }
 
@@ -239,7 +257,7 @@ impl CommandExecutor for SudoAwareCommandExecutor {
         spec: &CommandSpec,
         output_tx: &mpsc::Sender<UpdateOutputLine>,
     ) -> crate::Result<crate::executor::InteractiveHandle> {
-        let modified = self.apply_sudo(spec);
+        let modified = self.apply_sudo(spec, true);
         self.inner.execute_interactive(&modified, output_tx).await
     }
 }
@@ -374,7 +392,7 @@ mod tests {
         let exec = make_executor(SudoContext::default());
         let spec = CommandSpec::exec("apt-get", ["update".to_string()]);
         assert!(!spec.privileged);
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         // Not privileged → untouched
         assert!(matches!(&result.mode, CommandMode::Exec { program, .. } if program == "apt-get"));
     }
@@ -387,14 +405,70 @@ mod tests {
             ["install".to_string(), "-y".to_string(), "nginx".to_string()],
         )
         .privileged();
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         match &result.mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");
-                assert_eq!(args[0], "apt-get");
-                assert_eq!(args[1], "install");
-                assert_eq!(args[2], "-y");
-                assert_eq!(args[3], "nginx");
+                assert_eq!(args[0], "-n");
+                assert_eq!(args[1], "--");
+                assert_eq!(args[2], "apt-get");
+                assert_eq!(args[3], "install");
+                assert_eq!(args[4], "-y");
+                assert_eq!(args[5], "nginx");
+            }
+            other => panic!("expected Exec mode, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apply_sudo_prepends_n_and_end_of_options_marker() {
+        let exec = make_executor(SudoContext::default());
+        let spec = CommandSpec::exec("apt-get", ["update".to_string()])
+            .privileged()
+            .with_env("DEBIAN_FRONTEND", "noninteractive");
+        let result = exec.apply_sudo(&spec, false);
+        match &result.mode {
+            CommandMode::Exec { program, args } => {
+                assert_eq!(program, "sudo");
+                // Envs BEFORE "--": after "--" sudo would take
+                // the first NAME=VALUE as the command.
+                assert_eq!(
+                    args.as_slice(),
+                    [
+                        "-n",
+                        "DEBIAN_FRONTEND=noninteractive",
+                        "--",
+                        "apt-get",
+                        "update"
+                    ]
+                );
+            }
+            other => panic!("expected Exec mode, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apply_sudo_interactive_keeps_prompting() {
+        let exec = make_executor(SudoContext::default());
+        let spec = CommandSpec::exec("update", Vec::<String>::new()).privileged();
+        let result = exec.apply_sudo(&spec, true);
+        match &result.mode {
+            CommandMode::Exec { program, args } => {
+                assert_eq!(program, "sudo");
+                assert_eq!(args.as_slice(), ["--", "update"]);
+            }
+            other => panic!("expected Exec mode, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apply_sudo_shields_dash_leading_program_behind_marker() {
+        let exec = make_executor(SudoContext::default());
+        let spec = CommandSpec::exec("-weird", Vec::<String>::new()).privileged();
+        let result = exec.apply_sudo(&spec, false);
+        match &result.mode {
+            CommandMode::Exec { args, .. } => {
+                assert_eq!(args.as_slice(), ["-n", "--", "-weird"]);
             }
             other => panic!("expected Exec mode, got: {other:?}"),
         }
@@ -408,7 +482,7 @@ mod tests {
             policy: SudoPolicy::Auto,
         });
         let spec = CommandSpec::exec("apt-get", ["update".to_string()]).privileged();
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         // Root → no sudo prepended
         match &result.mode {
             CommandMode::Exec { program, .. } => {
@@ -426,7 +500,7 @@ mod tests {
             policy: SudoPolicy::ForceWithout,
         });
         let spec = CommandSpec::exec("apt-get", ["update".to_string()]).privileged();
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         match &result.mode {
             CommandMode::Exec { program, .. } => {
                 assert_eq!(
@@ -442,7 +516,7 @@ mod tests {
     fn privileged_shell_mode_passes_through_unchanged() {
         let exec = make_executor(SudoContext::default());
         let spec = CommandSpec::shell("echo hello").privileged();
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         // Shell mode: pass through without modification
         assert!(
             matches!(&result.mode, CommandMode::Shell { command, .. } if command == "echo hello")
@@ -457,7 +531,7 @@ mod tests {
             .privileged()
             .with_working_dir("/tmp")
             .with_timeout(Duration::from_secs(60));
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         assert_eq!(result.working_dir.as_deref(), Some("/tmp"));
         assert_eq!(result.timeout, Some(Duration::from_secs(60)));
     }
@@ -470,15 +544,17 @@ mod tests {
         let spec = CommandSpec::exec("apt-get", ["install".to_string()])
             .privileged()
             .with_env("DEBIAN_FRONTEND", "noninteractive");
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         match &result.mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");
-                // Expected: sudo DEBIAN_FRONTEND=noninteractive apt-get install
+                // Expected: sudo -n DEBIAN_FRONTEND=noninteractive -- apt-get install
                 // (no "env" indirection — sudo parses VAR=val natively with SETENV:)
-                assert_eq!(args[0], "DEBIAN_FRONTEND=noninteractive");
-                assert_eq!(args[1], "apt-get");
-                assert_eq!(args[2], "install");
+                assert_eq!(args[0], "-n");
+                assert_eq!(args[1], "DEBIAN_FRONTEND=noninteractive");
+                assert_eq!(args[2], "--");
+                assert_eq!(args[3], "apt-get");
+                assert_eq!(args[4], "install");
             }
             other => panic!("expected Exec mode, got: {other:?}"),
         }
@@ -496,12 +572,12 @@ mod tests {
             .privileged()
             .with_env("FOO", "bar")
             .with_env("BAZ", "qux");
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         match &result.mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");
-                // No "env" prefix: VAR=val assignments come directly before the program.
-                assert_eq!(&args[..3], &["FOO=bar", "BAZ=qux", "my-cmd"]);
+                // No "env" prefix: VAR=val assignments follow -n and precede "--".
+                assert_eq!(&args[..5], &["-n", "FOO=bar", "BAZ=qux", "--", "my-cmd"]);
             }
             other => panic!("expected Exec mode, got: {other:?}"),
         }
@@ -518,7 +594,7 @@ mod tests {
         let spec = CommandSpec::exec("apt-get", ["install".to_string()])
             .privileged()
             .with_env("DEBIAN_FRONTEND", "noninteractive");
-        let result = exec.apply_sudo(&spec);
+        let result = exec.apply_sudo(&spec, false);
         // No sudo; envs remain on the spec for the underlying executor to handle
         assert_eq!(
             result.envs,
