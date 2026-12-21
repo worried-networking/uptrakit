@@ -786,10 +786,6 @@ impl SshSession {
         /// Coalescing over 50 ms (20 Hz) reduces message rate dramatically while
         /// keeping the UI refresh rate imperceptible to a human operator.
         const PTY_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-        /// Drain window after sending `\x03` on deadline expiry: long enough
-        /// for a SIGINT-honouring remote to exit and deliver its status,
-        /// short enough not to stall the already-failed update noticeably.
-        const INTERACTIVE_SIGINT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
         let mut state = InteractiveSessionState::new();
 
@@ -871,50 +867,14 @@ impl SshSession {
 
                 () = &mut deadline => {
                     tracing::warn!(timeout = ?timeout, "interactive SSH update exceeded its timeout");
-                    // Best-effort remote termination ladder: \x03 through the
-                    // PTY line discipline (SIGINT to the remote foreground
-                    // group), a bounded drain that keeps forwarding output,
-                    // then the SSH "signal" message. sshd sends that signal as
-                    // the login user, so it can end an unprivileged session
-                    // but not the root processes of a sudo session, and
-                    // servers without "signal" support ignore it. Returning
-                    // drops the channel, which closes it: sshd hangs up the
-                    // PTY, and the kernel sends SIGHUP to the session without
-                    // a permission check. That is the step that also reaches
-                    // privileged sessions.
-                    if channel.data(&[0x03u8][..]).await.is_err() {
-                        tracing::warn!("failed to send interrupt to remote PTY");
-                    }
-                    let drained = tokio::time::timeout(INTERACTIVE_SIGINT_GRACE, async {
-                        loop {
-                            let msg = channel.wait().await;
-                            match &msg {
-                                Some(ChannelMsg::Data { data }) => {
-                                    state.handle_channel_data(data, OutputStreamType::Stdout, output_tx);
-                                }
-                                Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
-                                    state.handle_channel_data(data, OutputStreamType::Stderr, output_tx);
-                                }
-                                _ => {}
-                            }
-                            if sigint_drain_finished(msg.as_ref()) {
-                                break;
-                            }
-                        }
-                    })
-                    .await
-                    .is_ok();
-                    if !drained
-                        && let Err(err) = channel.signal(russh::Sig::KILL).await
-                    {
-                        // Best effort: the server may not support the request,
-                        // and the channel may already be gone.
-                        tracing::debug!(error = %err, "SSH kill signal not delivered");
-                    }
-                    state.flush_pending_output(output_tx, "final ");
-                    // The deadline is the cause, also when the remote exited
-                    // during the drain (e.g. 130 after SIGINT).
-                    bail!(CommandError::TimedOut);
+                    match terminate_on_deadline(
+                        channel,
+                        &mut state,
+                        output_tx,
+                        INTERACTIVE_SIGINT_GRACE,
+                    )
+                    .await?
+                    {}
                 }
             }
         }
@@ -1047,6 +1007,103 @@ async fn interactive_deadline(timeout: Option<Duration>) {
         Some(dur) => tokio::time::sleep(dur).await,
         None => std::future::pending::<()>().await,
     }
+}
+
+/// Drain window after sending `\x03` on deadline expiry: long enough for a
+/// SIGINT-honouring remote to exit and deliver its status, short enough not to
+/// stall the already-failed update noticeably. It bounds the interrupt write
+/// as well as the drain.
+#[cfg(feature = "interactive")]
+const INTERACTIVE_SIGINT_GRACE: Duration = Duration::from_secs(5);
+
+/// The three channel operations the deadline termination ladder needs.
+///
+/// Exists so [`terminate_on_deadline`] can be exercised with a scripted fake
+/// instead of a live SSH server; production uses the
+/// `russh::Channel<russh::client::Msg>` implementation.
+#[cfg(feature = "interactive")]
+#[async_trait::async_trait]
+trait DeadlineChannel: Send {
+    /// Write raw bytes to the remote PTY.
+    async fn send_bytes(&mut self, bytes: &[u8]) -> std::result::Result<(), russh::Error>;
+    /// Wait for the next channel message; `None` once the channel is closed.
+    async fn next_msg(&mut self) -> Option<ChannelMsg>;
+    /// Send an SSH "signal" channel request.
+    async fn send_signal(&mut self, sig: russh::Sig) -> std::result::Result<(), russh::Error>;
+}
+
+#[cfg(feature = "interactive")]
+#[async_trait::async_trait]
+impl DeadlineChannel for russh::Channel<russh::client::Msg> {
+    async fn send_bytes(&mut self, bytes: &[u8]) -> std::result::Result<(), russh::Error> {
+        self.data(bytes).await
+    }
+
+    async fn next_msg(&mut self) -> Option<ChannelMsg> {
+        self.wait().await
+    }
+
+    async fn send_signal(&mut self, sig: russh::Sig) -> std::result::Result<(), russh::Error> {
+        self.signal(sig).await
+    }
+}
+
+/// Best-effort remote termination ladder run when an interactive session
+/// exceeds its overall budget. Always fails with
+/// [`uptrakit_command::CommandError::TimedOut`] (hence the uninhabited `Ok`).
+///
+/// Generic over [`DeadlineChannel`] so the ladder is testable without a live
+/// SSH server. `grace` bounds the interrupt write plus the drain together.
+#[cfg(feature = "interactive")]
+async fn terminate_on_deadline<C: DeadlineChannel>(
+    channel: &mut C,
+    state: &mut InteractiveSessionState,
+    output_tx: &mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+    grace: Duration,
+) -> uptrakit_command::Result<std::convert::Infallible> {
+    use uptrakit_command::CommandError;
+
+    // Ladder: \x03 through the PTY line discipline (SIGINT to the remote
+    // foreground group), a bounded drain that keeps forwarding output, then
+    // the SSH "signal" message. sshd sends that signal as the login user, so
+    // it can end an unprivileged session but not the root processes of a sudo
+    // session, and servers without "signal" support ignore it. Returning drops
+    // the channel, which closes it: sshd hangs up the PTY, and the kernel sends
+    // SIGHUP to the session without a permission check. That is the step that
+    // also reaches privileged sessions.
+    let drained = tokio::time::timeout(grace, async {
+        // Inside the bound: a write blocked on remote window space must not
+        // keep the deadline from reporting.
+        if channel.send_bytes(&[0x03u8][..]).await.is_err() {
+            tracing::warn!("failed to send interrupt to remote PTY");
+        }
+        loop {
+            let msg = channel.next_msg().await;
+            match &msg {
+                Some(ChannelMsg::Data { data }) => {
+                    state.handle_channel_data(data, OutputStreamType::Stdout, output_tx);
+                }
+                Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
+                    state.handle_channel_data(data, OutputStreamType::Stderr, output_tx);
+                }
+                _ => {}
+            }
+            if sigint_drain_finished(msg.as_ref()) {
+                break;
+            }
+        }
+    })
+    .await
+    .is_ok();
+    if !drained && let Err(err) = channel.send_signal(russh::Sig::KILL).await {
+        // Best effort: the server may not support the request, and the
+        // channel may already be gone.
+        tracing::debug!(error = %err, "SSH kill signal not delivered");
+    }
+    state.flush_pending_output(output_tx, "final ");
+    // The deadline is the cause, also when the remote exited during the drain
+    // (e.g. 130 after SIGINT).
+    bail!(CommandError::TimedOut)
 }
 
 /// Mutable state for the interactive SSH session event loop.
@@ -2258,5 +2315,156 @@ mod interactive_timeout_tests {
                 .is_err(),
             "a None budget must never resolve"
         );
+    }
+
+    /// Scripted channel: each step waits `delay` then yields its message;
+    /// once the script is exhausted `next_msg` pends forever.
+    struct FakeChannel {
+        script: std::collections::VecDeque<(Duration, Option<ChannelMsg>)>,
+        writes: Vec<Vec<u8>>,
+        signals: Vec<russh::Sig>,
+        fail_write: bool,
+        fail_signal: bool,
+    }
+
+    impl FakeChannel {
+        fn new(script: Vec<(Duration, Option<ChannelMsg>)>) -> Self {
+            Self {
+                script: script.into(),
+                writes: Vec::new(),
+                signals: Vec::new(),
+                fail_write: false,
+                fail_signal: false,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DeadlineChannel for FakeChannel {
+        async fn send_bytes(&mut self, bytes: &[u8]) -> std::result::Result<(), russh::Error> {
+            self.writes.push(bytes.to_vec());
+            if self.fail_write {
+                Err(russh::Error::Inconsistent)
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn next_msg(&mut self) -> Option<ChannelMsg> {
+            let Some((delay, msg)) = self.script.pop_front() else {
+                return std::future::pending().await;
+            };
+            tokio::time::sleep(delay).await;
+            msg
+        }
+
+        async fn send_signal(&mut self, sig: russh::Sig) -> std::result::Result<(), russh::Error> {
+            self.signals.push(sig);
+            if self.fail_signal {
+                Err(russh::Error::Inconsistent)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn data(text: &str) -> ChannelMsg {
+        ChannelMsg::Data {
+            data: text.as_bytes().to_vec().into(),
+        }
+    }
+
+    fn stderr(text: &str) -> ChannelMsg {
+        ChannelMsg::ExtendedData {
+            data: text.as_bytes().to_vec().into(),
+            ext: 1,
+        }
+    }
+
+    fn exit(code: u32) -> ChannelMsg {
+        ChannelMsg::ExitStatus { exit_status: code }
+    }
+
+    fn now(msg: ChannelMsg) -> (Duration, Option<ChannelMsg>) {
+        (Duration::ZERO, Some(msg))
+    }
+
+    /// Run the ladder with the production grace and assert it reports
+    /// `TimedOut`.
+    async fn run_ladder(
+        channel: &mut FakeChannel,
+    ) -> mpsc::Receiver<uptrakit_command::UpdateOutputLine> {
+        let (tx, rx) = mpsc::channel(16);
+        let mut state = InteractiveSessionState::new();
+        let Err(err) =
+            terminate_on_deadline(channel, &mut state, &tx, INTERACTIVE_SIGINT_GRACE).await;
+        assert!(matches!(
+            err.current_context(),
+            uptrakit_command::CommandError::TimedOut
+        ));
+        rx
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ladder_forwards_output_and_reports_timeout_when_remote_exits() {
+        let mut channel = FakeChannel::new(vec![
+            now(data("out\n")),
+            now(stderr("err\n")),
+            now(exit(130)),
+        ]);
+        let mut rx = run_ladder(&mut channel).await;
+
+        assert_eq!(channel.writes, vec![vec![0x03u8]]);
+        assert!(channel.signals.is_empty(), "drain finished: no kill");
+        let first = rx.try_recv().expect("stdout line");
+        assert_eq!(first.text, "out\n");
+        assert!(matches!(first.stream, OutputStreamType::Stdout));
+        let second = rx.try_recv().expect("stderr line");
+        assert_eq!(second.text, "err\n");
+        assert!(matches!(second.stream, OutputStreamType::Stderr));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ladder_kills_once_when_drain_does_not_finish() {
+        let mut channel = FakeChannel::new(vec![now(ChannelMsg::Success)]);
+        run_ladder(&mut channel).await;
+
+        assert_eq!(channel.signals.len(), 1);
+        assert!(matches!(channel.signals[0], russh::Sig::KILL));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ladder_does_not_kill_when_exit_arrives_inside_grace() {
+        let mut channel = FakeChannel::new(vec![(Duration::from_secs(4), Some(exit(130)))]);
+        run_ladder(&mut channel).await;
+
+        assert!(channel.signals.is_empty());
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test(start_paused = true)]
+    async fn ladder_continues_after_failed_interrupt_write() {
+        let mut channel = FakeChannel::new(vec![now(data("x"))]);
+        channel.fail_write = true;
+        run_ladder(&mut channel).await;
+
+        assert!(logs_contain("failed to send interrupt to remote PTY"));
+        assert_eq!(channel.writes.len(), 1);
+        assert_eq!(channel.signals.len(), 1, "drain ran and timed out");
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test(start_paused = true)]
+    async fn ladder_reports_timeout_when_kill_signal_fails() {
+        let mut channel = FakeChannel::new(Vec::new());
+        channel.fail_signal = true;
+        run_ladder(&mut channel).await;
+
+        assert!(logs_contain("SSH kill signal not delivered"));
+        assert_eq!(channel.signals.len(), 1);
     }
 }
