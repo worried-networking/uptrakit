@@ -194,7 +194,7 @@ non-root user, sudo available, auto policy. This matches the old hardcoded-sudo 
    - Any `envs` on the spec are forwarded as inline `NAME=VALUE` assignments **before** the `--` marker
      (e.g. `sudo -n DEBIAN_FRONTEND=noninteractive -- apt-get update -q`). They MUST precede `--`: after it, sudo
      takes the first `NAME=VALUE` as the command. Sudo parses these natively when the sudoers entry carries
-     `SETENV:`, which all Uptrakit-generated entries include. The `envs` field is cleared on the resulting spec
+     `SETENV:`, which Uptrakit-generated entries include when the plugin sets `needs_setenv`. The `envs` field is cleared on the resulting spec
      to avoid double-setting.
    - `--` ends option parsing, so a dash-leading program name is never parsed as a sudo option.
    - Using `env VAR=val PROG` is intentionally avoided: it would cause sudo to authorise `/usr/bin/env`

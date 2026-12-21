@@ -473,6 +473,14 @@ mod tests {
             "sudo-wrapped spec must not stay privileged"
         );
         assert_eq!(result.abandonment, AbandonmentPolicy::CloseOnAbandon);
+
+        let drain = CommandSpec::exec("apt-get", ["update".to_string()])
+            .privileged()
+            .drain_on_abandon();
+        assert_eq!(drain.abandonment, AbandonmentPolicy::DrainOnAbandon);
+        let result = exec.apply_sudo(&drain, false);
+        assert!(!result.privileged);
+        assert_eq!(result.abandonment, AbandonmentPolicy::DrainOnAbandon);
     }
 
     #[tokio::test]
