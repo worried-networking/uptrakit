@@ -35,7 +35,7 @@ The `SETENV:` tag is included only for commands whose plugin sets
 `SudoCommandEntry::needs_setenv = true` — those that invoke the command with
 [`CommandSpec::with_env`] combined with `.privileged()`. It allows the agent to
 pass inline `NAME=VALUE` env var assignments before the program name
-(e.g. `sudo DEBIAN_FRONTEND=noninteractive apt-get update`). Without it, sudo
+(e.g. `sudo -n DEBIAN_FRONTEND=noninteractive -- apt-get update`). Without it, sudo
 rejects those assignments. Importantly, `SETENV:` does **not** bypass
 `env_reset` — sudo's built-in `env_delete` list still strips dangerous variables
 such as `LD_PRELOAD` before they reach the privileged process.
@@ -166,11 +166,17 @@ and argument injection is prevented by the script's `case` guard.
 **Example: PHS updates.** Executing a PHS update requires root to run
 `/usr/bin/update` with `PHS_SILENT=1` (suppresses interactive whiptail dialogs) and
 `TERM=xterm` (ensures terminal commands succeed over a non-interactive SSH channel).
-The agent embeds these as inline `NAME=VALUE` assignments in the `sudo` call:
+The PHS update runs through the generic shell plugin as a shell-mode command, so the
+`sudo` call is a literal string embedded in the plugin command, not an argv rewritten by
+`SudoAwareCommandExecutor` (which passes shell-mode specs through unchanged, so it adds
+neither `-n` nor `--`):
 
 ```text
 sudo PHS_SILENT=1 TERM=xterm /usr/bin/update
 ```
+
+For exec-mode privileged commands, the executor renders `sudo -n NAME=VALUE… -- PROG ARGS…` on
+the non-interactive paths and `sudo NAME=VALUE… -- PROG ARGS…` on the interactive (PTY) path.
 
 The `SETENV:` tag in the sudoers entry allows sudo to accept those assignments:
 

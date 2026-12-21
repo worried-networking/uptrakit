@@ -116,8 +116,8 @@ pub struct CommandSpec {
     /// directly on the spawned process. For SSH execution they are prepended
     /// as `NAME='VALUE'` assignments in the remote command string. When sudo
     /// is in use they are forwarded as inline `NAME=VALUE` assignments before
-    /// the `--` marker and program name (`sudo [-n] NAME=VALUE -- PROG …`); the sudoers entry must
-    /// carry `SETENV:` for sudo to accept this form.
+    /// the `--` marker and program name (`sudo [-n] NAME=VALUE -- PROG …`); the
+    /// sudoers entry must carry `SETENV:` for sudo to accept this form.
     pub envs: Vec<(String, String)>,
     /// What happens to the running command if the executor future is dropped
     /// before completion. See [`AbandonmentPolicy`].
@@ -206,8 +206,8 @@ impl CommandSpec {
     /// For local execution the variable is set directly on the spawned process.
     /// For SSH execution it is prepended as a `NAME='VALUE'` assignment.
     /// When sudo is used it is forwarded as an inline `NAME=VALUE` assignment
-    /// before the `--` marker and program name (`sudo [-n] NAME=VALUE -- PROG …`); the sudoers entry
-    /// must carry `SETENV:` for sudo to accept this form.
+    /// before the `--` marker and program name (`sudo [-n] NAME=VALUE -- PROG …`);
+    /// the sudoers entry must carry `SETENV:` for sudo to accept this form.
     #[must_use]
     pub fn with_env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.envs.push((name.into(), value.into()));

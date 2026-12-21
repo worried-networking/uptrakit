@@ -267,6 +267,7 @@ impl CommandExecutor for SudoAwareCommandExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AbandonmentPolicy;
     use crate::executor::LocalCommandExecutor;
 
     #[tokio::test]
@@ -453,6 +454,74 @@ mod tests {
         let spec = CommandSpec::exec("update", Vec::<String>::new()).privileged();
         let result = exec.apply_sudo(&spec, true);
         match &result.mode {
+            CommandMode::Exec { program, args } => {
+                assert_eq!(program, "sudo");
+                assert_eq!(args.as_slice(), ["--", "update"]);
+            }
+            other => panic!("expected Exec mode, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apply_sudo_clears_privileged_and_keeps_abandonment() {
+        let exec = make_executor(SudoContext::default());
+        let spec = CommandSpec::exec("apt-get", ["update".to_string()]).privileged();
+        assert_eq!(spec.abandonment, AbandonmentPolicy::CloseOnAbandon);
+        let result = exec.apply_sudo(&spec, false);
+        assert!(
+            !result.privileged,
+            "sudo-wrapped spec must not stay privileged"
+        );
+        assert_eq!(result.abandonment, AbandonmentPolicy::CloseOnAbandon);
+    }
+
+    #[tokio::test]
+    async fn execute_renders_sudo_n_through_inner() {
+        let probe = Arc::new(crate::test_support::CapabilityProbeExecutor::new());
+        let exec = SudoAwareCommandExecutor::new(probe.clone(), SudoContext::default());
+        let (tx, _rx) = mpsc::channel(8);
+        let spec = CommandSpec::exec("apt-get", ["update".to_string()]).privileged();
+        exec.execute(&spec, &tx).await.expect("probe succeeds");
+        let specs = probe.executed_specs();
+        assert_eq!(specs.len(), 1);
+        match &specs[0].mode {
+            CommandMode::Exec { program, args } => {
+                assert_eq!(program, "sudo");
+                assert_eq!(args.as_slice(), ["-n", "--", "apt-get", "update"]);
+            }
+            other => panic!("expected Exec mode, got: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_quiet_renders_sudo_n_through_inner() {
+        let probe = Arc::new(crate::test_support::CapabilityProbeExecutor::new());
+        let exec = SudoAwareCommandExecutor::new(probe.clone(), SudoContext::default());
+        let spec = CommandSpec::exec("apt-get", ["update".to_string()]).privileged();
+        exec.execute_quiet(&spec).await.expect("probe succeeds");
+        let specs = probe.executed_specs();
+        assert_eq!(specs.len(), 1);
+        match &specs[0].mode {
+            CommandMode::Exec { program, args } => {
+                assert_eq!(program, "sudo");
+                assert_eq!(args.as_slice(), ["-n", "--", "apt-get", "update"]);
+            }
+            other => panic!("expected Exec mode, got: {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "interactive")]
+    #[tokio::test]
+    async fn execute_interactive_renders_sudo_without_n_through_inner() {
+        let probe = Arc::new(crate::test_support::CapabilityProbeExecutor::new());
+        let exec = SudoAwareCommandExecutor::new(probe.clone(), SudoContext::default());
+        let (tx, _rx) = mpsc::channel(8);
+        let spec = CommandSpec::exec("update", Vec::<String>::new()).privileged();
+        // The probe cannot build a PTY handle, so the result is an error.
+        assert!(exec.execute_interactive(&spec, &tx).await.is_err());
+        let specs = probe.interactive_specs();
+        assert_eq!(specs.len(), 1);
+        match &specs[0].mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");
                 assert_eq!(args.as_slice(), ["--", "update"]);
