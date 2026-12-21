@@ -1927,6 +1927,11 @@ mod tests {
         // The Proxmox plugin declares the pct entry with `needs_setenv: false`
         // (plugin.rs infra sudo commands); the SETENV tag must follow it.
         assert!(!pct.needs_setenv, "pct entry must not gain SETENV");
+        // The explanation is the plugin's own declaration, not the command path.
+        assert_eq!(
+            pct.explanation,
+            "Execute commands inside LXC containers for guest bootstrap"
+        );
     }
 
     #[tokio::test]

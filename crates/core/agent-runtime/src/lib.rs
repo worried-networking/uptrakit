@@ -1291,6 +1291,65 @@ mod tests {
         assert!(flatten_declared_entries(Vec::new()).is_empty());
     }
 
+    /// The live sources feed the real plugin catalog through the runtime's
+    /// own executor: the compatibility probes land on it, and the apt
+    /// plugin's declared refresh entry comes back.
+    #[tokio::test]
+    async fn live_sources_declare_apt_entries_probed_through_the_runtime_executor() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let executor = Arc::new(FakeSudoList::answering("", 0));
+        let runtime = AgentRuntime::new(AgentRuntimeConfig::new(
+            Arc::clone(&executor) as Arc<dyn CommandExecutor>,
+            temp.path().join("update-freeze"),
+            "test-agent-version".to_string(),
+        ));
+        let entries = runtime.drift_sources.declared_entries().await;
+        // The apt plugin declares (package-managers/apt plugin.rs) an
+        // `apt-get` refresh entry restricted to `update *`.
+        assert!(
+            entries.iter().any(|e| e.command == "apt-get"
+                && e.explanation == "Refresh the APT package index"
+                && e.args_suffix.as_deref() == Some("update *")),
+            "apt refresh entry missing among {} declared entries",
+            entries.len()
+        );
+        assert!(
+            !executor.specs.lock().is_empty(),
+            "compatibility probes must run through the runtime executor"
+        );
+    }
+
+    #[test]
+    fn declared_entries_keep_every_entry_of_a_plugin() {
+        let flattened = flatten_declared_entries(vec![(
+            uptrakit_shared_types::PluginTypeId::from_static("apt"),
+            vec![
+                SudoCommandEntry::new("apt-get", "Refresh the APT package index")
+                    .with_args_suffix("update *"),
+                SudoCommandEntry::new("apt-get", "Install or upgrade an APT package")
+                    .with_args_suffix("install *"),
+            ],
+        )]);
+        let suffixes: Vec<Option<&str>> =
+            flattened.iter().map(|e| e.args_suffix.as_deref()).collect();
+        assert_eq!(suffixes, [Some("update *"), Some("install *")]);
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn drift_is_warn_logged() {
+        let resolver = non_root_resolver("/usr/bin/apt-get\n");
+        let diverging = FakeSudoList::answering("    (root) NOPASSWD: /usr/bin/other\n", 0);
+        assert!(drift(&diverging, &resolver, apt_update_entries()).await);
+        logs_assert(|lines: &[&str]| {
+            if lines.iter().any(|line| line.contains("WARN")) {
+                Ok(())
+            } else {
+                Err("no WARN event emitted for drift".to_owned())
+            }
+        });
+    }
+
     fn host_info_with(features: Option<Vec<String>>) -> HostInfo {
         HostInfo {
             machine_id: "test-machine".to_string(),

@@ -37,6 +37,7 @@ uptrakit-wire = { workspace = true }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+tracing-test = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
 uptrakit-service-sdk = { workspace = true, features = ["test-support"] }
 

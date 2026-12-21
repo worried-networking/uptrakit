@@ -6723,6 +6723,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-test",
  "uptrakit-agent-core",
  "uptrakit-audit-log",
  "uptrakit-command",

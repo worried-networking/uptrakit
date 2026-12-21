@@ -323,7 +323,7 @@ mod tests {
             .find(|c| c.contains("visudo") && c.contains(".tmp"))
             .expect("sudoers write call");
         let want = format!(
-            "TIMEOUT={} NOPASSWD: /usr/bin/apt-get update",
+            "TIMEOUT={} NOPASSWD: /usr/bin/apt-get update *\n",
             uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP.as_secs()
         );
         assert!(sudoers_call.contains(&want), "{calls:?}");
@@ -355,7 +355,7 @@ mod tests {
             .expect("sudoers write call");
         // 730 s = the 600 s default command budget + 10 s kill grace + 120 s slack.
         assert!(
-            sudoers_call.contains("TIMEOUT=730 NOPASSWD: /usr/local/bin/test-helper"),
+            sudoers_call.contains("TIMEOUT=730 NOPASSWD: /usr/local/bin/test-helper\n"),
             "{calls:?}"
         );
     }

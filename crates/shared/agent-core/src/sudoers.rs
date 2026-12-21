@@ -762,6 +762,10 @@ mod tests {
             ("sudo-rs 0.2.8", false),
             ("sudo-rs 2.0.0", false),
             ("", false),
+            // Right prefix, but no parseable version token.
+            ("Sudo version garbage", false),
+            ("Sudo version ", false),
+            ("Sudo version", false),
         ];
         for (line, want) in cases {
             assert_eq!(sudo_timeout_supported(line), want, "line: {line:?}");

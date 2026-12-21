@@ -143,21 +143,58 @@ mod tests {
         );
     }
 
-    /// Real child: the child's stdin is /dev/null, so a child that reads stdin
-    /// sees EOF at once and never waits on (or steals from) the caller's stdin.
-    /// The check catches an inherited or piped stdin only when the test
-    /// runner's own stdin is not /dev/null (a terminal or a pipe). Under a
-    /// runner that gives tests /dev/null (nextest, `cargo test < /dev/null`),
-    /// an inherited stdin is /dev/null too and this test cannot tell them apart.
+    const STDIN_PROBE_ENV: &str = "UPTRAKIT_TEST_STDIN_PROBE";
+
+    /// Child half of [`local_exec_gives_the_child_dev_null_as_stdin`]: inert
+    /// unless the parent sets the env flag. It prints whether the stdin of
+    /// the child that `exec_local` spawned is /dev/null.
     #[tokio::test]
-    async fn local_exec_gives_the_child_dev_null_as_stdin() {
+    async fn stdin_probe_child() {
+        if std::env::var_os(STDIN_PROBE_ENV).is_none() {
+            return;
+        }
         let result = exec_local(
             "[ /dev/stdin -ef /dev/null ] && echo null || echo other",
             std::time::Duration::from_secs(20),
         )
         .await
         .expect("the child ran");
-        assert_eq!(result.stdout, "null\n");
+        println!("STDIN_PROBE={}", result.stdout.trim());
+    }
+
+    /// Real child: `exec_local` gives its child /dev/null as stdin, so a child
+    /// that reads stdin sees EOF at once and never waits on (or steals from)
+    /// the caller's stdin. Deterministic under any runner: this test re-runs
+    /// the test binary with a piped stdin that stays open, so an inherited
+    /// stdin would be that pipe, never /dev/null.
+    #[tokio::test]
+    async fn local_exec_gives_the_child_dev_null_as_stdin() {
+        let exe = std::env::current_exe().expect("test binary path");
+        let mut child = tokio::process::Command::new(exe)
+            .args(["stdin_probe_child", "--nocapture", "--test-threads=1"])
+            .env(STDIN_PROBE_ENV, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn the test binary");
+        // Keep the write end open until the child has finished.
+        let _open_stdin = child.stdin.take();
+        let output = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            let mut stdout = child.stdout.take().expect("piped stdout");
+            let mut text = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut text)
+                .await
+                .expect("read child output");
+            text
+        })
+        .await
+        .expect("the probe finishes within its deadline");
+        assert!(
+            output.contains("STDIN_PROBE=null"),
+            "child stdin was not /dev/null: {output}"
+        );
     }
 
     #[tokio::test]
