@@ -2448,7 +2448,10 @@ mod interactive_timeout_tests {
 
     #[tokio::test(start_paused = true)]
     async fn ladder_bounds_a_blocked_interrupt_write() {
-        let mut channel = FakeChannel::new(Vec::new());
+        // The scripted exit would end the drain at once and prevent the KILL if
+        // the write did not block, so the elapsed-equals-grace and one-KILL
+        // assertions below prove the write blocked and the bound held.
+        let mut channel = FakeChannel::new(vec![now(exit(0))]);
         channel.block_write = true;
         let started = tokio::time::Instant::now();
         // The outer limit turns a regression (unbounded write) into a failure
