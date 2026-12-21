@@ -73,9 +73,10 @@ per-command instance.
 _Avoid_: timeout (too generic — name the layer)
 
 **Kill Escalation**:
-The SIGTERM → `KILL_GRACE` → SIGKILL → `KILL_REAP_GRACE` sequence run against a command's whole process
-group when its deadline fires, locally; remotely, the probed `timeout -k` wrapper does the same job
-(layer 2).
+The SIGTERM → `KILL_GRACE` → SIGKILL → `KILL_REAP_GRACE` sequence run against a non-interactive local
+command's whole process group when its deadline fires; the interactive (PTY) arm skips SIGTERM and
+`KILL_GRACE`, sends the group SIGKILL at once, then runs the bounded `KILL_REAP_GRACE` reap and group-empty
+check. Remotely, the probed `timeout -k` wrapper does the same job (layer 2).
 _Avoid_: kill (one signal is not the escalation), terminate
 
 **Root Backstop**:
@@ -92,8 +93,8 @@ _Avoid_: cancellation policy (this is about the future being dropped, not an exp
 
 **Update Budget**:
 The dispatch payload's `timeout` (7200s default). It sets one absolute update deadline, taken when the
-budget wrapper is built (before version detection; on the interactive path as well, for every
-`execute()`). Each update command without a plugin-set timeout gets the time remaining until that
+budget wrapper is built (`budget_runtime_for_update` for `BudgetForwardingExecutor`, `execute_update_interactive`
+for `ForwardingInteractiveExecutor`; both before version detection). Each update command without a plugin-set timeout gets the time remaining until that
 deadline; plugin-set timeouts always win. A command with less than `MIN_UPDATE_COMMAND_BUDGET` (30s)
 left is refused with `CommandError::TimedOut` and never started. The outer pipeline wraps run
 `payload.timeout` plus `UPDATE_KILL_ALLOWANCE`.
@@ -434,6 +435,7 @@ variants: `InvalidField { field, message }`, `InvalidIdentifier`, `Contract`.
   In CLI code and flags, `server` (`--server`, `ProfileConfig.server`, "server
   URL") is the established name for the Controller's base URL. Prose otherwise
   says **Controller**.
+
 - **"scope"** — two distinct concepts exist: **Scope (OAuth)** (action class on the MCP Resource
   Server) and **Action** (a `resource:verb` catalog string). Always qualify when ambiguous; the
   typed names (`McpScope`, `Action`) keep code clear.

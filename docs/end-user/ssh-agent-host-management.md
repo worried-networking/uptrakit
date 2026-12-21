@@ -143,7 +143,7 @@ uptrakit surfaces ssh-agent.hosts --target-provider-id <PROVIDER_ID> sync <host-
 The operation:
 
 1. Connects to the remote host using the stored credentials (or custom auth).
-2. Detects the agent user's privilege context (`id -u`, `sudo -n true`).
+2. Detects the agent user's privilege context (`id -u`, `sudo -n -l`).
 3. Resolves each registered plugin command to its absolute path via `command -v`.
 4. Writes a minimal `/etc/sudoers.d/uptrakit-<username>` with one entry per
    resolved command. Validates with `visudo -cf`.

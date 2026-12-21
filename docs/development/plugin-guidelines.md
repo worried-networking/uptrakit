@@ -871,7 +871,8 @@ Every `CommandSpec` executes under a deadline; which one depends on the kind of 
 A plugin-set timeout on an update-path `CommandSpec` still applies as the effective deadline: budget-forwarding only fills in a timeout when the
 spec doesn't already carry one.
 
-When any of these deadlines fires, the executor kills the command's whole process group (SIGTERM, then SIGKILL) and reports `TimedOut`, or the
+When any of these deadlines fires, the executor kills the command's whole process group (non-interactive: SIGTERM, then SIGKILL after `KILL_GRACE`;
+interactive PTY: SIGKILL at once, then a reap and group-empty check) and reports `TimedOut`, or the
 non-retryable `TimedOutUnkillable` when a process survives; see [Kill escalation](command-executor.md#kill-escalation) and
 [Deadline outcomes](command-executor.md#deadline-outcomes).
 

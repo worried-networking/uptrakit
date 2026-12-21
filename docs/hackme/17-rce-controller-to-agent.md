@@ -93,7 +93,9 @@ The same attack applies via:
 - **Per-hook timeout.** _(Implemented)_ Individual pre/post-update hooks have a
   5-minute timeout (`HOOK_TIMEOUT = 300s`). A single hook cannot consume the entire
   update timeout budget. On timeout, the cancelled hook command's whole process
-  group is SIGKILLed on the local agent (`GroupKillGuard`; hook commands are `CloseOnAbandon`). On an SSH-managed host the
+  group is SIGKILLed on the local agent (`GroupKillGuard`; hook commands are `CloseOnAbandon`), except that root-owned
+  members of a privileged hook's group (for example the systemd hook's `sudo` child) cannot be signalled by the unprivileged
+  agent. On an SSH-managed host the
   remote process is bounded by the remote `timeout(1)` wrapper at the hook command's own 600 s deadline when the probe
   passed and the hook is not privileged, and otherwise keeps running. The pre-hook site fails the update (post-hook is
   logged, non-fatal). See

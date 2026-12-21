@@ -147,7 +147,7 @@ The `npm install -g` command requires root on most Linux systems. Uptrakit gener
 minimal sudoers entry for the agent user:
 
 ```sudoers
-uptrakit ALL=(root) NOPASSWD: /usr/bin/npm
+uptrakit ALL=(root) NOPASSWD: /usr/bin/npm install -g *
 ```
 
 > [!NOTE]

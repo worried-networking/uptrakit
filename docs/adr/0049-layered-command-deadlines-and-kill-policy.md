@@ -29,9 +29,11 @@ Three layers bound a command. Each layer works when the one above it has failed.
 1. **Report deadline** (in-function). The deadline is enforced inside the executor function with
    `select!`/`sleep_until` (and, for SSH, inside the stream loop). An outer `tokio::time::timeout` around an executor
    body is not the mechanism: cancelling the future from outside cannot run a graceful kill.
-2. **Kill escalation.** Locally, the command runs in its own process group and the deadline sends SIGTERM to the
-   group, waits `KILL_GRACE` (10 s), sends SIGKILL to the group, and waits up to `KILL_REAP_GRACE` (5 s) for the leader
-   to be reaped and the group to be empty. Remotely, a probed `timeout -k` wrapper does the same on the host.
+2. **Kill escalation.** Locally, the command runs in its own process group. For a non-interactive command the deadline
+   sends SIGTERM to the group, waits `KILL_GRACE` (10 s), sends SIGKILL to the group, and waits up to
+   `KILL_REAP_GRACE` (5 s) for the leader to be reaped and the group to be empty. The interactive (PTY) deadline arm
+   sends the group SIGKILL at once, with no SIGTERM and no `KILL_GRACE`, then does the same bounded reap and
+   group-empty check. Remotely, a probed `timeout -k` wrapper does the same on the host.
 3. **Root backstop.** Refresh-class sudoers entries carry a `TIMEOUT=` limit that the host's sudo enforces even when
    the agent is gone. It is version-gated (sudo 1.8.20 or later) and fires only when layers 1 and 2 failed.
 
@@ -70,7 +72,9 @@ design.
 The design (M2.1) aborted both output reader tasks on a timeout. That would hand a still-running mutating process an
 `EPIPE` whenever the kill failed. The landed behaviour: the deadline arm does not touch the readers. When the future
 ends, `ReaderAbandonGuard`'s drop decides by `AbandonmentPolicy`: `CloseOnAbandon` aborts them, `DrainOnAbandon`
-drains them within one command budget and then aborts. A confirmed kill gives EOF at once, so no output is lost. The
+drains them within one command budget and then aborts. `CloseOnAbandon` does not wait for EOF: the drop aborts both readers as soon as the
+deadline arm bails, so output not yet read from the pipes is discarded. Only `DrainOnAbandon` keeps
+draining (bounded by one command budget). The
 group probe behind the kill result is diagnostic only and never gates a reader abort. This settles the design's
 "aborts both reader tasks" wording as an owner-approved amendment.
 

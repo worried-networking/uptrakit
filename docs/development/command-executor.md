@@ -134,8 +134,9 @@ the number or an SSH signal name has no local mapping.
 #### Update budget and the outer wraps
 
 An update command (`BudgetForwardingExecutor` and `ForwardingInteractiveExecutor`, `crates/shared/agent-core/src/update.rs`)
-runs under one absolute deadline per update or batch: `payload.timeout` counted from the moment the budget wrapper is
-built (`budget_runtime_for_update`), which is before version detection. Each command without a plugin-set timeout
+runs under one absolute deadline per update or batch: `payload.timeout` counted from the moment the deadline is taken,
+which is before version detection. `budget_runtime_for_update` takes it when it builds the `BudgetForwardingExecutor`;
+`execute_update_interactive` takes it for the `ForwardingInteractiveExecutor`. Each command without a plugin-set timeout
 receives the time remaining; a plugin-set timeout wins. A command that would start with less than
 `MIN_UPDATE_COMMAND_BUDGET` (30 s) remaining is not started: `apply_update_budget` returns `CommandError::TimedOut`
 and the update fails with a timeout, because a mutating command killed seconds after it began can leave a package

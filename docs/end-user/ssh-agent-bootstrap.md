@@ -209,8 +209,8 @@ The bootstrap operation performs these steps in order:
 6. **Disconnect** the auth session.
 
 7. **Verify** -- Reconnects as the target user using the target key with strict
-   host key pinning. Runs `whoami` and `sudo -n true` to confirm everything
-   works.
+   host key pinning. Runs `whoami` and, when sudo grants were written, `sudo -n -l` to
+   confirm everything works.
 
 8. **Save to database** -- Encrypts the target private key and stores the host
    entry in the local SQLite database.
@@ -370,7 +370,8 @@ username, or use a different auth method.
 
 ### "auth user does not have passwordless sudo access"
 
-The auth user must be able to run `sudo -n true` without a password prompt.
+The auth user must pass `sudo -n -l` without a password prompt (that is, hold at
+least one passwordless sudo entry).
 Configure passwordless sudo for the auth user before bootstrapping, or use
 `root` as the auth user.
 

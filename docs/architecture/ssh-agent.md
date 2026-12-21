@@ -449,7 +449,7 @@ CommandSpec { Exec { program: "sudo", args: ["apt-get", "install", ...] } }
 ```text
 1. Load SSH host from DB by name or UUID
 2. Connect & authenticate (using stored credentials)
-3. Detect is_root (id -u) and sudo_available (sudo -n true)
+3. Detect is_root (id -u) and sudo_available (`sudo -n -l` exits 0, i.e. at least one NOPASSWD entry)
 4. Persist detected values to DB
 5. Collect plugin commands (PluginCatalog::all_required_sudo_commands())
 6. Resolve absolute paths on remote host (command -v per entry)
