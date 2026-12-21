@@ -872,9 +872,8 @@ A plugin-set timeout on an update-path `CommandSpec` still applies as the effect
 spec doesn't already carry one.
 
 When any of these deadlines fires, the executor kills the command's whole process group (non-interactive: SIGTERM, then SIGKILL after `KILL_GRACE`;
-interactive PTY: SIGKILL at once, then a reap and group-empty check) and reports `TimedOut`, or the
-non-retryable `TimedOutUnkillable` when a process survives; see [Kill escalation](command-executor.md#kill-escalation) and
-[Deadline outcomes](command-executor.md#deadline-outcomes).
+interactive PTY: SIGKILL at once, then a reap and group-empty check) and reports `TimedOut`, or the non-retryable `TimedOutUnkillable` when a
+process survives; see [Kill escalation](command-executor.md#kill-escalation) and [Deadline outcomes](command-executor.md#deadline-outcomes).
 
 **Interaction with config tests:** interactive config-test runs (the "Test Configuration" UI flow) are capped at `CONFIG_TEST_OP_TIMEOUT` (25s)
 regardless of any plugin-level timeout. A `timeout_seconds` set far above 25s is honored on real detect/update runs, but a `version_command` that

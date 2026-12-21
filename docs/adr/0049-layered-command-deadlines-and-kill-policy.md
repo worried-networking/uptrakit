@@ -72,11 +72,10 @@ design.
 The design (M2.1) aborted both output reader tasks on a timeout. That would hand a still-running mutating process an
 `EPIPE` whenever the kill failed. The landed behaviour: the deadline arm does not touch the readers. When the future
 ends, `ReaderAbandonGuard`'s drop decides by `AbandonmentPolicy`: `CloseOnAbandon` aborts them, `DrainOnAbandon`
-drains them within one command budget and then aborts. `CloseOnAbandon` does not wait for EOF: the drop aborts both readers as soon as the
-deadline arm bails, so output not yet read from the pipes is discarded. Only `DrainOnAbandon` keeps
-draining (bounded by one command budget). The
-group probe behind the kill result is diagnostic only and never gates a reader abort. This settles the design's
-"aborts both reader tasks" wording as an owner-approved amendment.
+drains them within one command budget and then aborts. `CloseOnAbandon` does not wait for EOF: the drop aborts both
+readers as soon as the deadline arm bails, so output not yet read from the pipes is discarded. Only `DrainOnAbandon`
+keeps draining (bounded by one command budget). The group probe behind the kill result is diagnostic only and never
+gates a reader abort. This settles the design's "aborts both reader tasks" wording as an owner-approved amendment.
 
 ### Update commands share one deadline
 

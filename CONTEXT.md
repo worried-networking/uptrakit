@@ -92,12 +92,12 @@ used for Update commands that must not be interrupted mid-flight.
 _Avoid_: cancellation policy (this is about the future being dropped, not an explicit cancel call)
 
 **Update Budget**:
-The dispatch payload's `timeout` (7200s default). It sets one absolute update deadline, taken when the
-budget wrapper is built (`budget_runtime_for_update` for `BudgetForwardingExecutor`, `execute_update_interactive`
-for `ForwardingInteractiveExecutor`; both before version detection). Each update command without a plugin-set timeout gets the time remaining until that
-deadline; plugin-set timeouts always win. A command with less than `MIN_UPDATE_COMMAND_BUDGET` (30s)
-left is refused with `CommandError::TimedOut` and never started. The outer pipeline wraps run
-`payload.timeout` plus `UPDATE_KILL_ALLOWANCE`.
+The dispatch payload's `timeout` (7200s default). It sets one absolute update deadline, taken when the budget
+wrapper is built (`budget_runtime_for_update` for `BudgetForwardingExecutor`, `execute_update_interactive` for
+`ForwardingInteractiveExecutor`; both before version detection). Each update command without a plugin-set timeout
+gets the time remaining until that deadline; plugin-set timeouts always win. A command with less than
+`MIN_UPDATE_COMMAND_BUDGET` (30s) left is refused with `CommandError::TimedOut` and never started. The outer
+pipeline wraps run `payload.timeout` plus `UPDATE_KILL_ALLOWANCE`.
 _Avoid_: update timeout (ambiguous with the outer pipeline timeout that races it)
 
 **Operation Budget**:
