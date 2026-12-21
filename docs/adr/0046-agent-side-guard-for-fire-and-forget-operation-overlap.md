@@ -112,8 +112,9 @@ PTY path (`SshSession::exec_command_interactive`) is a user-attended session, wh
 present to abort or extend the session, and stays unbounded. This is an explicit, deferred
 exception, not an oversight — closing it needs a distinct interactive-session deadline model.
 
-Per-row update budgets recorded on `update_history.timeout_seconds`, and the ADR-0024 terminal-state
-extension they build on, are out of scope for this decision. They are recorded in
+Per-row update budgets recorded on `update_history.timeout_seconds`, and the
+ADR-0024 terminal-state extension they build on, are out of scope for this
+decision. They are recorded in
 [ADR-0049](0049-layered-command-deadlines-and-kill-policy.md). See
-[ADR-0024](0024-update-liveness-and-interrupted-status.md) for the terminal-state contract they
-extend.
+[ADR-0024](0024-update-liveness-and-interrupted-status.md) for the
+terminal-state contract they extend.

@@ -1220,10 +1220,7 @@ async fn resolve_plugin_sudo_commands(
                 install_helper_script(executor, helper, use_sudo)
                     .await
                     .context_to::<Error>()?;
-                resolved.push(ResolvedSudoCommand::from_entry(
-                    helper.install_path.to_string(),
-                    entry,
-                ));
+                resolved.push(ResolvedSudoCommand::for_helper(helper, entry));
             } else {
                 match resolve_command_path(executor, &entry.command)
                     .await
@@ -1231,11 +1228,7 @@ async fn resolve_plugin_sudo_commands(
                 {
                     Some(path) => {
                         tracing::debug!(command = %entry.command, path = %path, "resolved command path");
-                        let command_path = match &entry.args_suffix {
-                            Some(suffix) => format!("{path} {suffix}"),
-                            None => path,
-                        };
-                        resolved.push(ResolvedSudoCommand::from_entry(command_path, entry));
+                        resolved.push(ResolvedSudoCommand::for_resolved_path(path, entry));
                     }
                     None => {
                         tracing::debug!(

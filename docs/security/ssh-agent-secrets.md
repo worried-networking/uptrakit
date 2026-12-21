@@ -217,8 +217,10 @@ uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get install *
 uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get -o Dir\:\:Etc\:\:Preferences\=/tmp/uptrakit-apt-batch.pref upgrade *
 ```
 
-`TIMEOUT=730` is a root-side backstop that Uptrakit adds only to read-only index-refresh commands, and only when the
-host's sudo supports it (1.8.20 or later). See [Sudoers Management](sudoers-management.md#command-timeout-backstop-timeout).
+`TIMEOUT=730` is a root-side backstop that Uptrakit adds only to read-only
+index-refresh commands, and only when the host's sudo supports it (1.8.20 or
+later). See [Sudoers
+Management](sudoers-management.md#command-timeout-backstop-timeout).
 
 This grants the target user passwordless sudo access only for the specific
 commands required by the registered plugins — not unrestricted root

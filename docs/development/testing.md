@@ -122,8 +122,8 @@ the paused state.
   on real time and use only short real-time delays (under 200 ms) where
   needed.
 - Tests that do real socket I/O against a local mock server (for example
-  `httpmock`) must **not** use `start_paused = true`: a paused runtime
-  auto-advances to the next pending timer while it waits on the socket, so
+  `httpmock`) must **not** use `start_paused = true`. A paused runtime
+  auto-advances to the next pending timer while it waits on the socket. So
   request timeouts can fire before the server answers. Assert time-derived
   values as a window that tolerates real elapsed time, and comment the
   exception at the test.
@@ -131,31 +131,40 @@ the paused state.
   Tokio's virtual clock) cannot use `start_paused = true` — it has no
   effect on `time::OffsetDateTime`. See
   [**Wall-Clock Time Injection**](#wall-clock-time-injection) below.
-- Kill-path tests that spawn a **real child process** and assert the
-  deadline or abandonment behaviour around it (`uptrakit-command`'s
-  `execute`/`execute_quiet` timeout and `AbandonmentPolicy` tests) must use
-  real short timeouts. With time paused the runtime auto-advances to the
-  next pending timer whenever it has nothing else to poll — and waiting on
-  a real child's pipes and exit status is not something the virtual clock
-  can see — so the deadline fires before the child has done any work and
-  the test asserts nothing. These tests pay real wall-clock time (a few
-  hundred milliseconds for a deadline to fire, a second or two to prove an
-  abandoned child did or did not run to completion); keep every delay the
-  shortest one the assertion tolerates, and comment the exception at the
-  test. The same exception covers the group-kill escalation tests
-  (`escalation_*` in `crates/shared/command/src/signals.rs`), the guard tests
-  (`armed_guard_kills_group_on_drop_and_disarmed_guard_does_not` in
-  `signals.rs`, `outer_cancellation_kills_close_on_abandon_group` in
-  `command.rs`) and the signal-death test
-  (`foreign_signal_death_surfaces_killed_by_signal` in `command.rs`): they run
-  a real process in real time and carry the exception comment.
+- Kill-path tests spawn a **real child process** and assert the deadline or
+  abandonment behaviour around it. Examples are `uptrakit-command`'s
+  `execute`/`execute_quiet` timeout and `AbandonmentPolicy` tests. They must use
+  real short timeouts. With time paused the runtime auto-advances to the next
+  pending timer whenever it has nothing else to poll. The virtual clock cannot
+  see the wait on a real child's pipes and exit status. So the deadline fires
+  before the child has done any work, and the test asserts nothing. These tests
+  pay real wall-clock time. A deadline needs a few hundred milliseconds to fire.
+  Proof that an abandoned child did or did not run to completion needs a second
+  or two. Keep every delay the shortest one the assertion tolerates, and comment
+  the exception at the test. The same exception covers these tests:
+
+  - the group-kill escalation tests (`escalation_*` in
+    `crates/shared/command/src/signals.rs`)
+  - the guard tests
+    (`armed_guard_kills_group_on_drop_and_disarmed_guard_does_not` in
+    `signals.rs`, `outer_cancellation_kills_close_on_abandon_group` in
+    `command.rs`)
+  - the signal-death test
+    (`foreign_signal_death_surfaces_killed_by_signal` in `command.rs`)
+  - `cancellation_during_escalation_kills_drain_on_abandon_group` in
+    `command.rs`
+  - `local_exec_times_out_and_kills_the_child` in `remote_executor.rs`
+  - `interactive_deadline_kills_group_and_reports_timed_out` in
+    `interactive.rs`
+
+  They run a real process in real time and carry the exception comment.
   `group_kill_escalates_to_sigkill_when_term_is_trapped` shortens the
   SIGTERM-to-SIGKILL grace through the `escalate_with_probe` seam so it stays
-  fast and runs by default; run it alone with
-  `cargo test -p uptrakit-command group_kill_escalates`. Conditions that an
-  unprivileged test cannot create (a root-owned member that survives SIGKILL,
-  an `EPERM` on the SIGTERM) are injected through the same seam's probe and
-  signaller instead.
+  fast and runs by default. Run it alone with
+  `cargo test -p uptrakit-command group_kill_escalates`. An unprivileged test
+  cannot create some conditions: a root-owned member that survives SIGKILL, or
+  an `EPERM` on the SIGTERM. The test injects them through the same seam's probe
+  and signaller instead.
 
 ## Wall-Clock Time Injection
 

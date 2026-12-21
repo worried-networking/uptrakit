@@ -2496,4 +2496,280 @@ mod interactive_timeout_tests {
         assert!(logs_contain("SSH kill signal not delivered"));
         assert_eq!(channel.signals.len(), 1);
     }
+
+    // ── Real russh channel against an in-process loopback server ──────
+    //
+    // The tests above drive the ladder through `FakeChannel`; these run it on
+    // a real `russh::Channel<russh::client::Msg>`, so the production
+    // `DeadlineChannel` adapter and the deadline arm of the interactive loop
+    // are exercised end to end. The server is an in-process russh server on a
+    // loopback socket that records what reaches it.
+
+    /// What the in-process SSH server saw on its session channels.
+    #[derive(Debug)]
+    enum ServerEvent {
+        /// Bytes written to the remote PTY.
+        Data(Vec<u8>),
+        /// An SSH "signal" channel request.
+        Signal(russh::Sig),
+    }
+
+    /// Minimal russh server: accepts any password, session channel and exec
+    /// request, and records PTY input and signal requests. With
+    /// `exit_on_interrupt` it answers `\x03` the way a SIGINT-honouring remote
+    /// does: one line of output, then exit status 130.
+    struct RecordingServer {
+        events: mpsc::UnboundedSender<ServerEvent>,
+        exit_on_interrupt: bool,
+    }
+
+    /// Output the remote writes after it receives the interrupt.
+    const INTERRUPT_REPLY: &str = "interrupted\r\n";
+
+    /// How long the remote takes to answer the interrupt. Far inside
+    /// `INTERACTIVE_SIGINT_GRACE`, so a working drain always sees the reply,
+    /// but far above the millisecond timer granularity, so a drain that does
+    /// not wait (a zero grace) cannot catch the reply on a loopback round trip.
+    const INTERRUPT_REPLY_DELAY: Duration = Duration::from_millis(250);
+
+    impl russh::server::Handler for RecordingServer {
+        type Error = russh::Error;
+
+        async fn auth_password(
+            &mut self,
+            _user: &str,
+            _password: &str,
+        ) -> std::result::Result<russh::server::Auth, Self::Error> {
+            Ok(russh::server::Auth::Accept)
+        }
+
+        async fn channel_open_session(
+            &mut self,
+            _channel: russh::Channel<russh::server::Msg>,
+            reply: russh::server::ChannelOpenHandle,
+            _session: &mut russh::server::Session,
+        ) -> std::result::Result<(), Self::Error> {
+            reply.accept().await;
+            Ok(())
+        }
+
+        async fn exec_request(
+            &mut self,
+            channel: russh::ChannelId,
+            _data: &[u8],
+            session: &mut russh::server::Session,
+        ) -> std::result::Result<(), Self::Error> {
+            session.channel_success(channel)
+        }
+
+        async fn data(
+            &mut self,
+            channel: russh::ChannelId,
+            data: &[u8],
+            session: &mut russh::server::Session,
+        ) -> std::result::Result<(), Self::Error> {
+            record(&self.events, ServerEvent::Data(data.to_vec()))?;
+            if self.exit_on_interrupt && data == [0x03u8] {
+                tokio::time::sleep(INTERRUPT_REPLY_DELAY).await;
+                session.data(channel, INTERRUPT_REPLY.as_bytes().to_vec())?;
+                session.exit_status_request(channel, 130)?;
+            }
+            Ok(())
+        }
+
+        async fn signal(
+            &mut self,
+            _channel: russh::ChannelId,
+            signal: russh::Sig,
+            _session: &mut russh::server::Session,
+        ) -> std::result::Result<(), Self::Error> {
+            record(&self.events, ServerEvent::Signal(signal))
+        }
+    }
+
+    /// Forward a server event to the test; a dropped receiver ends the
+    /// server session.
+    fn record(
+        events: &mpsc::UnboundedSender<ServerEvent>,
+        event: ServerEvent,
+    ) -> std::result::Result<(), russh::Error> {
+        if events.send(event).is_err() {
+            return Err(russh::Error::Disconnect);
+        }
+        Ok(())
+    }
+
+    /// Helper result: the tests turn a setup failure into a panic.
+    type SetupResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+    /// Start a one-connection russh server on loopback and connect an
+    /// authenticated client to it.
+    async fn connect_loopback(
+        exit_on_interrupt: bool,
+    ) -> SetupResult<(
+        Handle<BootstrapHandler>,
+        mpsc::UnboundedReceiver<ServerEvent>,
+    )> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let host_key = keys::decode_secret_key(crate::ssh_key::FIXTURE_ED25519_PEM, None)?;
+        let server_config = Arc::new(russh::server::Config {
+            keys: vec![host_key],
+            auth_rejection_time: Duration::ZERO,
+            ..Default::default()
+        });
+        tokio::spawn(async move {
+            // A server-side failure surfaces as a failed client handshake or
+            // missing events; the session otherwise ends when the client
+            // disconnects at test end.
+            let served = async {
+                let (socket, _) = listener.accept().await?;
+                let handler = RecordingServer {
+                    events: events_tx,
+                    exit_on_interrupt,
+                };
+                russh::server::run_stream(server_config, socket, handler)
+                    .await?
+                    .await
+            };
+            if let Err(err) = served.await {
+                tracing::debug!(error = %err, "loopback SSH server session ended");
+            }
+        });
+
+        let socket = tokio::net::TcpStream::connect(addr).await?;
+        let handler = BootstrapHandler {
+            expected_fingerprint: Some(crate::ssh_key::FIXTURE_ED25519_FINGERPRINT.to_string()),
+            observed_fingerprint: Arc::new(Mutex::new(None)),
+            hostname: "loopback".to_string(),
+        };
+        let mut handle =
+            client::connect_stream(Arc::new(client::Config::default()), socket, handler).await?;
+        let auth = handle.authenticate_password("tester", "secret").await?;
+        if !auth.success() {
+            return Err("loopback server rejected the password".into());
+        }
+        Ok((handle, events_rx))
+    }
+
+    /// Open a session channel with a PTY and a remote command, as
+    /// `exec_command_interactive` does.
+    async fn open_interactive_channel(
+        handle: &Handle<BootstrapHandler>,
+    ) -> SetupResult<russh::Channel<russh::client::Msg>> {
+        let channel = handle.channel_open_session().await?;
+        channel
+            .request_pty(false, "xterm-256color", 80, 24, 0, 0, &[])
+            .await?;
+        channel.exec(true, "update-that-hangs").await?;
+        Ok(channel)
+    }
+
+    /// Everything the server has recorded so far. Opening (and waiting for)
+    /// one more channel is the barrier: the server handles a connection's
+    /// messages in order, and channel writes share the session's send queue,
+    /// so once that open is confirmed every earlier write and signal request
+    /// has reached the handler.
+    async fn server_events(
+        handle: &Handle<BootstrapHandler>,
+        events: &mut mpsc::UnboundedReceiver<ServerEvent>,
+    ) -> SetupResult<Vec<ServerEvent>> {
+        handle.channel_open_session().await?;
+        let mut seen = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            seen.push(event);
+        }
+        Ok(seen)
+    }
+
+    fn assert_timed_out(err: &rootcause::Report<uptrakit_command::CommandError>) {
+        assert!(
+            matches!(
+                err.current_context(),
+                uptrakit_command::CommandError::TimedOut
+            ),
+            "deadline must report TimedOut, got {err:?}"
+        );
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md — a paused clock auto-advances to the
+    // drain timer while the runtime waits on the socket, so the bound could
+    // fire before the server's reply. The remote here never exits, so the only
+    // real wait is the short grace passed in.
+    #[tokio::test]
+    async fn real_channel_ladder_writes_interrupt_then_sends_kill() {
+        let (handle, mut events) = connect_loopback(false).await.expect("loopback SSH session");
+        let mut channel = open_interactive_channel(&handle)
+            .await
+            .expect("interactive channel");
+        let (tx, _rx) = mpsc::channel(16);
+        let mut state = InteractiveSessionState::new();
+
+        let Err(err) =
+            terminate_on_deadline(&mut channel, &mut state, &tx, Duration::from_millis(100)).await;
+        assert_timed_out(&err);
+
+        let seen = server_events(&handle, &mut events)
+            .await
+            .expect("server event barrier");
+        assert_eq!(seen.len(), 2, "interrupt byte then KILL request: {seen:?}");
+        assert!(
+            matches!(&seen[0], ServerEvent::Data(bytes) if bytes.as_slice() == [0x03u8]),
+            "the PTY must receive the SIGINT control character first: {seen:?}"
+        );
+        assert!(
+            matches!(&seen[1], ServerEvent::Signal(russh::Sig::KILL)),
+            "an unfinished drain must end with a KILL signal request: {seen:?}"
+        );
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md — a paused clock would auto-advance to the
+    // deadline and grace timers while the runtime waits on the socket. Real
+    // waits: the 100 ms budget plus the remote's `INTERRUPT_REPLY_DELAY`.
+    #[tokio::test]
+    async fn real_channel_deadline_drains_interrupt_reply_without_kill() {
+        let (handle, mut events) = connect_loopback(true).await.expect("loopback SSH session");
+        let mut channel = open_interactive_channel(&handle)
+            .await
+            .expect("interactive channel");
+        let (_stdin_tx, mut stdin_rx) = mpsc::channel::<Vec<u8>>(1);
+        let (_signal_tx, mut signal_rx) = mpsc::channel::<i32>(1);
+        let (attention_tx, _attention_rx) = mpsc::channel::<()>(1);
+        let (output_tx, mut output_rx) = mpsc::channel(16);
+
+        let result = SshSession::drive_interactive_ssh_session(
+            &mut channel,
+            &mut stdin_rx,
+            &mut signal_rx,
+            &attention_tx,
+            &output_tx,
+            Some(Duration::from_millis(100)),
+        )
+        .await;
+        let Err(err) = result else {
+            panic!("a remote that outlives its budget must not report success");
+        };
+        assert_timed_out(&err);
+
+        let mut forwarded = String::new();
+        while let Ok(line) = output_rx.try_recv() {
+            forwarded.push_str(&line.text);
+        }
+        assert_eq!(
+            forwarded, INTERRUPT_REPLY,
+            "output sent after the interrupt must be forwarded during the drain"
+        );
+
+        let seen = server_events(&handle, &mut events)
+            .await
+            .expect("server event barrier");
+        assert_eq!(seen.len(), 1, "only the interrupt byte, no KILL: {seen:?}");
+        assert!(
+            matches!(&seen[0], ServerEvent::Data(bytes) if bytes.as_slice() == [0x03u8]),
+            "the PTY must receive the SIGINT control character: {seen:?}"
+        );
+    }
 }

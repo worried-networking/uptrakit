@@ -1589,11 +1589,28 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
         assert_eq!(recorded.len(), 2, "unprivileged read then privileged retry");
         assert!(!recorded[0].privileged);
         assert!(recorded[1].privileged);
+        assert_eq!(
+            recorded[1].timeout, None,
+            "the backstopped cat read must not set a per-call timeout"
+        );
         let CommandMode::Exec { program, args } = &recorded[1].mode else {
             panic!("privileged retry must use exec mode, not a shell wrapper");
         };
         assert_eq!(program, "cat");
         assert_eq!(args, &vec![UPDATE_SCRIPT_PATH.to_string()]);
+    }
+
+    /// The root `TIMEOUT=` backstop on `uptrakit-phs-version` is valid only
+    /// while its call carries no per-call timeout.
+    #[tokio::test]
+    async fn phs_version_helper_call_sets_no_per_call_timeout() {
+        let executor = RecordingExecutor::ok(0);
+        let plugin = test_plugin_with(executor.clone(), test_http_client());
+        plugin.phs_version("sonarr").await;
+        let recorded = executor.recorded();
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0].privileged);
+        assert_eq!(recorded[0].timeout, None);
     }
 
     #[tokio::test]

@@ -113,19 +113,12 @@ async fn provision_host(
             install_helper_script(executor, helper, false)
                 .await
                 .context_to::<BootstrapHostError>()?;
-            resolved.push(ResolvedSudoCommand::from_entry(
-                helper.install_path.to_string(),
-                &entry,
-            ));
+            resolved.push(ResolvedSudoCommand::for_helper(helper, &entry));
         } else if let Some(path) = resolve_command_path(executor, &entry.command)
             .await
             .context_to::<BootstrapHostError>()?
         {
-            let command_path = match &entry.args_suffix {
-                Some(suffix) => format!("{path} {suffix}"),
-                None => path,
-            };
-            resolved.push(ResolvedSudoCommand::from_entry(command_path, &entry));
+            resolved.push(ResolvedSudoCommand::for_resolved_path(path, &entry));
         } else {
             skipped += 1;
             tracing::warn!(command = %entry.command, "command not found on host; skipping sudo grant");

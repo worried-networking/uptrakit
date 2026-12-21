@@ -298,8 +298,10 @@ impl Drop for GroupKillGuard {
 /// Returns `true` when the leader was reaped and the group is empty (or holds
 /// only zombies). The group state is diagnostic only: it feeds the warn log
 /// and the timed-out label, and no reader or kill action depends on it.
-/// Returns `false` at once when the SIGTERM hit EPERM, and after the bound when the
-/// leader or any member survived (a member is owned by another user — the
+/// Returns `false` at once when the SIGTERM hit EPERM and the leader is still
+/// alive or the group is not empty (it returns `true` when the leader has
+/// exited and the group probe is empty, the macOS zombie-only group). It
+/// returns `false` after the bound when the leader or any member survived (a member is owned by another user — the
 /// sudoers `TIMEOUT=` backstop owns it). The caller surfaces `false` as an
 /// unkillable timeout.
 pub(crate) async fn terminate_group_with_escalation(child: &mut tokio::process::Child) -> bool {
@@ -738,6 +740,7 @@ mod tests {
     /// Real child + real time: documented kill-path exception (testing.md).
     /// EPERM on the group SIGTERM (every remaining member owned by another
     /// user) gives "not reaped" at once: no grace wait and no SIGKILL.
+    #[tracing_test::traced_test]
     #[tokio::test]
     async fn eperm_on_sigterm_returns_not_reaped_at_once_without_sigkill() {
         let mut child = group_spawn("sleep 30");
@@ -761,6 +764,10 @@ mod tests {
         assert!(!reaped);
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(calls, vec![(pid, Signal::TERM)]);
+        assert!(logs_contain(
+            "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
+        ));
+        assert!(logs_contain("WARN"));
         kill_process_group(pid);
         child.wait().await.expect("reap child");
     }

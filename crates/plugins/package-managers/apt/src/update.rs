@@ -197,3 +197,33 @@ impl uptrakit_plugin_infrastructure_core::UpdateExecutor for AptPlugin {
         Ok(results)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::config::AptConfig;
+    use crate::plugin::AptPlugin;
+
+    /// The root `TIMEOUT=` backstop is valid only while the refresh command
+    /// carries no per-call timeout.
+    #[tokio::test]
+    async fn refresh_package_index_sets_no_per_call_timeout() {
+        let executor = uptrakit_plugin_infrastructure_core::testing::RecordingExecutor::ok(0);
+        let plugin = AptPlugin::new(
+            AptConfig::default(),
+            uptrakit_plugin_infrastructure_core::testing::test_runtime_with_executor(
+                executor.clone(),
+            ),
+        )
+        .unwrap();
+        uptrakit_plugin_infrastructure_core::PackageIndexer::refresh_package_index(&plugin)
+            .await
+            .unwrap();
+        let recorded = executor.recorded();
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0].privileged);
+        assert_eq!(
+            recorded[0].timeout, None,
+            "apt-get update refresh must not set a timeout"
+        );
+    }
+}

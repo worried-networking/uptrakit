@@ -96,16 +96,25 @@ async fn check_sudoers_drift(
     resolver: &dyn uptrakit_command::RemoteExecutor,
     entries: impl AsyncFnOnce() -> Vec<SudoCommandEntry>,
 ) -> bool {
-    if uptrakit_agent_core::sudoers::detect_is_root(resolver)
-        .await
-        .unwrap_or(true)
-    {
+    let is_root = match uptrakit_agent_core::sudoers::detect_is_root(resolver).await {
+        Ok(is_root) => is_root,
+        Err(err) => {
+            tracing::warn!(error = %err, "sudoers drift check skipped: root detection failed");
+            true
+        }
+    };
+    if is_root {
         return false;
     }
     let spec = CommandSpec::exec("sudo", ["-n".to_string(), "-l".to_string()]);
     let grants = match executor.execute_quiet(&spec).await {
         Ok(output) if output.exit_code == 0 => output.output,
-        _ => return false,
+        // A non-zero exit means no passwordless sudo: the normal, silent case.
+        Ok(_) => return false,
+        Err(err) => {
+            tracing::warn!(error = %err, "sudoers drift check skipped: `sudo -n -l` failed to run");
+            return false;
+        }
     };
     let entries = entries().await;
     match uptrakit_agent_core::sudoers::verify_sudoers(resolver, &grants, &entries).await {
@@ -1342,10 +1351,16 @@ mod tests {
         let diverging = FakeSudoList::answering("    (root) NOPASSWD: /usr/bin/other\n", 0);
         assert!(drift(&diverging, &resolver, apt_update_entries()).await);
         logs_assert(|lines: &[&str]| {
-            if lines.iter().any(|line| line.contains("WARN")) {
+            let found = lines.iter().any(|line| {
+                line.contains("WARN")
+                    && line.contains(
+                        "sudoers drift: live grants diverge from declared plugin sudo entries",
+                    )
+            });
+            if found {
                 Ok(())
             } else {
-                Err("no WARN event emitted for drift".to_owned())
+                Err("no drift WARN event emitted".to_owned())
             }
         });
     }

@@ -64,12 +64,15 @@ minimal images, and non-standard configurations.
 pub struct HostFeature(Cow<'static, str>);
 ```
 
-`HostFeature` is a string newtype, not an enum. Well-known features are zero-allocation constants built with
-`HostFeature::from_static` and collected in the `host_features` module of the same file; features from the DB or the
-wire are built with `HostFeature::new` and stored losslessly, so a feature reported by a newer agent survives
-deserialization and re-serialization unchanged (forward compatible, unlike `OsFamily`, which returns `None` for
-unknown strings). `HostFeature` is `Clone` but not `Copy`, and implements `Ord`, which enables use in `BTreeSet` for
-deterministic serialization. The serialized form is the bare string.
+`HostFeature` is a string newtype, not an enum. Well-known features are
+zero-allocation constants. They are built with `HostFeature::from_static` and
+collected in the `host_features` module of the same file. A feature from the DB
+or the wire is built with `HostFeature::new` and stored losslessly. So a feature
+reported by a newer agent survives deserialization and re-serialization
+unchanged (forward compatible, unlike `OsFamily`, which returns `None` for
+unknown strings). `HostFeature` is `Clone` but not `Copy`, and implements `Ord`,
+which enables use in `BTreeSet` for deterministic serialization. The serialized
+form is the bare string.
 
 | Constant                              | String                   | How it is set                                                              |
 | ------------------------------------- | ------------------------ | -------------------------------------------------------------------------- |
@@ -79,11 +82,13 @@ deterministic serialization. The serialized form is the bare string.
 | `host_features::ROUTER_OS_CLI`        | `"router_os_cli"`        | Set during RouterOS bootstrap when `/system resource print` succeeds       |
 | `host_features::SUDOERS_DRIFT`        | `"sudoers_drift"`        | Recorded by the agent's connect-time sudoers check; not probed (see below) |
 
-The first three are listed in `PROBEABLE_FEATURES`, which the standard probing function runs through a
-`CommandExecutor`. `sudoers_drift` is **not** probed through `PROBEABLE_FEATURES`: the agent's connect-time sudoers
-self-verification (`detect_sudoers_drift` in `crates/core/agent-runtime/src/lib.rs`) pushes it onto the reported
-`HostInfo.features` only when the live `sudo -n -l` grants diverge from the plugin catalog's declared sudo entries. See
-[Sudoers Management](../security/sudoers-management.md#sudoers-drift-check).
+The first three are listed in `PROBEABLE_FEATURES`, which the standard probing
+function runs through a `CommandExecutor`. `sudoers_drift` is **not** probed
+through `PROBEABLE_FEATURES`. The agent's connect-time sudoers self-verification
+(`detect_sudoers_drift` in `crates/core/agent-runtime/src/lib.rs`) adds it to
+the reported `HostInfo.features`. It does so only when the live `sudo -n -l`
+grants diverge from the plugin catalog's declared sudo entries. See [Sudoers
+Management](../security/sudoers-management.md#sudoers-drift-check).
 
 ## HostCapabilities
 
@@ -162,8 +167,9 @@ pub struct HostRequirements {
 | `POSIX`            | Linux, MacOs, FreeBsd       | `POSIX_SHELL`                         | `false`         |
 | `POSIX_PRIVILEGED` | Linux, MacOs, FreeBsd       | `POSIX_SHELL`, `PRIVILEGE_ESCALATION` | `false`         |
 
-Custom requirements use `HostRequirements::new()`, which is `const fn` and usable in `static` contexts. `HostFeature`
-holds a `Cow<'static, str>` whose destructor cannot run at compile time, so the feature slice lives in a `static`:
+Custom requirements use `HostRequirements::new()`, which is `const fn` and
+usable in `static` contexts. `HostFeature` holds a `Cow<'static, str>` whose
+destructor cannot run at compile time, so the feature slice lives in a `static`:
 
 ```rust
 static LINUX_SYSTEMD_FEATURES: [HostFeature; 2] =
@@ -365,9 +371,11 @@ If the OS family or features do not already exist, add variants:
 
 - **`OsFamily`** -- add the variant (e.g., `RouterOs` already exists as groundwork) and update
   `from_os_type()` and `Display`.
-- **`HostFeature`** -- add a constant to `host_features` for an agent-probed capability (e.g., `ROUTER_OS_CLI` already exists as groundwork).
+- **`HostFeature`** -- add a constant to `host_features` for an agent-probed
+  capability (e.g., `ROUTER_OS_CLI` already exists as groundwork).
 
-`OsFamily` is `#[non_exhaustive]`, so adding variants is non-breaking; adding a `HostFeature` constant is additive by construction.
+`OsFamily` is `#[non_exhaustive]`, so adding variants is non-breaking. Adding a
+`HostFeature` constant is additive by construction.
 
 ### 2. Runtime Implementation
 

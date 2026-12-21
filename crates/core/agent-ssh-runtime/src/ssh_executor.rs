@@ -174,12 +174,12 @@ async fn run_remote_on<S: RemoteExec>(
     let result = match fut.await {
         Ok(outcome) => outcome_into_result(outcome, wrapper_applied)?,
         Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
-            return Err(report!(local_deadline_error(wrapper_applied)));
+            bail!(local_deadline_error(wrapper_applied));
         }
         Err(e) => {
-            return Err(report!(CommandError::CommandSpawn(std::io::Error::other(
+            bail!(CommandError::CommandSpawn(std::io::Error::other(
                 e.to_string()
-            ))));
+            )));
         }
     };
 
