@@ -98,9 +98,16 @@ The agent runs as an unprivileged user (typically `uptrakit`). The `dnf` command
 requires `sudo` access without a password for package installation and cache refresh:
 
 ```text
-uptrakit ALL=(ALL) NOPASSWD: /usr/bin/dnf makecache *
-uptrakit ALL=(ALL) NOPASSWD: /usr/bin/dnf install *
+uptrakit ALL=(ALL) TIMEOUT=730 NOPASSWD: /usr/bin/dnf makecache *
+uptrakit ALL=(ALL) NOPASSWD: /usr/bin/dnf install -y *
 ```
+
+`TIMEOUT=730` is the root-side time limit for the cache refresh. The host
+status check reports sudoers drift when the grant lacks it. Remove
+`TIMEOUT=730` when the host's sudo does not support it (older than 1.8.20, or
+sudo-rs). `bootstrap-host` writes the complete set of entries for each host. See
+[Sudoers
+Management](../../security/sudoers-management.md#command-timeout-backstop-timeout).
 
 Add these entries to `/etc/sudoers.d/uptrakit` on each managed host. Use `visudo` to
 validate the syntax before saving:

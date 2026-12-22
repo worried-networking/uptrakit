@@ -93,11 +93,19 @@ The agent runs as an unprivileged user (typically `uptrakit`). The `pacman` comm
 requires `sudo` access without a password for database sync and package installation:
 
 ```text
-uptrakit ALL=(ALL) NOPASSWD: /usr/bin/pacman
+uptrakit ALL=(ALL) TIMEOUT=730 NOPASSWD: /usr/bin/pacman -Sy
+uptrakit ALL=(ALL) NOPASSWD: /usr/bin/pacman -S --noconfirm *
 ```
 
-Add this entry to `/etc/sudoers.d/uptrakit` on each managed host. Use `visudo` to
-validate the syntax before saving:
+`TIMEOUT=730` is the root-side time limit for the database sync. The host
+status check reports sudoers drift when the grant lacks it. Remove
+`TIMEOUT=730` when the host's sudo does not support it (older than 1.8.20, or
+sudo-rs). `bootstrap-host` writes the complete set of entries for each host. See
+[Sudoers
+Management](../../security/sudoers-management.md#command-timeout-backstop-timeout).
+
+Add these entries to `/etc/sudoers.d/uptrakit` on each managed host. Use
+`visudo` to validate the syntax before saving:
 
 ```bash
 sudo visudo -c -f /etc/sudoers.d/uptrakit
@@ -107,9 +115,9 @@ Unlike APT, Pacman does **not** require `SETENV` in the sudoers rule — no envi
 variables need to be preserved.
 
 > [!CAUTION]
-> This rule grants the agent permission to run any `pacman` command as
-> root. Consider restricting to specific subcommands (`-S`, `-Sy`) if your security policy
-> requires it. See
+> The install rule lets the agent install any package from the configured
+> repositories as root. Do not widen it to a bare `/usr/bin/pacman`, which
+> permits every `pacman` command. See
 > [Filesystem and Dependency Security](../../security/filesystem-dependency-security.md)
 > for background on the agent's privilege model.
 

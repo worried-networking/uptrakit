@@ -116,7 +116,8 @@ The landed code differs from the design in six more points.
 - **Interactive ladder order.** The design makes channel close the primary step
   and the SSH `signal` request a fallback. The code sends `\x03`, drains for
   `INTERACTIVE_SIGINT_GRACE`, and sends `signal KILL` only when the drain did
-  not end. It then closes the channel on return.
+  not end. It then closes the channel explicitly, because a dropped
+  `russh::Channel` sends nothing to the server.
 
 ### Readers follow the abandonment policy, not the kill result
 

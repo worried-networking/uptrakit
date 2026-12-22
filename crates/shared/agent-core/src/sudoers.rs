@@ -353,12 +353,17 @@ fn sudo_timeout_supported(first_line: &str) -> bool {
         .is_some_and(|v| v >= uptrakit_shared_types::SUDO_TIMEOUT_MIN)
 }
 
+/// The sudo version probe. sudo translates its version line (a German sudo
+/// prints `Sudo-Version X`), so the probe pins the C locale. `env` sets it in
+/// every login shell, also one without `NAME=VALUE command` syntax.
+const SUDO_VERSION_COMMAND: &str = "env LC_ALL=C sudo -V";
+
 /// Probe the target's sudo for `TIMEOUT=` support via `sudo -V`. Any
 /// failure — no sudo, non-zero exit, another sudo implementation, an
 /// unparseable first line — disables the backstop: the generated file must
 /// stay valid on every sudo.
 pub async fn probe_sudo_timeout_support(executor: &dyn RemoteExecutor) -> bool {
-    let Ok(result) = executor.exec_command("sudo -V").await else {
+    let Ok(result) = executor.exec_command(SUDO_VERSION_COMMAND).await else {
         return false;
     };
     if result.exit_code != 0 {
@@ -388,6 +393,23 @@ impl SudoersDelta {
     }
 }
 
+/// Whether the option part of a `sudo -l` grant line holds `token`.
+fn has_option(options: &str, token: &str) -> bool {
+    options
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .any(|option| option == token)
+}
+
+/// The option part of the first grant line that ends with `tail` and carries
+/// `NOPASSWD:`. The agent runs `sudo -n`, so a grant that asks for a password
+/// permits nothing.
+fn passwordless_grant<'a>(grants: &'a str, tail: &str) -> Option<&'a str> {
+    grants
+        .lines()
+        .filter_map(|line| line.trim_end().strip_suffix(tail))
+        .find(|options| has_option(options, "NOPASSWD:"))
+}
+
 /// Compare `sudo -n -l` output (`grants`) with the declared `entries`.
 ///
 /// Drift means "the live grants differ from what `bootstrap-host` would
@@ -395,7 +417,8 @@ impl SudoersDelta {
 /// in a form this check reports as drift: several commands on one sudoers
 /// line (`sudo -l` prints them comma-joined), or another path to the same
 /// binary (`/bin/apt-get` on a merged-/usr host). A blanket `ALL` grant is
-/// accepted as permitting every command.
+/// accepted as permitting every command. A grant without `NOPASSWD:` counts
+/// as missing, because the agent runs `sudo -n`.
 ///
 /// Each entry resolves exactly as `bootstrap-host` resolves it: a helper
 /// script's install path, or `command -v <command>` plus `args_suffix`. An
@@ -419,38 +442,26 @@ pub async fn verify_sudoers(
     let timeout_supported = probe_sudo_timeout_support(resolver).await;
     let mut delta = SudoersDelta::default();
     for entry in entries {
-        let command_path = match &entry.helper_script {
-            Some(helper) => helper.install_path.to_string(),
+        let resolved = match &entry.helper_script {
+            Some(helper) => ResolvedSudoCommand::for_helper(helper, entry),
             None => {
                 let Some(path) = resolve_command_path(resolver, &entry.command).await? else {
                     continue;
                 };
-                match &entry.args_suffix {
-                    Some(suffix) => format!("{path} {suffix}"),
-                    None => path,
-                }
+                ResolvedSudoCommand::for_resolved_path(path, entry)
             }
         };
-        let rendered = render_sudoers_command_spec(&command_path);
+        let rendered = render_sudoers_command_spec(&resolved.command_path);
         let tail = format!(" {rendered}");
         // A grant for this exact spec, else a blanket `ALL` grant (which
         // permits the command too; its options still decide the TIMEOUT check).
-        let options = grants
-            .lines()
-            .find_map(|line| line.trim_end().strip_suffix(tail.as_str()))
-            .or_else(|| {
-                grants
-                    .lines()
-                    .find_map(|line| line.trim_end().strip_suffix(" ALL"))
-            });
+        let options =
+            passwordless_grant(grants, &tail).or_else(|| passwordless_grant(grants, " ALL"));
         match (options, entry.root_backstop.filter(|_| timeout_supported)) {
             (None, _) => delta.missing_commands.push(rendered),
             (Some(options), Some(timeout)) => {
                 let expected = format!("TIMEOUT={}", timeout.as_secs());
-                let present = options
-                    .split(|c: char| c.is_whitespace() || c == ',')
-                    .any(|token| token == expected);
-                if !present {
+                if !has_option(options, &expected) {
                     delta.missing_timeouts.push(rendered);
                 }
             }
@@ -811,7 +822,10 @@ mod tests {
         }
         let exec = ScriptedRemoteExecutor::new([stdout_result("Sudo version 1.9.13p3\n")]);
         assert!(probe_sudo_timeout_support(&exec).await);
-        assert_eq!(exec.recorded_calls(), vec!["sudo -V".to_string()]);
+        assert_eq!(
+            exec.recorded_calls(),
+            vec!["env LC_ALL=C sudo -V".to_string()]
+        );
     }
 
     // ── verify_sudoers ──────────────────────────────────────────────────
@@ -933,6 +947,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn verify_sudoers_reports_grants_that_need_a_password() {
+        for grants in [
+            "    (ALL : ALL) ALL\n",
+            "    (root) TIMEOUT=730 /usr/bin/apt-get update *\n",
+        ] {
+            let exec = ScriptedRemoteExecutor::new([
+                stdout_result(SUDO_NEW),
+                stdout_result("/usr/bin/apt-get\n"),
+            ]);
+            let delta = verify_sudoers(&exec, grants, &[refresh_entry()])
+                .await
+                .expect("verify");
+            assert_eq!(
+                delta.missing_commands,
+                vec!["/usr/bin/apt-get update *".to_string()],
+                "{grants}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn verify_sudoers_uses_helper_install_path_without_resolving() {
         let entry =
             SudoCommandEntry::new("uptrakit-phs-version", "PHS version helper").with_helper_script(
@@ -944,7 +979,10 @@ mod tests {
             delta.missing_commands,
             vec!["/usr/local/bin/uptrakit-phs-version".to_string()]
         );
-        assert_eq!(exec.recorded_calls(), vec!["sudo -V".to_string()]);
+        assert_eq!(
+            exec.recorded_calls(),
+            vec!["env LC_ALL=C sudo -V".to_string()]
+        );
     }
 
     /// Executor whose every command fails to execute at all.
@@ -1298,7 +1336,7 @@ mod tests {
             .expect("write");
         let calls = executor.recorded_calls();
         assert_eq!(calls.len(), 3);
-        assert_eq!(calls[0], "sudo -V");
+        assert_eq!(calls[0], "env LC_ALL=C sudo -V");
         assert!(calls[1].contains("command -v"));
         let cmd = &calls[2];
         // Ordering inside the single compound command: write → chmod → validate → activate.

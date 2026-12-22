@@ -137,14 +137,20 @@ impl Drop for ReaderAbandonGuard {
     }
 }
 
+/// One command execution: what to run and its two bounds.
+struct ExecRequest<'a> {
+    program: &'a str,
+    args: &'a [String],
+    working_dir: Option<&'a str>,
+    envs: &'a [(String, String)],
+    timeout: std::time::Duration,
+    abandonment: AbandonmentPolicy,
+}
+
 /// Core implementation shared by streaming and quiet variants.
 ///
 /// When `output_tx` is `Some`, each line is sent to the channel.
 /// When `None`, lines are still accumulated but not streamed.
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "channel send failures inside spawned tasks are intentionally ignored — receiver may have been dropped"
-)]
 pub(crate) async fn run_command_exec_impl(
     program: &str,
     args: &[String],
@@ -154,6 +160,44 @@ pub(crate) async fn run_command_exec_impl(
     timeout: std::time::Duration,
     abandonment: AbandonmentPolicy,
 ) -> crate::Result<(String, i32)> {
+    let request = ExecRequest {
+        program,
+        args,
+        working_dir,
+        envs,
+        timeout,
+        abandonment,
+    };
+    run_command_exec_probed(
+        request,
+        output_tx,
+        crate::signals::probe_group,
+        crate::signals::KILL_REAP_GRACE,
+    )
+    .await
+}
+
+/// [`run_command_exec_impl`] with the group probe and the reap bound of the
+/// kill escalation injected, so a test can model a group member that survives
+/// the kill without a process owned by another user.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "channel send failures inside spawned tasks are intentionally ignored — receiver may have been dropped"
+)]
+async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>(
+    request: ExecRequest<'_>,
+    output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+    probe: impl FnMut(i32) -> F,
+    reap_grace: std::time::Duration,
+) -> crate::Result<(String, i32)> {
+    let ExecRequest {
+        program,
+        args,
+        working_dir,
+        envs,
+        timeout,
+        abandonment,
+    } = request;
     tracing::debug!(program, args = ?args, working_dir = ?working_dir, "spawning command");
 
     let mut cmd = Command::new(program);
@@ -320,7 +364,8 @@ pub(crate) async fn run_command_exec_impl(
         // exactly as on outer cancellation. The group probe behind `reaped` is
         // diagnostic only; it cannot prove that nobody holds the pipes.
         group_guard.arm();
-        let reaped = crate::signals::terminate_group_with_escalation(&mut child).await;
+        let reaped =
+            crate::signals::terminate_group_with_escalation(&mut child, probe, reap_grace).await;
         group_guard.disarm();
         if !reaped {
             tracing::warn!(
@@ -992,6 +1037,37 @@ mod tests {
         // A surviving member keeps the stdout pipe open, so abort, not await.
         drain.abort();
         assert!(empty, "a SIGTERM-ignoring member survived the deadline");
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// Pins the outcome wiring of the expiry arm: a member that survives the
+    /// kill makes the command report `TimedOutUnkillable`, not `TimedOut`.
+    #[tokio::test]
+    async fn deadline_expiry_with_a_surviving_member_reports_unkillable() {
+        let args = ["-c".to_string(), "sleep 30".to_string()];
+        let request = ExecRequest {
+            program: "sh",
+            args: &args,
+            working_dir: None,
+            envs: &[],
+            timeout: std::time::Duration::from_millis(200),
+            abandonment: AbandonmentPolicy::CloseOnAbandon,
+        };
+        let err = run_command_exec_probed(
+            request,
+            None,
+            |_| std::future::ready(crate::signals::GroupProbe::Present),
+            std::time::Duration::from_millis(200),
+        )
+        .await
+        .expect_err("the deadline must fire");
+        assert!(
+            matches!(
+                err.current_context(),
+                crate::CommandError::TimedOutUnkillable
+            ),
+            "got {err:?}"
+        );
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).

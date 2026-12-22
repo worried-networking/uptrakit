@@ -160,7 +160,8 @@ remotely), and the sudoers `TIMEOUT=` limit. The host's `sudo` enforces the
 sudoers limit even when the agent is gone. It fires only when the local deadline
 and the remote wrapper both failed.
 
-- **Version gate.** `write_sudoers_file` probes `sudo -V` first. `TIMEOUT=` is
+- **Version gate.** `write_sudoers_file` probes `sudo -V` first, in the C locale
+  because sudo translates its version line. `TIMEOUT=` is
   emitted only when the first line reads `Sudo version X.Y.Z` with a version of
   at least 1.8.20 (`SUDO_TIMEOUT_MIN`, `probe_sudo_timeout_support` in
   `crates/shared/agent-core/src/sudoers.rs`). An older sudo gets the file

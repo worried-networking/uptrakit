@@ -153,11 +153,21 @@ the paused state.
     (`foreign_signal_death_surfaces_killed_by_signal` in `command.rs`)
   - `cancellation_during_escalation_kills_drain_on_abandon_group` in
     `command.rs`
-  - `local_exec_times_out_and_kills_the_child` in `remote_executor.rs`
+  - `local_exec_times_out_and_kills_the_child` and
+    `local_exec_deadline_kills_a_background_member` in `remote_executor.rs`
   - `interactive_deadline_kills_group_and_reports_timed_out` in
+    `interactive.rs`
+  - the surviving-member tests:
+    `deadline_expiry_with_a_surviving_member_reports_unkillable` in `command.rs`
+    and `interactive_deadline_with_a_surviving_member_reports_unkillable` in
     `interactive.rs`
 
   They run a real process in real time and carry the exception comment.
+  `exec_command_applies_the_default_command_deadline` in `remote_executor.rs`
+  is the one kill-path test on a paused clock. It asserts only which deadline
+  applies (`DEFAULT_COMMAND_TIMEOUT`, too long for a real wait). It asserts
+  nothing about the child.
+
   `group_kill_escalates_to_sigkill_when_term_is_trapped` shortens the
   SIGTERM-to-SIGKILL grace through the `escalate_with_probe` seam so it stays
   fast and runs by default. Run it alone with

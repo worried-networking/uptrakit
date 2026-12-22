@@ -71,7 +71,7 @@ fn signal_group(pid: i32, sig: Signal) -> GroupSignal {
 /// It is not proof that nobody holds the command's pipes, and no reader or
 /// kill action depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GroupProbe {
+pub(crate) enum GroupProbe {
     /// ESRCH: no members left.
     Empty,
     /// Members exist, or the probe could not tell (EPERM, another errno, no
@@ -102,16 +102,26 @@ enum GroupScan {
 /// the agent; the scan then tells live members from zombies. A member that
 /// procfs hides (`hidepid`) or a member that left the group is not seen: the
 /// result is diagnostic only and never gates a reader abort.
-fn probe_group(pid: i32) -> GroupProbe {
+///
+/// The scan reads every `/proc/<pid>/stat` and the reap wait repeats it, so it
+/// runs on the blocking pool. A failed scan task reads as `Present`.
+pub(crate) async fn probe_group(pid: i32) -> GroupProbe {
     if pid <= 0 {
         return GroupProbe::Empty;
     }
     let Some(pid_typed) = Pid::from_raw(pid) else {
         return GroupProbe::Empty;
     };
-    classify_group_probe(rustix::process::test_kill_process_group(pid_typed), || {
-        scan_group(pid)
-    })
+    let signal0 = rustix::process::test_kill_process_group(pid_typed);
+    let scan = if signal0.is_ok() {
+        tokio::task::spawn_blocking(move || scan_group(pid))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    classify_group_probe(signal0, || scan)
 }
 
 /// Decide the probe result from the signal-0 result. `scan` runs only after
@@ -189,12 +199,12 @@ fn parse_stat_state_and_pgrp(stat: &str) -> Option<(char, i32)> {
 /// mixed group (agent-owned plus root-owned members) passes the SIGTERM and
 /// SIGKILL steps without EPERM; the probe answering EPERM (`Present`) is what
 /// reveals the root members. The result is diagnostic only.
-async fn wait_group_empty(
-    mut probe: impl FnMut() -> GroupProbe,
+async fn wait_group_empty<F: Future<Output = GroupProbe>>(
+    mut probe: impl FnMut() -> F,
     deadline: tokio::time::Instant,
 ) -> bool {
     loop {
-        let last = probe();
+        let last = probe().await;
         if last == GroupProbe::Empty {
             return true;
         }
@@ -207,11 +217,15 @@ async fn wait_group_empty(
 
 /// Wait until `reap_deadline` for the process group led by `pid` to be empty
 /// (or to hold only zombies), after a group SIGKILL. Warns when members
-/// survive. Used by the interactive deadline arm, which has no injectable
-/// probe; the non-interactive escalation does the same check inline.
+/// survive. Used by the interactive deadline arm; the non-interactive
+/// escalation does the same check inline. Production passes [`probe_group`].
 #[cfg(feature = "interactive")]
-pub(crate) async fn group_empty_by(pid: i32, reap_deadline: tokio::time::Instant) -> bool {
-    let empty = wait_group_empty(|| probe_group(pid), reap_deadline).await;
+pub(crate) async fn group_empty_by<F: Future<Output = GroupProbe>>(
+    pid: i32,
+    mut probe: impl FnMut(i32) -> F,
+    reap_deadline: tokio::time::Instant,
+) -> bool {
+    let empty = wait_group_empty(|| probe(pid), reap_deadline).await;
     if !empty {
         tracing::warn!(pid, "process group members survived SIGKILL");
     }
@@ -287,7 +301,7 @@ impl Drop for GroupKillGuard {
 
 /// Terminate the child's process group with escalation:
 /// SIGTERM → wait up to [`KILL_GRACE`] for the leader → SIGKILL the group
-/// (always) → wait up to [`KILL_REAP_GRACE`] for the leader's reap and for
+/// (always) → wait up to `reap_grace` for the leader's reap and for
 /// the group to be empty.
 ///
 /// The group SIGKILL is sent also when the leader exited within the grace:
@@ -295,29 +309,41 @@ impl Drop for GroupKillGuard {
 /// (ESRCH on an already-empty group is harmless). Group signals go out while
 /// the `Child` handle is alive, before `kill_on_drop` runs.
 ///
-/// Returns `true` when the leader was reaped and the group is empty (or holds
-/// only zombies). The group state is diagnostic only: it feeds the warn log
-/// and the timed-out label, and no reader or kill action depends on it.
-/// Returns `false` at once when the SIGTERM hit EPERM and the leader is still
-/// alive or the group is not empty (it returns `true` when the leader has
-/// exited and the group probe is empty, the macOS zombie-only group). It
-/// returns `false` after the bound when the leader or any member survived (a member is owned by another user — the
-/// sudoers `TIMEOUT=` backstop owns it). The caller surfaces `false` as an
-/// unkillable timeout.
-pub(crate) async fn terminate_group_with_escalation(child: &mut tokio::process::Child) -> bool {
-    escalate_with_probe(child, probe_group, signal_group, KILL_GRACE).await
+/// Returns `true` when the leader was reaped and the group is empty or holds
+/// only zombies. This includes a SIGTERM that hit EPERM when the leader has
+/// exited and the probe finds the group empty (the macOS zombie-only group).
+///
+/// Returns `false` in two cases, and the caller then reports an unkillable
+/// timeout:
+/// - At once, when the SIGTERM hit EPERM and the group still has members.
+/// - After `reap_grace`, when the leader or a member survived the SIGKILL.
+///   Such a member belongs to another user, and the sudoers `TIMEOUT=`
+///   backstop owns it.
+///
+/// The group state is diagnostic only. It feeds the warn log and the
+/// timed-out label, and no reader or kill action depends on it. Production
+/// passes [`probe_group`] and [`KILL_REAP_GRACE`]. Tests inject survivors,
+/// which an unprivileged test cannot create for real, and a short bound.
+pub(crate) async fn terminate_group_with_escalation<F: Future<Output = GroupProbe>>(
+    child: &mut tokio::process::Child,
+    probe: impl FnMut(i32) -> F,
+    reap_grace: Duration,
+) -> bool {
+    escalate_with_probe(child, probe, signal_group, KILL_GRACE, reap_grace).await
 }
 
 /// The escalation with an injectable group probe (tests inject survivors,
 /// which an unprivileged test cannot create for real), an injectable group
 /// signaller (tests inject EPERM, which an unprivileged test cannot create
-/// for real) and an injectable SIGTERM-to-SIGKILL grace (tests shorten it;
-/// production passes [`KILL_GRACE`]).
-async fn escalate_with_probe(
+/// for real), an injectable SIGTERM-to-SIGKILL grace and an injectable reap
+/// bound (tests shorten both; production passes [`KILL_GRACE`] and
+/// [`KILL_REAP_GRACE`]).
+async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
     child: &mut tokio::process::Child,
-    mut probe: impl FnMut(i32) -> GroupProbe,
+    mut probe: impl FnMut(i32) -> F,
     mut signal: impl FnMut(i32, Signal) -> GroupSignal,
     grace: Duration,
+    reap_grace: Duration,
 ) -> bool {
     let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
         // id() is None once the child has been reaped — nothing left to kill.
@@ -329,7 +355,7 @@ async fn escalate_with_probe(
         // exited, then probe once: an empty group is dead, not unkillable.
         // No wait on this path: a real EPERM still returns at once.
         // `OnlyZombies` here reads as not reaped at once (the safe direction).
-        if matches!(child.try_wait(), Ok(Some(_))) && probe(pid) == GroupProbe::Empty {
+        if matches!(child.try_wait(), Ok(Some(_))) && probe(pid).await == GroupProbe::Empty {
             return true;
         }
         tracing::warn!(
@@ -342,7 +368,7 @@ async fn escalate_with_probe(
     // and the child is gone as far as this process can observe.
     let leader_exited = tokio::time::timeout(grace, child.wait()).await.is_ok();
     signal(pid, Signal::KILL);
-    let reap_deadline = tokio::time::Instant::now() + KILL_REAP_GRACE;
+    let reap_deadline = tokio::time::Instant::now() + reap_grace;
     if !leader_exited
         && tokio::time::timeout_at(reap_deadline, child.wait())
             .await
@@ -390,6 +416,13 @@ mod tests {
     use super::*;
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
+
+    /// Adapt a scripted, synchronous probe to the async probe seam.
+    fn sync_probe(
+        mut probe: impl FnMut() -> GroupProbe,
+    ) -> impl FnMut() -> std::future::Ready<GroupProbe> {
+        move || std::future::ready(probe())
+    }
 
     #[test]
     fn deadline_error_distinguishes_reaped_from_unkillable() {
@@ -515,19 +548,19 @@ mod tests {
                 GroupProbe::Present
             }
         };
-        assert!(!wait_group_empty(probe, started + window).await);
+        assert!(!wait_group_empty(sync_probe(probe), started + window).await);
         assert!(started.elapsed() >= window);
 
         // (b) init-less container: zombies on every poll count as killed.
         let started = tokio::time::Instant::now();
-        assert!(wait_group_empty(|| GroupProbe::OnlyZombies, started + window).await);
+        assert!(wait_group_empty(sync_probe(|| GroupProbe::OnlyZombies), started + window).await);
         assert!(started.elapsed() >= window);
 
         // (c) init reaps the zombies: empty before the deadline.
         let started = tokio::time::Instant::now();
         let mut seq = [GroupProbe::OnlyZombies, GroupProbe::Empty].into_iter();
         let probe = || seq.next().unwrap_or(GroupProbe::Empty);
-        assert!(wait_group_empty(probe, started + window).await);
+        assert!(wait_group_empty(sync_probe(probe), started + window).await);
         assert!(started.elapsed() < window);
     }
 
@@ -535,11 +568,17 @@ mod tests {
     async fn wait_group_empty_reports_survivors_until_the_deadline() {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         let mut seq = [GroupProbe::Present, GroupProbe::Present, GroupProbe::Empty].into_iter();
-        assert!(wait_group_empty(|| seq.next().unwrap_or(GroupProbe::Empty), deadline).await);
+        assert!(
+            wait_group_empty(
+                sync_probe(|| seq.next().unwrap_or(GroupProbe::Empty)),
+                deadline
+            )
+            .await
+        );
 
         let started = tokio::time::Instant::now();
         let deadline = started + Duration::from_secs(1);
-        assert!(!wait_group_empty(|| GroupProbe::Present, deadline).await);
+        assert!(!wait_group_empty(sync_probe(|| GroupProbe::Present), deadline).await);
         assert!(
             started.elapsed() >= Duration::from_secs(1),
             "survivors get the full window"
@@ -553,7 +592,7 @@ mod tests {
     async fn escalation_reaps_cooperative_child_via_sigterm() {
         let mut child = group_spawn("sleep 30");
         let started = std::time::Instant::now();
-        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(terminate_group_with_escalation(&mut child, probe_group, KILL_REAP_GRACE).await);
         // SIGTERM path: must return well before the SIGKILL step would.
         assert!(started.elapsed() < KILL_GRACE);
     }
@@ -564,7 +603,7 @@ mod tests {
     async fn escalation_kills_pipeline_members_and_grandchildren() {
         let mut child = group_spawn("sleep 30 | sleep 30 & sleep 30");
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
-        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(terminate_group_with_escalation(&mut child, probe_group, KILL_REAP_GRACE).await);
         assert!(
             wait_real_group_empty(pid).await,
             "process group still has surviving members after escalation"
@@ -581,7 +620,7 @@ mod tests {
             group_spawn_ready("(trap '' TERM; echo ready; exec sleep 30) & sleep 30").await;
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         let started = std::time::Instant::now();
-        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(terminate_group_with_escalation(&mut child, probe_group, KILL_REAP_GRACE).await);
         assert!(
             started.elapsed() < KILL_GRACE,
             "leader exit must not wait the full grace"
@@ -603,9 +642,10 @@ mod tests {
         assert!(
             !escalate_with_probe(
                 &mut leader,
-                |_| GroupProbe::Present,
+                |_| std::future::ready(GroupProbe::Present),
                 signal_group,
-                KILL_GRACE
+                KILL_GRACE,
+                KILL_REAP_GRACE
             )
             .await
         );
@@ -627,7 +667,7 @@ mod tests {
             .process_group(pid)
             .spawn()
             .expect("spawn member into the leader's group");
-        assert!(terminate_group_with_escalation(&mut leader).await);
+        assert!(terminate_group_with_escalation(&mut leader, probe_group, KILL_REAP_GRACE).await);
         member.wait().await.expect("reap member");
     }
 
@@ -654,7 +694,16 @@ mod tests {
         let mut child = group_spawn_ready("trap '' TERM; echo ready; sleep 30").await;
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         let started = std::time::Instant::now();
-        assert!(escalate_with_probe(&mut child, probe_group, signal_group, grace).await);
+        assert!(
+            escalate_with_probe(
+                &mut child,
+                probe_group,
+                signal_group,
+                grace,
+                KILL_REAP_GRACE
+            )
+            .await
+        );
         assert!(started.elapsed() >= grace);
         assert!(
             wait_real_group_empty(pid).await,
@@ -675,7 +724,7 @@ mod tests {
             marker.display()
         );
         let mut child = group_spawn_ready(&script).await;
-        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(terminate_group_with_escalation(&mut child, probe_group, KILL_REAP_GRACE).await);
         assert!(marker.exists(), "TERM handler must run before the SIGKILL");
     }
 
@@ -685,7 +734,7 @@ mod tests {
     async fn already_reaped_child_counts_as_killed() {
         let mut child = group_spawn("true");
         child.wait().await.expect("reap child");
-        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(terminate_group_with_escalation(&mut child, probe_group, KILL_REAP_GRACE).await);
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
@@ -710,7 +759,7 @@ mod tests {
         guard.disarm();
         drop(guard);
         assert_eq!(
-            probe_group(pid),
+            probe_group(pid).await,
             GroupProbe::Present,
             "disarmed guard must not signal"
         );
@@ -749,7 +798,7 @@ mod tests {
         let started = std::time::Instant::now();
         let reaped = escalate_with_probe(
             &mut child,
-            |_| GroupProbe::Present,
+            |_| std::future::ready(GroupProbe::Present),
             |p, sig| {
                 calls.push((p, sig));
                 if sig == Signal::TERM {
@@ -759,6 +808,7 @@ mod tests {
                 }
             },
             KILL_GRACE,
+            KILL_REAP_GRACE,
         )
         .await;
         assert!(!reaped);
@@ -773,26 +823,29 @@ mod tests {
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
-    /// Pins that a leader still alive after the TERM grace and KILL_REAP_GRACE
+    /// Pins that a leader still alive after the TERM grace and the reap bound
     /// gives "not reaped", even when the group probe reports the group empty.
     #[tokio::test]
     async fn escalation_reports_surviving_leader_as_not_reaped() {
         let mut child = group_spawn("sleep 30");
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         let grace = Duration::from_millis(300);
+        let reap_grace = Duration::from_millis(400);
         let started = std::time::Instant::now();
         let reaped = escalate_with_probe(
             &mut child,
-            |_| GroupProbe::Empty,
+            |_| std::future::ready(GroupProbe::Empty),
             |_, _| GroupSignal::Delivered,
             grace,
+            reap_grace,
         )
         .await;
         let elapsed = started.elapsed();
         kill_process_group(pid);
         child.wait().await.expect("reap child");
         assert!(!reaped);
-        assert!(elapsed >= grace + KILL_REAP_GRACE);
+        assert!(elapsed >= grace + reap_grace);
+        assert!(elapsed < KILL_REAP_GRACE, "the injected bound must apply");
     }
 
     /// Real child: signalling a group that is gone maps ESRCH to `Gone`.
@@ -828,7 +881,7 @@ mod tests {
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         wait_until_zombie(pid).await;
         let started = std::time::Instant::now();
-        assert!(terminate_group_with_escalation(&mut child).await);
+        assert!(terminate_group_with_escalation(&mut child, probe_group, KILL_REAP_GRACE).await);
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
@@ -843,9 +896,10 @@ mod tests {
         let started = std::time::Instant::now();
         let reaped = escalate_with_probe(
             &mut child,
-            |_| GroupProbe::Present,
+            |_| std::future::ready(GroupProbe::Present),
             |_, _| GroupSignal::PermissionDenied,
             KILL_GRACE,
+            KILL_REAP_GRACE,
         )
         .await;
         assert!(!reaped);
@@ -869,6 +923,7 @@ mod tests {
             probe_group,
             |_, _| GroupSignal::PermissionDenied,
             KILL_GRACE,
+            KILL_REAP_GRACE,
         )
         .await;
         assert!(reaped);
@@ -888,7 +943,8 @@ mod tests {
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         send_signal(pid, UNNAMED);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let alive = probe_group(pid) == GroupProbe::Present && matches!(child.try_wait(), Ok(None));
+        let alive =
+            probe_group(pid).await == GroupProbe::Present && matches!(child.try_wait(), Ok(None));
         kill_process_group(pid);
         child.wait().await.expect("reap child");
         assert!(alive, "the group must survive an unnamed signal number");
@@ -903,7 +959,7 @@ mod tests {
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         child.wait().await.expect("reap child");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        assert!(group_empty_by(pid, deadline).await);
+        assert!(group_empty_by(pid, probe_group, deadline).await);
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
@@ -916,7 +972,7 @@ mod tests {
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         let started = std::time::Instant::now();
         let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
-        let empty = group_empty_by(pid, deadline).await;
+        let empty = group_empty_by(pid, probe_group, deadline).await;
         let elapsed = started.elapsed();
         kill_process_group(pid);
         child.wait().await.expect("reap child");

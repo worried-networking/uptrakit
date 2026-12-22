@@ -961,7 +961,7 @@ impl uptrakit_plugin_infrastructure_core::UpdateExecutor for GitHubPlugin {
         let install_result = executor.execute(&install_spec, output_tx).await;
 
         // Best-effort cleanup of the remote temp file regardless of install outcome.
-        let rm_spec = CommandSpec::exec("rm", ["-f".to_string(), remote_temp]);
+        let rm_spec = temp_cleanup_spec(remote_temp);
         if let Err(e) = executor.execute_quiet(&rm_spec).await {
             tracing::warn!(error = %e, "failed to remove remote temp file (best-effort)");
         }
@@ -977,6 +977,16 @@ impl uptrakit_plugin_infrastructure_core::UpdateExecutor for GitHubPlugin {
 
         Ok(ExecuteUpdateResult::new(summary, false))
     }
+}
+
+/// Bound for the temp file cleanup. The explicit value also lets the cleanup
+/// run when the update budget is spent: the budget decorator refuses only
+/// commands that rely on the remaining budget.
+const TEMP_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The command that removes the uploaded temp file.
+fn temp_cleanup_spec(remote_temp: String) -> CommandSpec {
+    CommandSpec::exec("rm", ["-f".to_string(), remote_temp]).with_timeout(TEMP_CLEANUP_TIMEOUT)
 }
 
 /// Format an optional byte size for display.
@@ -1572,6 +1582,15 @@ mod tests {
             content_type: None,
             sha256_digest: None,
         }
+    }
+
+    #[test]
+    fn temp_cleanup_carries_its_own_timeout() {
+        let spec = temp_cleanup_spec("/tmp/.uptrakit-abc".to_string());
+        assert_eq!(spec.timeout, Some(TEMP_CLEANUP_TIMEOUT));
+        let (program, args) = spec.resolve().expect("resolves");
+        assert_eq!(program, "rm");
+        assert_eq!(args, ["-f", "/tmp/.uptrakit-abc"]);
     }
 
     #[tokio::test]

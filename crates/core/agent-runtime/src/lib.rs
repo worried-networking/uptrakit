@@ -1116,7 +1116,7 @@ mod tests {
     fn non_root_resolver(command_v_stdout: &str) -> FakeResolver {
         FakeResolver::new(vec![
             ("id -u", remote_ok("1000\n")),
-            ("sudo -V", remote_ok("Sudo version 1.9.13p3\n")),
+            ("env LC_ALL=C sudo -V", remote_ok("Sudo version 1.9.13p3\n")),
             ("command -v", remote_ok(command_v_stdout)),
         ])
     }
@@ -1209,7 +1209,7 @@ mod tests {
     async fn drift_check_is_false_when_verification_errors() {
         let resolver = FakeResolver::new(vec![
             ("id -u", remote_ok("1000\n")),
-            ("sudo -V", remote_ok("Sudo version 1.9.13p3\n")),
+            ("env LC_ALL=C sudo -V", remote_ok("Sudo version 1.9.13p3\n")),
             ("command -v", Reply::FailToExecute),
         ]);
         let executor = FakeSudoList::answering("", 0);

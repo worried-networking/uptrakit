@@ -76,7 +76,16 @@ pub async fn run_command_interactive(
     };
 
     let completion = tokio::spawn(async move {
-        drive_interactive_session(master_fd, child, child_pid, channels, timeout).await
+        drive_interactive_session(
+            master_fd,
+            child,
+            child_pid,
+            channels,
+            timeout,
+            crate::signals::probe_group,
+            KILL_REAP_GRACE,
+        )
+        .await
     });
 
     Ok(InteractiveHandle {
@@ -172,13 +181,17 @@ fn spawn_child_with_pty(
 /// Drive the interactive session.
 ///
 /// Reads output from PTY master via a blocking-thread reader, forwards stdin
-/// from the channel, handles signals, and detects attention timeouts.
-async fn drive_interactive_session(
+/// from the channel, handles signals, and detects attention timeouts. The
+/// group probe and the reap bound of the deadline kill are injected, so a
+/// test can model a group member that survives the kill.
+async fn drive_interactive_session<F: Future<Output = crate::signals::GroupProbe>>(
     master_fd: OwnedFd,
     mut child: tokio::process::Child,
     child_pid: i32,
     channels: SessionChannels,
     timeout: Option<std::time::Duration>,
+    mut probe: impl FnMut(i32) -> F,
+    reap_grace: std::time::Duration,
 ) -> crate::Result<CommandOutput> {
     let SessionChannels {
         mut stdin_rx,
@@ -273,9 +286,9 @@ async fn drive_interactive_session(
                 // unprivileged agent cannot signal), the blocking PTY reader thread
                 // stays parked until the survivor drops the PTY slave — a bounded
                 // one-thread leak per abandoned session.
-                let reap_deadline = tokio::time::Instant::now() + KILL_REAP_GRACE;
-                let reaped = reap_child_bounded(child.wait(), child_pid, KILL_REAP_GRACE).await
-                    && crate::signals::group_empty_by(child_pid, reap_deadline).await;
+                let reap_deadline = tokio::time::Instant::now() + reap_grace;
+                let reaped = reap_child_bounded(child.wait(), child_pid, reap_grace).await
+                    && crate::signals::group_empty_by(child_pid, &mut probe, reap_deadline).await;
                 bail!(crate::signals::deadline_error(reaped));
             }
 
@@ -512,6 +525,48 @@ mod tests {
 
         output_rx.close();
         while output_rx.recv().await.is_some() {}
+    }
+
+    /// Real PTY + real process + real time: documented kill-path exception
+    /// (testing.md). A group member that survives the deadline kill surfaces
+    /// `TimedOutUnkillable`, although the leader itself was reaped.
+    #[tokio::test]
+    async fn interactive_deadline_with_a_surviving_member_reports_unkillable() {
+        let (master_fd, slave_fd) = match allocate_pty() {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!(error = %e, "skipping: PTY unavailable");
+                return;
+            }
+        };
+        let args = ["-c".to_string(), "sleep 300".to_string()];
+        let child = spawn_child_with_pty("sh", &args, None, &[], slave_fd).expect("spawn child");
+        let child_pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let (_stdin_tx, stdin_rx) = mpsc::channel(1);
+        let (_signal_tx, signal_rx) = mpsc::channel(1);
+        let (attention_tx, _attention_rx) = mpsc::channel(1);
+        let (output_tx, _output_rx) = mpsc::channel(100);
+        let channels = SessionChannels {
+            stdin_rx,
+            signal_rx,
+            attention_tx,
+            output_tx,
+        };
+        let err = drive_interactive_session(
+            master_fd,
+            child,
+            child_pid,
+            channels,
+            Some(std::time::Duration::from_millis(200)),
+            |_| std::future::ready(crate::signals::GroupProbe::Present),
+            std::time::Duration::from_secs(1),
+        )
+        .await
+        .expect_err("the deadline must fire");
+        assert!(
+            matches!(err.current_context(), CommandError::TimedOutUnkillable),
+            "got {err:?}"
+        );
     }
 
     /// The post-kill reap is bounded — a wait that never resolves is abandoned

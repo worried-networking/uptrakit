@@ -827,9 +827,13 @@ impl SshSession {
                             state.exit_code = Some(exit_status);
                             if state.eof_received { break; }
                         }
+                        Some(ChannelMsg::ExitSignal { signal_name, .. }) => {
+                            state.exit_signal = Some(format!("{signal_name:?}"));
+                            if state.eof_received { break; }
+                        }
                         Some(ChannelMsg::Eof | ChannelMsg::Close) => {
                             state.eof_received = true;
-                            if state.exit_code.is_some() { break; }
+                            if state.remote_ended() { break; }
                         }
                         Some(_) => {}
                         None => break,
@@ -883,10 +887,19 @@ impl SshSession {
         // (e.g. "Done." without a trailing newline) is visible in the UI.
         state.flush_pending_output(output_tx, "final ");
 
+        // A signal death carries no exit status, so it must be reported before
+        // the missing-status default below can turn it into a success.
+        if let Some(signal) = signal_without_status(state.exit_code, state.exit_signal.as_deref()) {
+            tracing::warn!(signal, "remote interactive process terminated by signal");
+            bail!(CommandError::KilledBySignal(
+                crate::ssh_executor::ssh_signal_number(signal)
+            ));
+        }
+
         // When the remote side closed the channel cleanly (Eof/Close) without
-        // sending an ExitStatus — which happens on some PTY sessions over OpenSSH
-        // (e.g. Proxmox VE) due to a race between Eof and ExitStatus — treat
-        // the exit code as 0 (success) rather than u32::MAX → -1 (failure).
+        // sending an ExitStatus or an ExitSignal — which happens on some PTY
+        // sessions over OpenSSH (e.g. Proxmox VE) due to a race between Eof and
+        // ExitStatus — treat the exit code as 0 (success) rather than u32::MAX → -1 (failure).
         let code = state
             .exit_code
             .unwrap_or(if state.eof_received { 0 } else { u32::MAX });
@@ -1016,7 +1029,13 @@ async fn interactive_deadline(timeout: Option<Duration>) {
 #[cfg(feature = "interactive")]
 const INTERACTIVE_SIGINT_GRACE: Duration = Duration::from_secs(5);
 
-/// The three channel operations the deadline termination ladder needs.
+/// Bound for each of the last two ladder steps, the KILL request and the
+/// channel close. Both only queue a message on the SSH session, so they stall
+/// only when the connection itself is stuck.
+#[cfg(feature = "interactive")]
+const INTERACTIVE_CLOSE_GRACE: Duration = Duration::from_secs(1);
+
+/// The four channel operations the deadline termination ladder needs.
 ///
 /// Exists so [`terminate_on_deadline`] can be exercised with a scripted fake
 /// instead of a live SSH server; production uses the
@@ -1030,6 +1049,8 @@ trait DeadlineChannel: Send {
     async fn next_msg(&mut self) -> Option<ChannelMsg>;
     /// Send an SSH "signal" channel request.
     async fn send_signal(&mut self, sig: russh::Sig) -> std::result::Result<(), russh::Error>;
+    /// Close the channel, which makes sshd hang up the remote PTY.
+    async fn close_channel(&mut self) -> std::result::Result<(), russh::Error>;
 }
 
 #[cfg(feature = "interactive")]
@@ -1045,6 +1066,10 @@ impl DeadlineChannel for russh::Channel<russh::client::Msg> {
 
     async fn send_signal(&mut self, sig: russh::Sig) -> std::result::Result<(), russh::Error> {
         self.signal(sig).await
+    }
+
+    async fn close_channel(&mut self) -> std::result::Result<(), russh::Error> {
+        self.close().await
     }
 }
 
@@ -1067,10 +1092,11 @@ async fn terminate_on_deadline<C: DeadlineChannel>(
     // foreground group), a bounded drain that keeps forwarding output, then
     // the SSH "signal" message. sshd sends that signal as the login user, so
     // it can end an unprivileged session but not the root processes of a sudo
-    // session, and servers without "signal" support ignore it. Returning drops
-    // the channel, which closes it: sshd hangs up the PTY, and the kernel sends
-    // SIGHUP to the session without a permission check. That is the step that
-    // also reaches privileged sessions.
+    // session, and servers without "signal" support ignore it. The channel
+    // close comes last: sshd hangs up the PTY, and the kernel sends SIGHUP to
+    // the session without a permission check. That is the step that also
+    // reaches privileged sessions. The close must be explicit, because dropping
+    // a `russh::Channel` sends nothing to the server.
     let drained = tokio::time::timeout(grace, async {
         // Inside the bound: a write blocked on remote window space must not
         // keep the deadline from reporting.
@@ -1095,10 +1121,24 @@ async fn terminate_on_deadline<C: DeadlineChannel>(
     })
     .await
     .is_ok();
-    if !drained && let Err(err) = channel.send_signal(russh::Sig::KILL).await {
-        // Best effort: the server may not support the request, and the
-        // channel may already be gone.
-        tracing::debug!(error = %err, "SSH kill signal not delivered");
+    // Best effort: the server may not support the request, and the channel may
+    // already be gone.
+    if !drained {
+        match tokio::time::timeout(
+            INTERACTIVE_CLOSE_GRACE,
+            channel.send_signal(russh::Sig::KILL),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => tracing::debug!(error = %err, "SSH kill signal not delivered"),
+            Err(_) => tracing::debug!("SSH kill signal stalled; not delivered"),
+        }
+    }
+    match tokio::time::timeout(INTERACTIVE_CLOSE_GRACE, channel.close_channel()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::debug!(error = %err, "SSH channel close not delivered"),
+        Err(_) => tracing::warn!("SSH channel close stalled; the remote session may keep running"),
     }
     state.flush_pending_output(output_tx, "final ");
     // The deadline is the cause, also when the remote exited during the drain
@@ -1116,6 +1156,8 @@ struct InteractiveSessionState {
     accumulated_output: String,
     truncated: bool,
     exit_code: Option<u32>,
+    /// Debug text of the `russh::Sig` from an SSH `exit-signal` message.
+    exit_signal: Option<String>,
     eof_received: bool,
     last_output_time: tokio::time::Instant,
     attention_sent: bool,
@@ -1139,12 +1181,18 @@ impl InteractiveSessionState {
             accumulated_output: String::new(),
             truncated: false,
             exit_code: None,
+            exit_signal: None,
             eof_received: false,
             last_output_time: tokio::time::Instant::now(),
             attention_sent: false,
             pending_stdout: String::new(),
             pending_stderr: String::new(),
         }
+    }
+
+    /// `true` once the remote reported how the command ended.
+    fn remote_ended(&self) -> bool {
+        self.exit_code.is_some() || self.exit_signal.is_some()
     }
 
     /// Handle incoming channel data (stdout or stderr).
@@ -2326,6 +2374,8 @@ mod interactive_timeout_tests {
         fail_write: bool,
         fail_signal: bool,
         block_write: bool,
+        block_signal: bool,
+        closes: usize,
     }
 
     impl FakeChannel {
@@ -2337,6 +2387,8 @@ mod interactive_timeout_tests {
                 fail_write: false,
                 fail_signal: false,
                 block_write: false,
+                block_signal: false,
+                closes: 0,
             }
         }
     }
@@ -2366,11 +2418,19 @@ mod interactive_timeout_tests {
 
         async fn send_signal(&mut self, sig: russh::Sig) -> std::result::Result<(), russh::Error> {
             self.signals.push(sig);
+            if self.block_signal {
+                return std::future::pending().await;
+            }
             if self.fail_signal {
                 Err(russh::Error::Inconsistent)
             } else {
                 Ok(())
             }
+        }
+
+        async fn close_channel(&mut self) -> std::result::Result<(), russh::Error> {
+            self.closes += 1;
+            Ok(())
         }
     }
 
@@ -2408,7 +2468,24 @@ mod interactive_timeout_tests {
             err.current_context(),
             uptrakit_command::CommandError::TimedOut
         ));
+        assert_eq!(channel.closes, 1, "every ladder run closes the channel");
         rx
+    }
+
+    /// A stalled KILL request must not keep the ladder from closing the
+    /// channel, the only step that reaches a privileged session.
+    #[tokio::test(start_paused = true)]
+    async fn ladder_closes_the_channel_when_the_kill_request_stalls() {
+        let mut channel = FakeChannel::new(Vec::new());
+        channel.block_signal = true;
+        let started = tokio::time::Instant::now();
+        run_ladder(&mut channel).await;
+
+        assert_eq!(channel.signals.len(), 1);
+        assert_eq!(
+            started.elapsed(),
+            INTERACTIVE_SIGINT_GRACE + INTERACTIVE_CLOSE_GRACE
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -2512,15 +2589,50 @@ mod interactive_timeout_tests {
         Data(Vec<u8>),
         /// An SSH "signal" channel request.
         Signal(russh::Sig),
+        /// The client closed a session channel.
+        Closed,
+        /// A command run by the [`RemoteBehavior::GnuTimeout`] remote.
+        Exec(String),
+    }
+
+    /// How the remote command behaves.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RemoteBehavior {
+        /// Runs forever and ignores the interrupt.
+        Hang,
+        /// Answers `\x03` the way a SIGINT-honouring remote does: one line of
+        /// output, then exit status 130.
+        ExitOnInterrupt,
+        /// Ends by SIGKILL: `exit-signal`, EOF and close, no exit status.
+        KilledBySignal,
+        /// As `KilledBySignal`, with the EOF before the `exit-signal`.
+        KilledBySignalAfterEof,
+        /// Runs each command to completion on a host with GNU `timeout`.
+        GnuTimeout,
+    }
+
+    /// Path the [`RemoteBehavior::GnuTimeout`] remote reports for `timeout`.
+    const REMOTE_TIMEOUT_PATH: &str = "/opt/gnu/bin/timeout";
+
+    /// Output and exit status of one command on the `GnuTimeout` remote.
+    fn gnu_timeout_reply(command: &str) -> (String, u32) {
+        if command == "command -v timeout" {
+            (format!("{REMOTE_TIMEOUT_PATH}\n"), 0)
+        } else if command.ends_with("sleep 5") {
+            (String::new(), 124)
+        } else if command.is_empty() {
+            (String::new(), 127)
+        } else {
+            (String::new(), 0)
+        }
     }
 
     /// Minimal russh server: accepts any password, session channel and exec
-    /// request, and records PTY input and signal requests. With
-    /// `exit_on_interrupt` it answers `\x03` the way a SIGINT-honouring remote
-    /// does: one line of output, then exit status 130.
+    /// request, and records PTY input, signal requests and channel closes. The
+    /// remote command follows `behavior`.
     struct RecordingServer {
         events: mpsc::UnboundedSender<ServerEvent>,
-        exit_on_interrupt: bool,
+        behavior: RemoteBehavior,
     }
 
     /// Output the remote writes after it receives the interrupt.
@@ -2556,10 +2668,35 @@ mod interactive_timeout_tests {
         async fn exec_request(
             &mut self,
             channel: russh::ChannelId,
-            _data: &[u8],
+            data: &[u8],
             session: &mut russh::server::Session,
         ) -> std::result::Result<(), Self::Error> {
-            session.channel_success(channel)
+            session.channel_success(channel)?;
+            let killed = |session: &mut russh::server::Session| {
+                session.exit_signal_request(channel, russh::Sig::KILL, false, "", "")
+            };
+            match self.behavior {
+                RemoteBehavior::Hang | RemoteBehavior::ExitOnInterrupt => Ok(()),
+                RemoteBehavior::KilledBySignal => {
+                    killed(session)?;
+                    session.eof(channel)?;
+                    session.close(channel)
+                }
+                RemoteBehavior::KilledBySignalAfterEof => {
+                    session.eof(channel)?;
+                    killed(session)?;
+                    session.close(channel)
+                }
+                RemoteBehavior::GnuTimeout => {
+                    let command = String::from_utf8_lossy(data).into_owned();
+                    let (output, status) = gnu_timeout_reply(&command);
+                    record(&self.events, ServerEvent::Exec(command))?;
+                    session.data(channel, output.into_bytes())?;
+                    session.exit_status_request(channel, status)?;
+                    session.eof(channel)?;
+                    session.close(channel)
+                }
+            }
         }
 
         async fn data(
@@ -2569,7 +2706,7 @@ mod interactive_timeout_tests {
             session: &mut russh::server::Session,
         ) -> std::result::Result<(), Self::Error> {
             record(&self.events, ServerEvent::Data(data.to_vec()))?;
-            if self.exit_on_interrupt && data == [0x03u8] {
+            if self.behavior == RemoteBehavior::ExitOnInterrupt && data == [0x03u8] {
                 tokio::time::sleep(INTERRUPT_REPLY_DELAY).await;
                 session.data(channel, INTERRUPT_REPLY.as_bytes().to_vec())?;
                 session.exit_status_request(channel, 130)?;
@@ -2584,6 +2721,14 @@ mod interactive_timeout_tests {
             _session: &mut russh::server::Session,
         ) -> std::result::Result<(), Self::Error> {
             record(&self.events, ServerEvent::Signal(signal))
+        }
+
+        async fn channel_close(
+            &mut self,
+            _channel: russh::ChannelId,
+            _session: &mut russh::server::Session,
+        ) -> std::result::Result<(), Self::Error> {
+            record(&self.events, ServerEvent::Closed)
         }
     }
 
@@ -2605,7 +2750,7 @@ mod interactive_timeout_tests {
     /// Start a one-connection russh server on loopback and connect an
     /// authenticated client to it.
     async fn connect_loopback(
-        exit_on_interrupt: bool,
+        behavior: RemoteBehavior,
     ) -> SetupResult<(
         Handle<BootstrapHandler>,
         mpsc::UnboundedReceiver<ServerEvent>,
@@ -2627,7 +2772,7 @@ mod interactive_timeout_tests {
                 let (socket, _) = listener.accept().await?;
                 let handler = RecordingServer {
                     events: events_tx,
-                    exit_on_interrupt,
+                    behavior,
                 };
                 russh::server::run_stream(server_config, socket, handler)
                     .await?
@@ -2699,8 +2844,10 @@ mod interactive_timeout_tests {
     // fire before the server's reply. The remote here never exits, so the only
     // real wait is the short grace passed in.
     #[tokio::test]
-    async fn real_channel_ladder_writes_interrupt_then_sends_kill() {
-        let (handle, mut events) = connect_loopback(false).await.expect("loopback SSH session");
+    async fn real_channel_ladder_interrupts_then_kills_then_closes() {
+        let (handle, mut events) = connect_loopback(RemoteBehavior::Hang)
+            .await
+            .expect("loopback SSH session");
         let mut channel = open_interactive_channel(&handle)
             .await
             .expect("interactive channel");
@@ -2714,14 +2861,18 @@ mod interactive_timeout_tests {
         let seen = server_events(&handle, &mut events)
             .await
             .expect("server event barrier");
-        assert_eq!(seen.len(), 2, "interrupt byte then KILL request: {seen:?}");
+        assert_eq!(seen.len(), 3, "interrupt, KILL request, close: {seen:?}");
         assert!(
             matches!(&seen[0], ServerEvent::Data(bytes) if bytes.as_slice() == [0x03u8]),
             "the PTY must receive the SIGINT control character first: {seen:?}"
         );
         assert!(
             matches!(&seen[1], ServerEvent::Signal(russh::Sig::KILL)),
-            "an unfinished drain must end with a KILL signal request: {seen:?}"
+            "an unfinished drain must send a KILL signal request: {seen:?}"
+        );
+        assert!(
+            matches!(&seen[2], ServerEvent::Closed),
+            "the ladder must close the channel, so sshd hangs up the PTY: {seen:?}"
         );
     }
 
@@ -2731,7 +2882,9 @@ mod interactive_timeout_tests {
     // waits: the 100 ms budget plus the remote's `INTERRUPT_REPLY_DELAY`.
     #[tokio::test]
     async fn real_channel_deadline_drains_interrupt_reply_without_kill() {
-        let (handle, mut events) = connect_loopback(true).await.expect("loopback SSH session");
+        let (handle, mut events) = connect_loopback(RemoteBehavior::ExitOnInterrupt)
+            .await
+            .expect("loopback SSH session");
         let mut channel = open_interactive_channel(&handle)
             .await
             .expect("interactive channel");
@@ -2766,10 +2919,108 @@ mod interactive_timeout_tests {
         let seen = server_events(&handle, &mut events)
             .await
             .expect("server event barrier");
-        assert_eq!(seen.len(), 1, "only the interrupt byte, no KILL: {seen:?}");
+        assert_eq!(
+            seen.len(),
+            2,
+            "interrupt byte then close, no KILL: {seen:?}"
+        );
         assert!(
             matches!(&seen[0], ServerEvent::Data(bytes) if bytes.as_slice() == [0x03u8]),
             "the PTY must receive the SIGINT control character: {seen:?}"
         );
+        assert!(
+            matches!(&seen[1], ServerEvent::Closed),
+            "the ladder must close the channel after a finished drain: {seen:?}"
+        );
+    }
+
+    /// Run the interactive loop, without a deadline, against a remote with the
+    /// given behavior and return what it reports.
+    async fn interactive_loop_result(
+        behavior: RemoteBehavior,
+    ) -> SetupResult<uptrakit_command::Result<uptrakit_command::CommandOutput>> {
+        let (handle, _events) = connect_loopback(behavior).await?;
+        let mut channel = open_interactive_channel(&handle).await?;
+        let (_stdin_tx, mut stdin_rx) = mpsc::channel::<Vec<u8>>(1);
+        let (_signal_tx, mut signal_rx) = mpsc::channel::<i32>(1);
+        let (attention_tx, _attention_rx) = mpsc::channel::<()>(1);
+        let (output_tx, _output_rx) = mpsc::channel(16);
+        Ok(SshSession::drive_interactive_ssh_session(
+            &mut channel,
+            &mut stdin_rx,
+            &mut signal_rx,
+            &attention_tx,
+            &output_tx,
+            None,
+        )
+        .await)
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md. No real wait.
+    #[tokio::test]
+    async fn real_channel_signal_death_is_not_a_success() {
+        for behavior in [
+            RemoteBehavior::KilledBySignal,
+            RemoteBehavior::KilledBySignalAfterEof,
+        ] {
+            let result = interactive_loop_result(behavior)
+                .await
+                .expect("loopback SSH session");
+            let Err(err) = result else {
+                panic!("a signal-killed remote must not report success");
+            };
+            assert!(
+                matches!(
+                    err.current_context(),
+                    uptrakit_command::CommandError::KilledBySignal(9)
+                ),
+                "got {err:?}"
+            );
+        }
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md. No real wait.
+    #[tokio::test]
+    async fn real_session_probes_timeout_once_and_wraps_every_command() {
+        let (handle, mut events) = connect_loopback(RemoteBehavior::GnuTimeout)
+            .await
+            .expect("loopback SSH session");
+        let session = SshSession {
+            handle,
+            hostname: "loopback".to_string(),
+            server_software: None,
+            timeout_probe: TimeoutProbeCache::default(),
+        };
+        let spec = uptrakit_command::CommandSpec::exec("ls", Vec::<String>::new());
+        for _ in 0..2 {
+            crate::ssh_executor::run_remote_on(&session, &spec, None, false)
+                .await
+                .expect("remote command");
+        }
+
+        let mut commands = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let ServerEvent::Exec(command) = event {
+                commands.push(command);
+            }
+        }
+        let probes = commands
+            .iter()
+            .filter(|command| *command == "command -v timeout")
+            .count();
+        assert_eq!(probes, 1, "one probe per session: {commands:?}");
+        assert_eq!(
+            commands.len(),
+            5,
+            "three probe steps, two runs: {commands:?}"
+        );
+        for command in &commands[3..] {
+            assert!(
+                command.contains(REMOTE_TIMEOUT_PATH) && command.contains("ls"),
+                "each command must carry the wrapper: {command}"
+            );
+        }
     }
 }

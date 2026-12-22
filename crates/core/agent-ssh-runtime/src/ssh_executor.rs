@@ -150,7 +150,7 @@ impl RemoteExec for SshSession {
 }
 
 /// Body of [`PosixSshCommandExecutor::run_remote`], generic over the session.
-async fn run_remote_on<S: RemoteExec>(
+pub(crate) async fn run_remote_on<S: RemoteExec>(
     session: &S,
     spec: &CommandSpec,
     output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
@@ -365,7 +365,7 @@ fn outcome_into_result(
 /// Map an SSH `exit-signal` name (RFC 4254 §6.10, no "SIG" prefix; here the
 /// Debug text of `russh::Sig`) to the local signal number. `0` means "signal
 /// unknown": names with no common mapping, and `Custom("…")` values.
-fn ssh_signal_number(name: &str) -> i32 {
+pub(crate) fn ssh_signal_number(name: &str) -> i32 {
     match name {
         "HUP" => 1,
         "INT" => 2,

@@ -80,10 +80,11 @@ impl RemoteExecutor for LocalRemoteExecutor {
     }
 }
 
-/// Run `command` under `sh -c` with a deadline. On expiry the output future
-/// is dropped, `kill_on_drop` SIGKILLs the child, and the call fails with
-/// `CommandError::TimedOut`. `kill_on_drop` also covers a caller that drops
-/// the call (for example the connect-time drift-check budget).
+/// Run `command` under `sh -c` with a deadline. The child leads its own
+/// process group. On expiry the armed `GroupKillGuard` SIGKILLs that group,
+/// and the call fails with `CommandError::TimedOut`. The guard also covers a
+/// caller that drops the call (for example the connect-time drift-check
+/// budget).
 async fn exec_local(
     command: &str,
     deadline: std::time::Duration,
@@ -98,17 +99,31 @@ async fn exec_with_shell(
     command: &str,
     deadline: std::time::Duration,
 ) -> crate::Result<RemoteCommandResult> {
-    let run = tokio::process::Command::new(shell)
+    let child = tokio::process::Command::new(shell)
         .arg("-c")
         .arg(command)
         // Provisioning runs unattended (PVEHS `/usr/bin/update` calls it);
         // an inherited stdin would let a prompting child block forever.
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .env("PATH", fhs_first_path())
         .kill_on_drop(true)
-        .output();
-    let output = match tokio::time::timeout(deadline, run).await {
-        Ok(result) => result.map_err(|e| report!(CommandError::CommandSpawn(e)))?,
+        .process_group(0)
+        .spawn()
+        .map_err(|e| report!(CommandError::CommandSpawn(e)))?;
+    let mut group_guard = crate::signals::GroupKillGuard::new(
+        child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(0),
+        true,
+    );
+    let output = match tokio::time::timeout(deadline, child.wait_with_output()).await {
+        Ok(result) => {
+            group_guard.disarm();
+            result.map_err(|e| report!(CommandError::CommandSpawn(e)))?
+        }
         Err(_elapsed) => bail!(CommandError::TimedOut),
     };
     Ok(RemoteCommandResult {
@@ -125,6 +140,31 @@ async fn exec_with_shell(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// The deadline kills the whole group: a background member of the shell
+    /// does not outlive the call.
+    #[tokio::test]
+    async fn local_exec_deadline_kills_a_background_member() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let started = dir.path().join("started");
+        let finished = dir.path().join("finished");
+        let script = format!(
+            "(touch '{}'; sleep 2; touch '{}') & sleep 30",
+            started.display(),
+            finished.display()
+        );
+        let err = exec_local(&script, std::time::Duration::from_millis(1000))
+            .await
+            .expect_err("deadline must fire");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        assert!(started.exists(), "the member must run before the deadline");
+        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        assert!(
+            !finished.exists(),
+            "a background member survived the deadline"
+        );
+    }
 
     /// Real child + real time: documented kill-path exception (testing.md).
     #[tokio::test]
