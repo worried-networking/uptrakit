@@ -874,12 +874,20 @@ Every `CommandSpec` executes under a deadline; which one depends on the kind of 
 A plugin-set timeout on an update-path `CommandSpec` still applies as the effective deadline: budget-forwarding only fills in a timeout when the
 spec doesn't already carry one.
 
-When any of these deadlines fires, the executor kills the command's whole
-process group. A non-interactive command gets SIGTERM, then SIGKILL after
-`KILL_GRACE`. An interactive PTY command gets SIGKILL at once, then a reap and
-group-empty check. The executor reports `TimedOut`, or the non-retryable
-`TimedOutUnkillable` when a process survives. See [Kill
-escalation](command-executor.md#kill-escalation) and [Deadline
+When any of these deadlines fires for a local command, the executor kills the
+command's whole process group. A non-interactive command gets SIGTERM, then
+SIGKILL after `KILL_GRACE`. An interactive PTY command gets SIGKILL at once,
+then a reap and group-empty check. See [Kill
+escalation](command-executor.md#kill-escalation).
+
+On an SSH host there is no process group that the agent can signal. The [remote
+deadline wrapper](command-executor.md#remote-deadline-wrapper) ends an
+unprivileged command there. Without the wrapper the command can keep running on
+the host. An interactive SSH command gets an interrupt, then a channel close.
+
+The executor reports `TimedOut`, or the non-retryable `TimedOutUnkillable` when
+a process can still run. An interactive SSH command always reports `TimedOut`,
+because the agent cannot tell the two cases apart there. See [Deadline
 outcomes](command-executor.md#deadline-outcomes).
 
 **Interaction with config tests:** interactive config-test runs (the "Test Configuration" UI flow) are capped at `CONFIG_TEST_OP_TIMEOUT` (25s)

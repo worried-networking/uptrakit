@@ -247,8 +247,10 @@ and missing `TIMEOUT=` limits) and records the `sudoers_drift` host feature (see
 runtime](https://github.com/worried-networking/uptrakit/blob/main/docs/development/host-runtime.md)).
 Nothing is rewritten. Resync stays operator-driven, because the agent has no
 root to write sudoers. The check is skipped when the agent runs as root or when
-`sudo -n -l` fails. A check that exceeds its budget records nothing. The
-`TIMEOUT=` comparison applies only when the host's sudo supports `TIMEOUT=`.
+`sudo -n -l` fails. A host without sudo, or without passwordless sudo, is a
+normal case, so the agent logs no warning for it. A check that exceeds its
+budget records nothing. The `TIMEOUT=` comparison applies only when the host's
+sudo supports `TIMEOUT=`.
 
 Drift means "differs from what `bootstrap-host` would write". A hand-written
 sudoers that puts several commands on one line, or that uses another path to the

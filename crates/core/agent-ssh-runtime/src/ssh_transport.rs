@@ -2375,6 +2375,7 @@ mod interactive_timeout_tests {
         fail_signal: bool,
         block_write: bool,
         block_signal: bool,
+        block_close: bool,
         closes: usize,
     }
 
@@ -2388,6 +2389,7 @@ mod interactive_timeout_tests {
                 fail_signal: false,
                 block_write: false,
                 block_signal: false,
+                block_close: false,
                 closes: 0,
             }
         }
@@ -2430,6 +2432,9 @@ mod interactive_timeout_tests {
 
         async fn close_channel(&mut self) -> std::result::Result<(), russh::Error> {
             self.closes += 1;
+            if self.block_close {
+                return std::future::pending().await;
+            }
             Ok(())
         }
     }
@@ -2486,6 +2491,18 @@ mod interactive_timeout_tests {
             started.elapsed(),
             INTERACTIVE_SIGINT_GRACE + INTERACTIVE_CLOSE_GRACE
         );
+    }
+
+    /// A server that never takes the close must not keep the deadline from
+    /// reporting.
+    #[tokio::test(start_paused = true)]
+    async fn ladder_reports_timeout_when_the_channel_close_stalls() {
+        let mut channel = FakeChannel::new(vec![now(exit(130))]);
+        channel.block_close = true;
+        let started = tokio::time::Instant::now();
+        run_ladder(&mut channel).await;
+
+        assert_eq!(started.elapsed(), INTERACTIVE_CLOSE_GRACE);
     }
 
     #[tokio::test(start_paused = true)]

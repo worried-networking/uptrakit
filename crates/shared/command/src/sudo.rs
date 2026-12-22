@@ -492,6 +492,8 @@ mod tests {
         exec.execute(&spec, &tx).await.expect("probe succeeds");
         let specs = probe.executed_specs();
         assert_eq!(specs.len(), 1);
+        // The sudo layer must not write a default timeout into the spec.
+        assert_eq!(specs[0].timeout, None);
         match &specs[0].mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");
@@ -509,6 +511,8 @@ mod tests {
         exec.execute_quiet(&spec).await.expect("probe succeeds");
         let specs = probe.executed_specs();
         assert_eq!(specs.len(), 1);
+        // The sudo layer must not write a default timeout into the spec.
+        assert_eq!(specs[0].timeout, None);
         match &specs[0].mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");
@@ -529,6 +533,8 @@ mod tests {
         assert!(exec.execute_interactive(&spec, &tx).await.is_err());
         let specs = probe.interactive_specs();
         assert_eq!(specs.len(), 1);
+        // The sudo layer must not write a default timeout into the spec.
+        assert_eq!(specs[0].timeout, None);
         match &specs[0].mode {
             CommandMode::Exec { program, args } => {
                 assert_eq!(program, "sudo");

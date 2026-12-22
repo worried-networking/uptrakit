@@ -1206,7 +1206,11 @@ async fn deploy_authorized_keys(
 /// For each entry in `plugin_sudo_cmds`: helper scripts are SCP'd and their
 /// install path is used directly; regular commands are resolved via
 /// `command -v` and appended with optional argument suffix.
-async fn resolve_plugin_sudo_commands(
+///
+/// The host bootstrap, the Proxmox guest bootstrap and the sync all resolve
+/// through this function, so each entry's root backstop reaches the sudoers
+/// file on every path.
+pub(super) async fn resolve_plugin_sudo_commands(
     executor: &dyn uptrakit_command::RemoteExecutor,
     plugin_sudo_cmds: &[(uptrakit_shared_types::PluginTypeId, Vec<SudoCommandEntry>)],
     use_sudo: bool,

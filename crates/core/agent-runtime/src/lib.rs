@@ -13,7 +13,8 @@ use uptrakit_agent_core::{
 };
 use uptrakit_audit_log::{RuntimeAuditEmitter, RuntimeAuditEvent, RuntimeAuditForwarder};
 use uptrakit_command::{
-    CommandExecutor, CommandSpec, LocalCommandExecutor, SudoAwareCommandExecutor, SudoContext,
+    CommandError, CommandExecutor, CommandSpec, LocalCommandExecutor, SudoAwareCommandExecutor,
+    SudoContext,
 };
 use uptrakit_plugin_infrastructure_core::{HostCapabilities, HostRuntime, StandardHostRuntime};
 use uptrakit_plugin_infrastructure_registry::{
@@ -87,6 +88,17 @@ fn flatten_declared_entries(
         .collect()
 }
 
+/// Whether a failed `sudo -n -l` means only that this host grants the agent no
+/// passwordless sudo. That is a normal state, not worth a warning: sudo exits
+/// non-zero (the executor reports `CommandFailed`), or no sudo is installed.
+fn has_no_passwordless_sudo(err: &CommandError) -> bool {
+    match err {
+        CommandError::CommandFailed(_) => true,
+        CommandError::CommandSpawn(io) => io.kind() == std::io::ErrorKind::NotFound,
+        _ => false,
+    }
+}
+
 /// [`detect_sudoers_drift`] with its collaborators injected: `executor` runs
 /// `sudo -n -l`, `resolver` answers `id -u`, `sudo -V` and `command -v`, and
 /// `entries` yields the declared sudo entries (called only once the live
@@ -108,9 +120,11 @@ async fn check_sudoers_drift(
     }
     let spec = CommandSpec::exec("sudo", ["-n".to_string(), "-l".to_string()]);
     let grants = match executor.execute_quiet(&spec).await {
-        Ok(output) if output.exit_code == 0 => output.output,
-        // A non-zero exit means no passwordless sudo: the normal, silent case.
-        Ok(_) => return false,
+        Ok(output) => output.output,
+        Err(err) if has_no_passwordless_sudo(err.current_context()) => {
+            tracing::debug!(error = %err, "sudoers drift check skipped: no passwordless sudo");
+            return false;
+        }
         Err(err) => {
             tracing::warn!(error = %err, "sudoers drift check skipped: `sudo -n -l` failed to run");
             return false;
@@ -1107,9 +1121,16 @@ mod tests {
             spec: &CommandSpec,
         ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
             self.specs.lock().push(spec.clone());
-            self.reply
-                .clone()
-                .ok_or_else(|| rootcause::report!(uptrakit_command::CommandError::TimedOut))
+            match self.reply.clone() {
+                None => rootcause::bail!(uptrakit_command::CommandError::TimedOut),
+                // Like the real executor: a non-zero exit is an error.
+                Some(output) if output.exit_code != 0 => {
+                    rootcause::bail!(uptrakit_command::CommandError::CommandFailed(
+                        output.exit_code
+                    ))
+                }
+                Some(output) => Ok(output),
+            }
         }
     }
 
@@ -1175,19 +1196,42 @@ mod tests {
         );
     }
 
+    /// Non-zero exit: no passwordless sudo. There is nothing to verify, and a
+    /// host in this normal state must not log a warning on every connect.
+    #[tracing_test::traced_test]
     #[tokio::test]
-    async fn drift_check_is_false_when_sudo_list_fails() {
+    async fn drift_check_is_silent_without_passwordless_sudo() {
         let resolver = non_root_resolver("/usr/bin/apt-get\n");
-        // Non-zero exit: no passwordless sudo, so there is nothing to verify
-        // even though the declared entry has no grant in this output.
         let executor = FakeSudoList::answering("sudo: a password is required", 1);
         assert!(!drift(&executor, &resolver, apt_update_entries()).await);
-        // A `sudo -n -l` that cannot execute at all reads the same way.
+        assert_eq!(executor.specs.lock().len(), 1);
+        assert!(!logs_contain("WARN"));
+    }
+
+    #[test]
+    fn missing_sudo_is_no_passwordless_sudo_but_a_broken_one_is_an_error() {
+        let spawn = |kind| CommandError::CommandSpawn(std::io::Error::from(kind));
+        assert!(has_no_passwordless_sudo(&CommandError::CommandFailed(1)));
+        assert!(has_no_passwordless_sudo(&spawn(
+            std::io::ErrorKind::NotFound
+        )));
+        assert!(!has_no_passwordless_sudo(&spawn(
+            std::io::ErrorKind::PermissionDenied
+        )));
+        assert!(!has_no_passwordless_sudo(&CommandError::TimedOut));
+    }
+
+    /// A `sudo -n -l` that cannot run is no drift either, but it is logged.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn drift_check_warns_when_sudo_list_cannot_run() {
+        let resolver = non_root_resolver("/usr/bin/apt-get\n");
         let executor = FakeSudoList {
             reply: None,
             specs: Mutex::new(Vec::new()),
         };
         assert!(!drift(&executor, &resolver, apt_update_entries()).await);
+        assert!(logs_contain("`sudo -n -l` failed to run"));
     }
 
     #[tokio::test]

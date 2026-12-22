@@ -22,10 +22,7 @@ use crate::operations::bootstrap::{self, PlannedAction};
 use crate::remote_exec::SshRemoteExecutor;
 use crate::ssh_key;
 use crate::ssh_transport::{self, AuthMethod, SshConnectionConfig, SshSession};
-use uptrakit_agent_core::sudoers::{
-    ResolvedSudoCommand, SudoersContent, install_helper_script, resolve_command_path,
-    write_sudoers_file,
-};
+use uptrakit_agent_core::sudoers::{SudoersContent, write_sudoers_file};
 
 use std::time::Duration;
 
@@ -592,24 +589,12 @@ pub(crate) async fn proxmox_bootstrap_execute(
         // Use the guest command executor so compatibility probes (e.g. `which apt`,
         // `which brew`) run against the *guest* rather than the PVE host.
         let plugin_sudo_cmds = compatible_sudo_commands_for_host(guest_cmd_executor).await;
-        let mut resolved: Vec<ResolvedSudoCommand> = Vec::new();
-
-        for (_plugin_type, entries) in &plugin_sudo_cmds {
-            for entry in entries {
-                if let Some(helper) = &entry.helper_script {
-                    install_helper_script(guest_executor.as_ref(), helper, use_sudo)
-                        .await
-                        .context_to::<Error>()?;
-                    resolved.push(ResolvedSudoCommand::for_helper(helper, entry));
-                } else if let Some(path) =
-                    resolve_command_path(guest_executor.as_ref(), &entry.command)
-                        .await
-                        .context_to::<Error>()?
-                {
-                    resolved.push(ResolvedSudoCommand::for_resolved_path(path, entry));
-                }
-            }
-        }
+        let resolved = bootstrap::resolve_plugin_sudo_commands(
+            guest_executor.as_ref(),
+            &plugin_sudo_cmds,
+            use_sudo,
+        )
+        .await?;
 
         let sudoers_content: Option<SudoersContent> = if !resolved.is_empty() {
             Some(SudoersContent::SpecificCommands(resolved))

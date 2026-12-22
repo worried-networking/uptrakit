@@ -1351,6 +1351,82 @@ mod tests {
         }
     }
 
+    /// A runtime over a [`crate::test_support::SpecRecorder`], and the recorder.
+    fn recording_runtime() -> (
+        Arc<crate::test_support::SpecRecorder>,
+        Arc<dyn super::HostRuntime>,
+    ) {
+        use uptrakit_plugin_infrastructure_core::{HostCapabilities, StandardHostRuntime};
+        let recorder = Arc::new(crate::test_support::SpecRecorder::default());
+        let runtime = Arc::new(StandardHostRuntime::new(
+            Arc::clone(&recorder) as Arc<dyn uptrakit_command::CommandExecutor>,
+            HostCapabilities::default(),
+        ));
+        (recorder, runtime)
+    }
+
+    /// The one recorded command is the update, bounded by the payload timeout
+    /// and allowed to finish when the update task is dropped.
+    fn assert_update_ran_with_budget(
+        recorder: &crate::test_support::SpecRecorder,
+        budget: std::time::Duration,
+    ) {
+        let specs = recorder.specs.lock();
+        assert_eq!(specs.len(), 1, "{specs:?}");
+        assert_eq!(specs[0].timeout, Some(budget));
+        assert_eq!(
+            specs[0].abandonment,
+            uptrakit_command::AbandonmentPolicy::DrainOnAbandon
+        );
+    }
+
+    /// The non-interactive single update passes the payload timeout on as the
+    /// budget. A larger budget lets the outer wrap fire first, and the kill
+    /// escalation then never runs.
+    #[tokio::test(start_paused = true)]
+    async fn single_update_budget_is_the_payload_timeout() {
+        let budget = std::time::Duration::from_secs(4321);
+        let (recorder, runtime) = recording_runtime();
+        let payload = uptrakit_wire::ExecuteUpdatePayload {
+            host_machine_id: "test-host".to_string(),
+            update_history_id: Uuid::now_v7(),
+            software_item_id: Uuid::now_v7(),
+            software_item_name: "Test App".to_string(),
+            to_version: "2.0.0".to_string(),
+            detect_version_plugin: None,
+            execute_update_plugin: uptrakit_wire::PluginAssignment {
+                plugin_type: uptrakit_wire::plugin_ids::GENERIC_SHELL.clone(),
+                package_identifier: "test-app".to_string(),
+                config: serde_json::json!({ "update_command": "true" }),
+            },
+            pre_update_hook_plugins: vec![],
+            post_update_hook_plugins: vec![],
+            release_info: None,
+            timeout: budget,
+            interactive: false,
+        };
+        let (output_tx, _output_rx) = tokio::sync::mpsc::channel(16);
+        let (early_tx, _early_rx) = tokio::sync::mpsc::unbounded_channel();
+        let id = payload.update_history_id;
+        let spawned = super::spawn_update_task(payload, runtime, output_tx, early_tx, id).await;
+        spawned.handle.await.expect("update task joins");
+        assert_update_ran_with_budget(&recorder, budget);
+    }
+
+    /// The batch counterpart of `single_update_budget_is_the_payload_timeout`.
+    #[tokio::test(start_paused = true)]
+    async fn batch_update_budget_is_the_payload_timeout() {
+        let budget = std::time::Duration::from_secs(4321);
+        let (recorder, runtime) = recording_runtime();
+        let mut payload =
+            make_batch_payload(uptrakit_wire::plugin_ids::GENERIC_SHELL.clone(), budget);
+        payload.plugin_config = serde_json::json!({ "update_command": "true" });
+        let results = super::batch_update_inner(&payload, runtime, &ctx()).await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, UpdateFinalStatus::Completed);
+        assert_update_ran_with_budget(&recorder, budget);
+    }
+
     #[tokio::test]
     async fn run_check_versions_with_empty_assignments() {
         let payload = CheckVersionsPayload {

@@ -97,9 +97,11 @@ escalation lives in `crates/shared/command/src/signals.rs`
 1. SIGTERM to the group. `EPERM` means every remaining member is owned by
    another user (for example the root child of `sudo`). The kill is then
    reported as failed at once.
-2. Wait up to `KILL_GRACE` (10 s) for the leader to exit.
-3. SIGKILL to the group, **always**. This includes the case where the leader
-   exited during the grace, because a member that ignores SIGTERM must not
+2. Wait up to `KILL_GRACE` (10 s) for the leader and every other member to
+   exit. A shell leader dies on SIGTERM at once, while the package manager it
+   started can still need time to roll back. The wait ends early when no live
+   member is left.
+3. SIGKILL to the group, **always**. A member that ignores SIGTERM must not
    outlive the deadline.
 4. Wait up to `KILL_REAP_GRACE` (5 s) for the leader to be reaped and for the
    group to be empty. On Linux a group signal counts as delivered when any
@@ -133,7 +135,9 @@ A command started from a foreground terminal (development, `cargo run`, a
 manually started agent) is no longer in the terminal's foreground process group
 because of `process_group(0)`. Ctrl-C does not reach it. A child that opens
 `/dev/tty` (a host-key or password prompt) is stopped by SIGTTIN/SIGTTOU until
-the deadline kill. This is harmless under a systemd unit.
+the deadline kill. This is harmless under a systemd unit. When Ctrl-C ends the
+parent (for example a manual `agent bootstrap-host`), no deadline remains. The
+running command then continues until it exits on its own.
 
 #### Deadline outcomes
 
@@ -141,11 +145,11 @@ A command that does not finish normally ends in one of these `CommandError`
 variants. The enum is `#[non_exhaustive]` and lives in
 `crates/shared/command/src/error.rs`.
 
-| Variant              | Meaning                                                                                                                                                                |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TimedOut`           | The deadline fired and the command is dead: leader reaped and group empty (or zombies only), or, remotely, the wrapper ended it. Retryable.                            |
-| `KilledBySignal(n)`  | The command died from a signal the executor did not send (an OOM kill, an external SIGTERM). `n` is the raw signal number; `0` means the signal is unknown. Retryable. |
-| `TimedOutUnkillable` | The deadline fired and the leader or a group member survived the escalation, or the group could not be signalled. The process may still hold resources: not retryable. |
+| Variant              | Meaning                                                                                                                                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TimedOut`           | The deadline fired and the command is dead: leader reaped and group empty (or zombies only), or, remotely, the wrapper ended it. Interactive SSH always reports this variant (see below). Retryable. |
+| `KilledBySignal(n)`  | The command died from a signal the executor did not send (an OOM kill, an external SIGTERM). `n` is the raw signal number; `0` means the signal is unknown. Retryable.                               |
+| `TimedOutUnkillable` | The deadline fired and the leader or a group member survived the escalation, or the group could not be signalled. The process may still hold resources: not retryable.                               |
 
 `deadline_error(reaped)` in `signals.rs` maps the escalation result to the first
 or third variant on both the non-interactive and the interactive local arm.
@@ -302,10 +306,11 @@ non-root user, sudo available, auto policy. This matches the old hardcoded-sudo 
 
 1. If `!spec.privileged` or `!context.should_use_sudo()` — passes the spec through unchanged.
 2. If `spec.privileged && context.should_use_sudo()` and mode is `Exec { program, args }`:
-   - Rewrites to `Exec { program: "sudo", args: [-n?, NAME=VALUE…, "--",
-     old_program] + old_args }`, i.e. `sudo -n NAME=VALUE… -- PROG ARGS…` for
-     `execute` / `execute_quiet` and `sudo NAME=VALUE… -- PROG ARGS…` for
-     `execute_interactive`.
+   - Rewrites the program to `sudo` and puts `-n` (see below), the
+     `NAME=VALUE…` assignments, `--` and the old program before the old
+     arguments. `execute` and `execute_quiet` thus run
+     `sudo -n NAME=VALUE… -- PROG ARGS…`, and `execute_interactive` runs
+     `sudo NAME=VALUE… -- PROG ARGS…`.
    - `-n` is added only on the non-interactive paths (`execute`,
      `execute_quiet`), so sudo fails fast instead of prompting into a pipe.
      `execute_interactive` omits `-n` so sudo can prompt on the PTY.

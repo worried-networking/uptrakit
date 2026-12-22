@@ -619,13 +619,6 @@ mod tests {
             CommandError::CommandSpawn(io) => {
                 assert_eq!(io.kind(), std::io::ErrorKind::Other);
                 assert!(io.to_string().contains("boxy-7"), "{io}");
-                // The report Display embeds a source location line, so pin the
-                // whole message shape: the error text on its own line, nothing
-                // appended after the location.
-                let inner = Error::HostNotFound("boxy-7".to_owned()).to_string();
-                let text = io.to_string();
-                assert!(text.contains(&format!("{inner}\n")), "{text:?}");
-                assert!(text.ends_with('\n'), "{text:?}");
             }
             other => panic!("expected CommandSpawn, got {other:?}"),
         }

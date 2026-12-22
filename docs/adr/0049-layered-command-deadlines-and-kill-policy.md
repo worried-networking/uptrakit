@@ -36,8 +36,9 @@ Three layers bound a command. Each layer works when the one above it has failed.
    stream loop). An outer `tokio::time::timeout` around an executor body is not
    the mechanism: cancelling the future from outside cannot run a graceful kill.
 2. **Kill escalation.** Locally, the command runs in its own process group. For
-   a non-interactive command the deadline sends SIGTERM to the group and waits
-   `KILL_GRACE` (10 s). It then sends SIGKILL to the group. It waits up to
+   a non-interactive command the deadline sends SIGTERM to the group. It then
+   waits up to `KILL_GRACE` (10 s) for every member to exit, not only for the
+   leader. Then it sends SIGKILL to the group. It waits up to
    `KILL_REAP_GRACE` (5 s) for the leader to be reaped and the group to be
    empty. The interactive (PTY) deadline arm sends the group SIGKILL at once.
    It sends no SIGTERM and waits no `KILL_GRACE`. Then it does the same bounded
@@ -66,15 +67,27 @@ because a retry would stack a second run on a process that may still hold a
 lock. `CommandError` is `#[non_exhaustive]` and the plugin layer maps the new
 variants explicitly.
 
-### The per-update budget extends ADR-0024's reaper semantics
+### ADR-0024's reaper extends to per-row budgets and `Pending` rows
 
-Terminal states and the reaper's wall-clock rule are defined in
-[ADR-0024](0024-update-liveness-and-interrupted-status.md). Each
-`update_history` row records its budget in `timeout_seconds`, set at creation,
-and the reaper reads it (`update_reaper.rs`). This decision makes that budget a
-bound the agent actually enforces. The command's own deadline and escalation end
-a hung update at the budget. So the reaper's `started_at + timeout + grace` rule
-describes real agent behaviour. The ADR-0024 contract itself is not changed.
+[ADR-0024](0024-update-liveness-and-interrupted-status.md) defines the terminal
+states and a reaper for `InProgress` rows with one fixed budget. This decision
+extends that reaper in two ways.
+
+- **Per-row budgets.** Each `update_history` row records its budget in
+  `timeout_seconds`, set at creation, and the reaper reads it
+  (`update_reaper.rs`). The command's own deadline and escalation end a hung
+  update at that budget. So the reaper's `started_at + timeout + grace` rule
+  describes real agent behaviour.
+- **`Pending` rows.** A `Pending` row older than `PENDING_DISPATCH_GRACE`
+  (600 s) is reaped to `Interrupted`, because its dispatch never started. The
+  reaper does this only when no live service linked to the host is connected or
+  was seen within that grace.
+
+ADR-0024 forbids a reaper that keys on connectivity, because an `InProgress` row
+can have a live session behind a network partition. That rule stays in force for
+`InProgress` rows. Nothing runs for a `Pending` row. So its age is the trigger,
+and the absence of the service is only an added precondition. Mechanics live in
+[update-history-entity.md](../architecture/update-history-entity.md#pending-row-reaping).
 
 ### A safe `process_group(0)` spawn replaces `pre_exec(setsid)`
 

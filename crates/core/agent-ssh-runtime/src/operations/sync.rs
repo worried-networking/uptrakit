@@ -34,8 +34,7 @@ use crate::remote_exec::SshRemoteExecutor;
 use crate::ssh_executor::PosixSshCommandExecutor;
 use crate::ssh_transport::{AuthMethod, SshConnectionConfig, SshSession};
 use uptrakit_agent_core::sudoers::{
-    ResolvedSudoCommand, SudoersContent, detect_is_root, detect_sudo_available,
-    ensure_docker_group_membership, install_helper_script, resolve_command_path,
+    SudoersContent, detect_is_root, detect_sudo_available, ensure_docker_group_membership,
     write_sudoers_file,
 };
 
@@ -465,23 +464,13 @@ pub(crate) async fn sync_execute(
         let ssh_executor = Arc::new(PosixSshCommandExecutor::new(Arc::clone(&session)))
             as Arc<dyn uptrakit_command::CommandExecutor>;
         let plugin_sudo_cmds = compatible_sudo_commands_for_host(ssh_executor).await;
-        let mut resolved: Vec<ResolvedSudoCommand> = Vec::new();
-
-        for (_plugin_type, entries) in &plugin_sudo_cmds {
-            for entry in entries {
-                if let Some(helper) = &entry.helper_script {
-                    install_helper_script(&executor, helper, privileged)
-                        .await
-                        .map_err(|e| format!("failed to install helper script: {e}"))?;
-                    resolved.push(ResolvedSudoCommand::for_helper(helper, entry));
-                } else if let Some(path) = resolve_command_path(&executor, &entry.command)
-                    .await
-                    .map_err(|e| format!("failed to resolve command path: {e}"))?
-                {
-                    resolved.push(ResolvedSudoCommand::for_resolved_path(path, entry));
-                }
-            }
-        }
+        let resolved = crate::operations::bootstrap::resolve_plugin_sudo_commands(
+            &executor,
+            &plugin_sudo_cmds,
+            privileged,
+        )
+        .await
+        .map_err(|e| format!("failed to resolve sudo commands: {e}"))?;
 
         let has_resolved_commands = !resolved.is_empty();
         let sudoers_content: Option<SudoersContent> = if has_resolved_commands {

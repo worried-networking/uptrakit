@@ -122,7 +122,7 @@ async fn exec_with_shell(
     let output = match tokio::time::timeout(deadline, child.wait_with_output()).await {
         Ok(result) => {
             group_guard.disarm();
-            result.map_err(|e| report!(CommandError::CommandSpawn(e)))?
+            result.map_err(|e| report!(CommandError::CommandWait(e)))?
         }
         Err(_elapsed) => bail!(CommandError::TimedOut),
     };

@@ -34,3 +34,28 @@ impl CommandExecutor for SleepingExecutor {
         })
     }
 }
+
+/// `CommandExecutor` stub that records every spec it gets and succeeds.
+#[derive(Default)]
+pub(crate) struct SpecRecorder {
+    pub(crate) specs: parking_lot::Mutex<Vec<CommandSpec>>,
+}
+
+#[async_trait::async_trait]
+impl CommandExecutor for SpecRecorder {
+    async fn execute(
+        &self,
+        spec: &CommandSpec,
+        _output_tx: &mpsc::Sender<UpdateOutputLine>,
+    ) -> uptrakit_command::Result<CommandOutput> {
+        self.execute_quiet(spec).await
+    }
+
+    async fn execute_quiet(&self, spec: &CommandSpec) -> uptrakit_command::Result<CommandOutput> {
+        self.specs.lock().push(spec.clone());
+        Ok(CommandOutput {
+            output: String::new(),
+            exit_code: 0,
+        })
+    }
+}

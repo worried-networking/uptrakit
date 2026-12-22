@@ -58,9 +58,9 @@ pub async fn send_output(
 ///
 /// The policy decides the readers on every abandonment route, including the
 /// command's own deadline: `CloseOnAbandon` aborts them, `DrainOnAbandon`
-/// drains them within its bound. A dead group gives EOF at once, so no output
-/// is lost. The deadline path never aborts readers on the strength of a group
-/// probe.
+/// drains them within its bound. So a `CloseOnAbandon` command loses the
+/// output that the readers have not taken from the pipes yet. The deadline
+/// path never aborts readers on the strength of a group probe.
 ///
 /// Known ceiling: a `DrainOnAbandon` child abandoned by external
 /// cancellation is **not killed** — nothing bounds the child itself, only
@@ -172,14 +172,15 @@ pub(crate) async fn run_command_exec_impl(
         request,
         output_tx,
         crate::signals::probe_group,
-        crate::signals::KILL_REAP_GRACE,
+        crate::signals::KillBounds::PRODUCTION,
     )
     .await
 }
 
-/// [`run_command_exec_impl`] with the group probe and the reap bound of the
-/// kill escalation injected, so a test can model a group member that survives
-/// the kill without a process owned by another user.
+/// [`run_command_exec_impl`] with the group probe and the bounds of the kill
+/// escalation injected, so a test can model a group member that survives the
+/// kill without a process owned by another user, and need not wait the
+/// production grace.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "channel send failures inside spawned tasks are intentionally ignored — receiver may have been dropped"
@@ -188,7 +189,7 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
     request: ExecRequest<'_>,
     output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
     probe: impl FnMut(i32) -> F,
-    reap_grace: std::time::Duration,
+    bounds: crate::signals::KillBounds,
 ) -> crate::Result<(String, i32)> {
     let ExecRequest {
         program,
@@ -356,7 +357,7 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         );
         // The budget is the hard bound for both abandonment policies: arm the
         // guard so a cancellation during the escalation still SIGKILLs the
-        // group, then escalate (SIGTERM the group, wait KILL_GRACE, SIGKILL
+        // group, then escalate (SIGTERM the group, wait the grace, SIGKILL
         // the group, bounded reap + group-empty check). This runs before
         // `child` (and its kill_on_drop) drops, so the group signals go out
         // while the pgid is still anchored by the leader. The readers are not
@@ -365,7 +366,7 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         // diagnostic only; it cannot prove that nobody holds the pipes.
         group_guard.arm();
         let reaped =
-            crate::signals::terminate_group_with_escalation(&mut child, probe, reap_grace).await;
+            crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await;
         group_guard.disarm();
         if !reaped {
             tracing::warn!(
@@ -563,6 +564,7 @@ mod tests {
 
     use super::*;
     use crate::CommandExecutor;
+    use std::time::Duration;
 
     /// Real process (documented kill-path exception in testing.md); no Tokio
     /// time API, so no `start_paused`.
@@ -993,28 +995,124 @@ mod tests {
         );
     }
 
+    /// Paused clock around a real child that ignores SIGTERM: the test asserts
+    /// only the two production waits after the deadline. The clock moves on
+    /// its own only while no blocking task runs, so the blocking wait below
+    /// holds the deadline back until the child has set its trap.
+    #[tokio::test(start_paused = true)]
+    async fn deadline_expiry_waits_the_production_grace() {
+        const DEADLINE: Duration = Duration::from_secs(60);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        let hold =
+            tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(10)));
+        let (tx, mut rx) = mpsc::channel(4);
+        let release = tokio::spawn(async move {
+            let line = rx.recv().await;
+            ready_tx.send(()).expect("the clock is still held");
+            line
+        });
+        let started = tokio::time::Instant::now();
+        let result = run_command_exec_impl(
+            "sh",
+            &[
+                "-c".to_owned(),
+                "trap '' TERM; echo ready; while :; do sleep 0.05; done".to_owned(),
+            ],
+            None,
+            &[],
+            Some(&tx),
+            DEADLINE,
+            AbandonmentPolicy::CloseOnAbandon,
+        )
+        .await;
+        let waited = started.elapsed();
+
+        hold.await
+            .expect("hold task joins")
+            .expect("the child reported ready");
+        let line = release.await.expect("release task joins").expect("a line");
+        assert_eq!(line.text, "ready\n");
+        // The reap of the killed child runs in real time, so its virtual cost
+        // is anything up to the reap bound.
+        assert!(result.is_err());
+        let earliest = DEADLINE + crate::signals::KILL_GRACE;
+        let latest = earliest + crate::signals::KILL_REAP_GRACE;
+        assert!(
+            (earliest..=latest + Duration::from_secs(1)).contains(&waited),
+            "waited {waited:?}"
+        );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// A command that uses 80% of its budget is logged with its identity.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn a_command_past_80_percent_of_its_budget_is_warned_about() {
+        let run = |program: &'static str, args: Vec<String>, budget| async move {
+            run_command_exec_impl(
+                program,
+                &args,
+                None,
+                &[],
+                None,
+                budget,
+                AbandonmentPolicy::CloseOnAbandon,
+            )
+            .await
+        };
+        run("true", vec![], Duration::from_secs(60))
+            .await
+            .expect("true succeeds");
+        assert!(!logs_contain("80% of its timeout budget"));
+
+        run("sleep", vec!["30".to_owned()], Duration::from_millis(300))
+            .await
+            .expect_err("the budget ends the command");
+        logs_assert(|lines: &[&str]| {
+            let hits = lines
+                .iter()
+                .filter(|line| line.contains("80% of its timeout budget"))
+                .collect::<Vec<_>>();
+            match hits.as_slice() {
+                [line] if line.contains("WARN") && line.contains("sleep") => Ok(()),
+                _ => Err(format!(
+                    "expected one WARN that names the program: {hits:?}"
+                )),
+            }
+        });
+    }
+
     /// Real process + real time: documented kill-path exception (testing.md).
     /// Pins the expiry-arm wiring end to end: on deadline expiry
-    /// run_command_exec_impl runs the group escalation, so a member that
-    /// ignores SIGTERM is SIGKILLed although the leader exits on the SIGTERM.
+    /// the command runs the group escalation, so a member that ignores SIGTERM
+    /// is SIGKILLed although the leader exits on the SIGTERM. The grace is
+    /// shortened, because such a member always uses all of it.
     /// The old expiry arm (`child.start_kill()`, leader only) leaves the
     /// member alive and fails the group-empty assertion.
     #[tokio::test]
     async fn deadline_expiry_kills_a_term_ignoring_group_member() {
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
-        let started = std::time::Instant::now();
         let task = tokio::spawn(async move {
-            run_command_exec_impl(
-                "sh",
-                &[
-                    "-c".to_string(),
-                    "echo $$; (trap '' TERM; exec sleep 30) & sleep 30".to_string(),
-                ],
-                None,
-                &[],
+            let args = [
+                "-c".to_string(),
+                "echo $$; (trap '' TERM; exec sleep 30) & sleep 30".to_string(),
+            ];
+            let request = ExecRequest {
+                program: "sh",
+                args: &args,
+                working_dir: None,
+                envs: &[],
+                timeout: std::time::Duration::from_millis(300),
+                abandonment: AbandonmentPolicy::DrainOnAbandon,
+            };
+            run_command_exec_probed(
+                request,
                 Some(&tx),
-                std::time::Duration::from_millis(300),
-                AbandonmentPolicy::DrainOnAbandon,
+                crate::signals::probe_group,
+                crate::signals::KillBounds {
+                    grace: std::time::Duration::from_millis(300),
+                    reap: crate::signals::KILL_REAP_GRACE,
+                },
             )
             .await
         });
@@ -1029,10 +1127,6 @@ mod tests {
             err.current_context(),
             crate::CommandError::TimedOut
         ));
-        assert!(
-            started.elapsed() < crate::signals::KILL_GRACE,
-            "the leader exits on SIGTERM, so the escalation must not wait the full grace"
-        );
         let empty = crate::signals::wait_real_group_empty(pgid).await;
         // A surviving member keeps the stdout pipe open, so abort, not await.
         drain.abort();
@@ -1057,7 +1151,10 @@ mod tests {
             request,
             None,
             |_| std::future::ready(crate::signals::GroupProbe::Present),
-            std::time::Duration::from_millis(200),
+            crate::signals::KillBounds {
+                grace: std::time::Duration::from_millis(200),
+                reap: std::time::Duration::from_millis(200),
+            },
         )
         .await
         .expect_err("the deadline must fire");

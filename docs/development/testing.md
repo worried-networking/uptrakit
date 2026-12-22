@@ -141,32 +141,22 @@ the paused state.
   pay real wall-clock time. A deadline needs a few hundred milliseconds to fire.
   Proof that an abandoned child did or did not run to completion needs a second
   or two. Keep every delay the shortest one the assertion tolerates, and comment
-  the exception at the test. The same exception covers these tests:
+  the exception at the test. The other kill-path tests in
+  `crates/shared/command/src/` use the same exception: escalation
+  (`escalation_*`), group guard, signal death, reader abort and surviving
+  member. Each one carries the comment
+  "documented kill-path exception".
 
-  - the group-kill escalation tests (`escalation_*` in
-    `crates/shared/command/src/signals.rs`)
-  - the guard tests
-    (`armed_guard_kills_group_on_drop_and_disarmed_guard_does_not` in
-    `signals.rs`, `outer_cancellation_kills_close_on_abandon_group` in
-    `command.rs`)
-  - the signal-death test
-    (`foreign_signal_death_surfaces_killed_by_signal` in `command.rs`)
-  - `cancellation_during_escalation_kills_drain_on_abandon_group` in
-    `command.rs`
-  - `local_exec_times_out_and_kills_the_child` and
-    `local_exec_deadline_kills_a_background_member` in `remote_executor.rs`
-  - `interactive_deadline_kills_group_and_reports_timed_out` in
-    `interactive.rs`
-  - the surviving-member tests:
-    `deadline_expiry_with_a_surviving_member_reports_unkillable` in `command.rs`
-    and `interactive_deadline_with_a_surviving_member_reports_unkillable` in
-    `interactive.rs`
+  Some kill-path tests use a paused clock, because they assert only how long
+  the executor waits and nothing about the child:
 
-  They run a real process in real time and carry the exception comment.
-  `exec_command_applies_the_default_command_deadline` in `remote_executor.rs`
-  is the one kill-path test on a paused clock. It asserts only which deadline
-  applies (`DEFAULT_COMMAND_TIMEOUT`, too long for a real wait). It asserts
-  nothing about the child.
+  - `exec_command_applies_the_default_command_deadline` in `remote_executor.rs`
+    (`DEFAULT_COMMAND_TIMEOUT` applies)
+  - `escalation_reports_surviving_member_as_not_reaped` in `signals.rs` (the
+    production `KILL_GRACE` and `KILL_REAP_GRACE` apply)
+  - `deadline_expiry_waits_the_production_grace` in `command.rs` (the deadline
+    path uses the production bounds). It holds the clock with a blocking task
+    until the child is ready.
 
   `group_kill_escalates_to_sigkill_when_term_is_trapped` shortens the
   SIGTERM-to-SIGKILL grace through the `escalate_with_probe` seam so it stays
