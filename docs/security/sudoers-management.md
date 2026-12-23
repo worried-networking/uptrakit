@@ -414,8 +414,8 @@ appear in the middle or at the end of a command spec.
 > dependencies keep their `auto` mark, allowing `apt autoremove` to clean them up correctly
 > later. Changing to `install` would flip those packages to `manual` and break auto-removal.
 > The preferences file path `/tmp/uptrakit-apt-batch.pref` is fixed on both the write side and
-> the sudoers declaration side so the rule is maximally restrictive — no other `-o` path is
-> permitted.
+> the sudoers declaration side. The `*` at the end still permits other arguments, and that
+> includes more `-o` options.
 
 ### `*` wildcard semantics
 

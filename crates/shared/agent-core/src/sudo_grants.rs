@@ -9,6 +9,7 @@
 //! counts when it takes a permission away.
 
 use std::collections::BTreeSet;
+use std::str::FromStr;
 use std::time::Duration;
 
 /// What the live grants say about one declared command.
@@ -227,7 +228,7 @@ fn args_pattern(args: Option<&str>) -> Option<Glob> {
         None => Some(Glob::any()),
         Some("\"\"") => Some(Glob(Vec::new())),
         Some(regex) if regex.starts_with('^') => None,
-        Some(args) => Glob::parse(args),
+        Some(args) => args.parse().ok(),
     }
 }
 
@@ -248,7 +249,8 @@ fn path_matches(pattern: &str, path: &str) -> Option<bool> {
         return Some(false);
     }
     for (pattern, part) in patterns.iter().zip(parts) {
-        if !Glob::parse(pattern)?.overlaps(&Glob::parse(part)?) {
+        let (pattern, part): (Glob, Glob) = (pattern.parse().ok()?, part.parse().ok()?);
+        if !pattern.overlaps(&part) {
             return Some(false);
         }
     }
@@ -294,14 +296,30 @@ type Positions = BTreeSet<usize>;
 /// files stay far below it.
 const MAX_COMPARED_STATES: usize = 1_000;
 
+/// A set without an end or with a name such as `[:alpha:]`, or a `\` at the
+/// end of the pattern.
+#[derive(Debug, thiserror::Error)]
+#[error("unsupported wildcard pattern: {0}")]
+struct ParseGlobError(String);
+
+impl FromStr for Glob {
+    type Err = ParseGlobError;
+
+    fn from_str(pattern: &str) -> Result<Self, Self::Err> {
+        Self::tokens(pattern)
+            .map(Self)
+            .ok_or_else(|| ParseGlobError(pattern.to_string()))
+    }
+}
+
 impl Glob {
     /// The pattern `*`.
     fn any() -> Self {
         Self(vec![Token::Star])
     }
 
-    /// `None` for a set without an end or with a name such as `[:alpha:]`.
-    fn parse(pattern: &str) -> Option<Self> {
+    /// The elements of `pattern`, or `None` when it cannot be read.
+    fn tokens(pattern: &str) -> Option<Vec<Token>> {
         let mut chars = pattern.chars();
         let mut tokens = Vec::new();
         while let Some(c) = chars.next() {
@@ -313,7 +331,7 @@ impl Glob {
                 literal => Token::Literal(literal),
             });
         }
-        Some(Self(tokens))
+        Some(tokens)
     }
 
     /// Read a set after its `[`.
@@ -437,7 +455,11 @@ mod tests {
     /// answer that counts against a grant.
     #[test]
     fn a_comparison_over_the_limit_counts_against_the_grant() {
-        let ends = |c: char| Glob::parse(&format!("*{c}{}", "?".repeat(20))).expect("valid");
+        let ends = |c: char| {
+            format!("*{c}{}", "?".repeat(20))
+                .parse::<Glob>()
+                .expect("valid")
+        };
         assert!(ends('a').overlaps(&ends('b')));
         assert!(!ends('a').contains(&ends('a')));
     }
