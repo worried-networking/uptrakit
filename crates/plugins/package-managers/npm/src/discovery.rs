@@ -34,16 +34,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for NpmPlugin {
             bail!(PluginError::CommandFailed(cmd_output.exit_code));
         }
 
-        // A zero-exit `npm list` must emit parseable json. A parse failure signals
-        // a tool malfunction (truncated output, non-json noise), not an empty
-        // install — surface it as an error rather than silently reporting zero
-        // packages (discovery contract: failures set error, empty means empty).
-        if serde_json::from_str::<serde_json::Value>(&cmd_output.output).is_err() {
-            bail!(PluginError::PluginInternal(
-                "npm list -g returned unparseable json output".to_string()
-            ));
-        }
-
+        NpmPlugin::require_npm_list_json(&cmd_output.output)?;
         let all_packages = NpmPlugin::parse_npm_list_all(&cmd_output.output);
 
         let packages: Vec<DiscoveredSoftware> = all_packages

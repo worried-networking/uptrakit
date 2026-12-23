@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use uptrakit_plugin_infrastructure_core::command::CommandSpec;
 use uptrakit_plugin_infrastructure_core::{
     BatchDetectItem, BatchDetectResult, Result, Version, output_unless_absent,
+    output_unless_missing,
 };
 
 use crate::plugin::NpmPlugin;
@@ -15,8 +16,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for NpmPlugin {
         self.require_package_identifier(package_identifier)?;
         tracing::debug!(package = %package_identifier, "detecting npm installed version");
 
-        // npm exits non-zero when a package is not found, so a non-zero exit
-        // means not installed.
+        // npm exits 1 when a package is not found.
         let result = self
             .executor
             .execute_quiet(&CommandSpec::exec(
@@ -33,11 +33,12 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for NpmPlugin {
         let Some(cmd_output) = output_unless_absent("npm list failed", result)? else {
             tracing::debug!(
                 package = %package_identifier,
-                "npm list returned non-zero; package not installed"
+                "npm list found no package or npm is missing; package not installed"
             );
             return Ok(None);
         };
 
+        NpmPlugin::require_npm_list_json(&cmd_output.output)?;
         let version = NpmPlugin::parse_npm_list_version(&cmd_output.output, package_identifier);
         tracing::debug!(package = %package_identifier, version = ?version, "npm installed version");
         Ok(version.map(|v| Version::new(&v)))
@@ -54,9 +55,9 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for NpmPlugin {
     /// the results in memory. This is more efficient than per-package calls when
     /// checking many packages.
     ///
-    /// If npm exits non-zero or is missing, all items are treated as not
-    /// installed. A command that did not finish (a deadline, a signal death) is
-    /// an error. The single-item `detect_installed_version` behaves the same.
+    /// If npm is missing, all items are treated as not installed. Every other
+    /// failure is an error. The command names no package, so a non-zero exit
+    /// does not mean that a package is absent.
     #[tracing::instrument(skip_all)]
     async fn batch_detect(&self, items: &[BatchDetectItem]) -> Result<Vec<BatchDetectResult>> {
         if items.is_empty() {
@@ -74,8 +75,6 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for NpmPlugin {
         );
 
         // Run a single `npm list -g --depth=0 --json` without a package filter.
-        // npm exits non-zero when there are peer-dep issues; treat that as "not
-        // installed" for all items (consistent with the single-item behaviour).
         let result = self
             .executor
             .execute_quiet(&CommandSpec::exec(
@@ -89,14 +88,15 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for NpmPlugin {
             ))
             .await;
         let all_packages: HashMap<String, String> =
-            match output_unless_absent("npm list -g failed", result)? {
-                Some(output) => NpmPlugin::parse_npm_list_all(&output.output)
-                    .into_iter()
-                    .collect(),
+            match output_unless_missing("npm list -g failed", result)? {
+                Some(output) => {
+                    NpmPlugin::require_npm_list_json(&output.output)?;
+                    NpmPlugin::parse_npm_list_all(&output.output)
+                        .into_iter()
+                        .collect()
+                }
                 None => {
-                    tracing::debug!(
-                        "npm list -g returned non-zero; treating all packages as not installed"
-                    );
+                    tracing::debug!("npm is missing; treating all packages as not installed");
                     HashMap::new()
                 }
             };
@@ -166,7 +166,7 @@ mod tests {
         NpmPlugin::new(NpmConfig::default(), test_runtime_with_executor(executor)).expect("create")
     }
 
-    /// Only a non-zero exit or a missing `npm` means "not installed". A command
+    /// Only exit 1 or a missing `npm` means "not installed". A command
     /// that did not finish says nothing about the package.
     #[tokio::test]
     async fn detection_reports_an_unfinished_command_as_an_error() {
@@ -279,24 +279,58 @@ mod tests {
         assert!(missing.error.is_none());
     }
 
+    /// The batch command names no package, so a non-zero exit says nothing
+    /// about one package. It must not read as "not installed".
     #[tokio::test]
-    async fn batch_detect_command_fails_all_not_installed() {
-        // When npm list -g exits non-zero, all items are treated as not installed.
+    async fn batch_detect_reports_a_failed_npm_as_an_error() {
+        let items = [BatchDetectItem::new("n8n"), BatchDetectItem::new("pm2")];
+        for exit_code in [1, 236] {
+            let plugin = NpmPlugin::new(
+                NpmConfig::default(),
+                test_runtime_with_executor(FixedOutputExecutor::failure(exit_code)),
+            )
+            .expect("create");
+            plugin
+                .batch_detect(&items)
+                .await
+                .expect_err("a failed npm list must fail");
+        }
+    }
+
+    /// Over SSH the remote shell reports a missing `npm` as exit 127.
+    #[tokio::test]
+    async fn detection_reports_exit_127_as_not_installed() {
         let plugin = NpmPlugin::new(
             NpmConfig::default(),
-            test_runtime_with_executor(FixedOutputExecutor::new("", 1)),
+            test_runtime_with_executor(FixedOutputExecutor::failure(127)),
         )
         .expect("create");
-        let items = vec![
-            BatchDetectItem::new("n8n".to_string()),
-            BatchDetectItem::new("pm2".to_string()),
-        ];
-        let results = plugin.batch_detect(&items).await.expect("ok");
-        assert_eq!(results.len(), 2);
-        for r in &results {
-            assert_eq!(r.installed_version, None);
-            assert!(r.error.is_none());
-        }
+        let single = plugin.detect_installed_version("n8n").await.expect("ok");
+        assert_eq!(single, None);
+        let batch = plugin
+            .batch_detect(&[BatchDetectItem::new("n8n")])
+            .await
+            .expect("ok");
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].installed_version, None);
+        assert!(batch[0].error.is_none());
+    }
+
+    #[tokio::test]
+    async fn detection_reports_unparseable_json_as_an_error() {
+        let plugin = NpmPlugin::new(
+            NpmConfig::default(),
+            test_runtime_with_executor(FixedOutputExecutor::success("npm warn {")),
+        )
+        .expect("create");
+        plugin
+            .detect_installed_version("n8n")
+            .await
+            .expect_err("single detection must fail");
+        plugin
+            .batch_detect(&[BatchDetectItem::new("n8n")])
+            .await
+            .expect_err("batch detection must fail");
     }
 
     #[tokio::test]

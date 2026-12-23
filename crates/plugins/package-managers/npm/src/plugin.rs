@@ -7,11 +7,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use rootcause::prelude::*;
 use uptrakit_plugin_infrastructure_core::command::CommandExecutor;
 use uptrakit_plugin_infrastructure_core::{
     ConfigModel, ConfigTestKind, HostRequirements, HostRuntime, PluginConfig,
-    PluginConfigValidationError, PluginFamily, Result, SudoCommandEntry, UpstreamRelease, Version,
-    declare_plugin,
+    PluginConfigValidationError, PluginError, PluginFamily, Result, SudoCommandEntry,
+    UpstreamRelease, Version, declare_plugin,
 };
 use uptrakit_plugin_infrastructure_core::{
     PluginHttpClientConfig, SsrfMode, build_plugin_http_client,
@@ -272,6 +273,20 @@ impl NpmPlugin {
         } else {
             Some(version)
         }
+    }
+
+    /// Check that the output of a zero-exit `npm list --json` is JSON.
+    ///
+    /// A parse failure signals a tool malfunction (truncated output, non-json
+    /// noise), not an empty install, so it must surface as an error (discovery
+    /// contract: failures set error, empty means empty).
+    pub(crate) fn require_npm_list_json(output: &str) -> Result<()> {
+        if serde_json::from_str::<serde_json::Value>(output).is_err() {
+            bail!(PluginError::PluginInternal(
+                "npm list -g returned unparseable json output".to_string()
+            ));
+        }
+        Ok(())
     }
 
     /// Parse all globally installed packages from `npm list -g --depth=0 --json`.

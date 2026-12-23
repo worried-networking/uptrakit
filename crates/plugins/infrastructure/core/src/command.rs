@@ -72,21 +72,47 @@ pub fn command_error(
     report!(PluginError::PluginInternal(format!("{context}: {error}")))
 }
 
-/// Split the result of a detection command into "present", "absent" and
-/// "unknown".
+/// Result of a detection command for one item, or `Ok(None)` when the item is
+/// absent.
 ///
-/// A non-zero exit or a missing program means that the software is absent, so
-/// the result is `Ok(None)`. Every other error says nothing about the software:
-/// a deadline, a signal death or a lost connection. It is returned through
-/// [`command_error`] with `context`.
+/// Use this only for a query that exits 1 when the item is not found. Exit code
+/// 1 and a missing program both mean that the software is absent.
+///
+/// # Errors
+/// Every other error says nothing about the software: see
+/// [`output_unless_missing`].
 pub fn output_unless_absent(
+    context: &str,
+    result: uptrakit_command::Result<uptrakit_command::CommandOutput>,
+) -> crate::Result<Option<uptrakit_command::CommandOutput>> {
+    match result {
+        Err(error)
+            if matches!(
+                error.current_context(),
+                uptrakit_command::CommandError::CommandFailed(1)
+            ) =>
+        {
+            Ok(None)
+        }
+        other => output_unless_missing(context, other),
+    }
+}
+
+/// Result of a detection command, or `Ok(None)` when its program is missing.
+/// Over SSH, the remote shell reports a missing program as exit code 127.
+///
+/// # Errors
+/// Every other error says nothing about the software: another exit code, a
+/// deadline, a signal death or a lost connection. It is returned through
+/// [`command_error`] with `context`.
+pub fn output_unless_missing(
     context: &str,
     result: uptrakit_command::Result<uptrakit_command::CommandOutput>,
 ) -> crate::Result<Option<uptrakit_command::CommandOutput>> {
     match result {
         Ok(output) => Ok(Some(output)),
         Err(error) => match error.current_context() {
-            uptrakit_command::CommandError::CommandFailed(_) => Ok(None),
+            uptrakit_command::CommandError::CommandFailed(127) => Ok(None),
             uptrakit_command::CommandError::CommandSpawn(io)
                 if io.kind() == std::io::ErrorKind::NotFound =>
             {

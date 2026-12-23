@@ -272,8 +272,8 @@ impl ProxmoxHelperScriptsPlugin {
     }
 
     /// Run `dpkg-query` to detect the installed version of a Debian package.
-    /// Returns `None` if the package is not installed or `dpkg-query` exits
-    /// non-zero. A query that did not finish is an error.
+    /// Returns `None` if the package is not installed (exit 1) or `dpkg-query`
+    /// is missing. Any other failure is an error.
     async fn dpkg_version(
         &self,
         apt_package: &str,
@@ -462,7 +462,8 @@ impl ProxmoxHelperScriptsPlugin {
     /// version of a globally-installed npm package.
     ///
     /// Returns the version string, or `None` if the package is not installed
-    /// or npm exits non-zero. A command that did not finish is an error.
+    /// (exit 1) or npm is missing. Any other failure is an error, also output
+    /// that is not JSON.
     async fn npm_global_version(
         &self,
         package: &str,
@@ -481,9 +482,10 @@ impl ProxmoxHelperScriptsPlugin {
             ))
             .await;
         let output = output_unless_absent("npm list failed", result)?;
-        Ok(output
-            .filter(|output| output.exit_code == 0)
-            .and_then(|output| parse_npm_list_version(&output.output, package)))
+        match output {
+            Some(output) => parse_npm_list_version(&output.output, package),
+            None => Ok(None),
+        }
     }
 
     /// Build a `DiscoveryTarget` for an APT-managed PHS app.
@@ -937,14 +939,24 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
 
 /// Version of `package` in `npm list --json` output, which has the shape
 /// `{"dependencies":{"<package>":{"version":"X.Y.Z"}}}`.
-fn parse_npm_list_version(output: &str, package: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(output).ok()?;
-    let version = json
-        .get("dependencies")?
-        .get(package)?
-        .get("version")?
-        .as_str()?;
-    (!version.is_empty()).then(|| version.to_string())
+///
+/// # Errors
+/// Output that is not JSON: npm did not work, so the package is not known to be
+/// absent.
+fn parse_npm_list_version(
+    output: &str,
+    package: &str,
+) -> uptrakit_plugin_infrastructure_core::Result<Option<String>> {
+    let json: serde_json::Value = serde_json::from_str(output).map_err(|e| {
+        report!(PluginError::PluginInternal(format!(
+            "npm list returned unparseable json output: {e}"
+        )))
+    })?;
+    Ok(json
+        .get("dependencies")
+        .and_then(|dependencies| dependencies.get(package)?.get("version")?.as_str())
+        .filter(|version| !version.is_empty())
+        .map(str::to_string))
 }
 
 #[cfg(test)]
@@ -1653,16 +1665,45 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
         }
     }
 
+    /// `dpkg-query` and `npm list` exit 1 for a package that is not installed.
+    /// A remote shell exits 127 for a missing program.
     #[tokio::test]
-    async fn version_commands_report_a_nonzero_exit_as_not_installed() {
-        let plugin = test_plugin_with(RecordingExecutor::failed(1), test_http_client());
+    async fn version_commands_report_exit_1_and_127_as_not_installed() {
+        for exit_code in [1, 127] {
+            let plugin = test_plugin_with(RecordingExecutor::failed(exit_code), test_http_client());
+            for result in [
+                plugin.phs_version("sonarr").await,
+                plugin.dpkg_version("sonarr").await,
+                plugin.npm_global_version("sonarr").await,
+            ] {
+                assert_eq!(result.expect("the software is absent"), None);
+            }
+        }
+    }
+
+    /// Any other exit code means that the command failed, for example exit 2 of
+    /// `dpkg-query` for a database it cannot read.
+    #[tokio::test]
+    async fn version_commands_report_another_exit_code_as_an_error() {
+        let plugin = test_plugin_with(RecordingExecutor::failed(2), test_http_client());
         for result in [
             plugin.phs_version("sonarr").await,
             plugin.dpkg_version("sonarr").await,
             plugin.npm_global_version("sonarr").await,
         ] {
-            assert_eq!(result.expect("a non-zero exit is no error"), None);
+            result.expect_err("a failed command must fail");
         }
+    }
+
+    #[tokio::test]
+    async fn npm_global_version_reports_unparseable_json_as_an_error() {
+        let executor = uptrakit_plugin_infrastructure_core::testing::FixedOutputExecutor::success(
+            "npm warn {",
+        );
+        test_plugin_with(executor, test_http_client())
+            .npm_global_version("sonarr")
+            .await
+            .expect_err("unparseable output must fail");
     }
 
     /// The root `TIMEOUT=` backstop on `uptrakit-phs-version` is valid only
