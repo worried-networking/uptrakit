@@ -2997,6 +2997,92 @@ mod interactive_timeout_tests {
         }
     }
 
+    fn loopback_session(handle: Handle<BootstrapHandler>) -> SshSession {
+        SshSession {
+            handle,
+            hostname: "loopback".to_string(),
+            server_software: None,
+            timeout_probe: TimeoutProbeCache::default(),
+        }
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md. No real wait.
+    #[tokio::test]
+    async fn real_session_signal_death_of_a_command_is_typed() {
+        for behavior in [
+            RemoteBehavior::KilledBySignal,
+            RemoteBehavior::KilledBySignalAfterEof,
+        ] {
+            let (handle, _events) = connect_loopback(behavior)
+                .await
+                .expect("loopback SSH session");
+            let session = loopback_session(handle);
+            let spec = uptrakit_command::CommandSpec::exec("ls", Vec::<String>::new());
+            let err = crate::ssh_executor::run_remote_on(&session, &spec, None, false)
+                .await
+                .expect_err("a signal-killed remote command must fail");
+            assert!(
+                matches!(
+                    err.current_context(),
+                    uptrakit_command::CommandError::KilledBySignal(9)
+                ),
+                "got {err:?}"
+            );
+        }
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md. The remote never answers, so the only
+    // real wait is the short budget.
+    #[tokio::test]
+    async fn real_session_deadline_ends_a_command_and_closes_its_channel() {
+        for wrapper in [None, Some(REMOTE_TIMEOUT_PATH)] {
+            let (handle, mut events) = connect_loopback(RemoteBehavior::Hang)
+                .await
+                .expect("loopback SSH session");
+            let session = loopback_session(handle);
+            let verdict = session
+                .timeout_probe
+                .get_or_probe(async { wrapper.map(str::to_string) })
+                .await;
+            assert_eq!(verdict.as_deref(), wrapper);
+            let spec = uptrakit_command::CommandSpec::exec("ls", Vec::<String>::new())
+                .with_timeout(Duration::from_millis(200));
+            let err = tokio::time::timeout(
+                Duration::from_secs(10),
+                crate::ssh_executor::run_remote_on(&session, &spec, None, false),
+            )
+            .await
+            .expect("the deadline must end the command")
+            .expect_err("a command past its deadline must fail");
+            assert_eq!(
+                matches!(
+                    err.current_context(),
+                    uptrakit_command::CommandError::TimedOut
+                ),
+                wrapper.is_some(),
+                "got {err:?}"
+            );
+            assert_eq!(
+                matches!(
+                    err.current_context(),
+                    uptrakit_command::CommandError::TimedOutUnkillable
+                ),
+                wrapper.is_none(),
+                "got {err:?}"
+            );
+            let seen = server_events(&session.handle, &mut events)
+                .await
+                .expect("server events");
+            assert!(
+                seen.iter()
+                    .any(|event| matches!(event, ServerEvent::Closed)),
+                "the client must close the channel: {seen:?}"
+            );
+        }
+    }
+
     // Real socket I/O against a local in-process server: documented exception
     // in docs/development/testing.md. No real wait.
     #[tokio::test]
@@ -3004,12 +3090,7 @@ mod interactive_timeout_tests {
         let (handle, mut events) = connect_loopback(RemoteBehavior::GnuTimeout)
             .await
             .expect("loopback SSH session");
-        let session = SshSession {
-            handle,
-            hostname: "loopback".to_string(),
-            server_software: None,
-            timeout_probe: TimeoutProbeCache::default(),
-        };
+        let session = loopback_session(handle);
         let spec = uptrakit_command::CommandSpec::exec("ls", Vec::<String>::new());
         for _ in 0..2 {
             crate::ssh_executor::run_remote_on(&session, &spec, None, false)

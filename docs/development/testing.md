@@ -157,6 +157,8 @@ the paused state.
   - `deadline_expiry_waits_the_production_grace` in `command.rs` (the deadline
     path uses the production bounds). It holds the clock with a blocking task
     until the child is ready.
+  - `a_command_that_completes_above_80_percent_is_logged_with_its_duration` in
+    `command.rs`. It holds the clock with a blocking task until the child ends.
 
   `group_kill_escalates_to_sigkill_when_term_is_trapped` shortens the
   SIGTERM-to-SIGKILL grace through the `escalate_with_probe` seam so it stays

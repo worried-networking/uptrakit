@@ -72,6 +72,31 @@ pub fn command_error(
     report!(PluginError::PluginInternal(format!("{context}: {error}")))
 }
 
+/// Split the result of a detection command into "present", "absent" and
+/// "unknown".
+///
+/// A non-zero exit or a missing program means that the software is absent, so
+/// the result is `Ok(None)`. Every other error says nothing about the software:
+/// a deadline, a signal death or a lost connection. It is returned through
+/// [`command_error`] with `context`.
+pub fn output_unless_absent(
+    context: &str,
+    result: uptrakit_command::Result<uptrakit_command::CommandOutput>,
+) -> crate::Result<Option<uptrakit_command::CommandOutput>> {
+    match result {
+        Ok(output) => Ok(Some(output)),
+        Err(error) => match error.current_context() {
+            uptrakit_command::CommandError::CommandFailed(_) => Ok(None),
+            uptrakit_command::CommandError::CommandSpawn(io)
+                if io.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Ok(None)
+            }
+            _ => Err(command_error(context, error)),
+        },
+    }
+}
+
 /// Execute a command quietly and capture its stdout as a [`String`].
 ///
 /// This is the canonical helper for package-manager plugins that need to run a

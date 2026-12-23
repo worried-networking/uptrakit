@@ -7,7 +7,7 @@ use uptrakit_plugin_infrastructure_core::{
     BodyReadError, ConfigModel, ConfigTestKind, DiscoveredSoftware, DiscoveryTarget,
     HostCompatibility, HostRequirements, HostRuntime, PluginError, PluginFamily,
     PluginHttpClientConfig, PluginRole, SsrfMode, SudoCommandEntry, SudoHelperScript,
-    build_plugin_http_client, declare_plugin, plugin_ids, read_text_capped,
+    build_plugin_http_client, declare_plugin, output_unless_absent, plugin_ids, read_text_capped,
 };
 
 use crate::config::ProxmoxHelperScriptsConfig;
@@ -255,23 +255,30 @@ impl ProxmoxHelperScriptsPlugin {
     ///
     /// Returns the installed version string, or `None` if the helper is not
     /// installed, the version file does not exist, or the output is unparseable.
-    async fn phs_version(&self, version_file_basename: &str) -> Option<String> {
-        let output = self
+    /// A helper call that did not finish is an error.
+    async fn phs_version(
+        &self,
+        version_file_basename: &str,
+    ) -> uptrakit_plugin_infrastructure_core::Result<Option<String>> {
+        let result = self
             .executor
             .execute_quiet(
                 &CommandSpec::exec(PHS_VERSION_HELPER_PATH, [version_file_basename.to_string()])
                     .privileged(),
             )
-            .await
-            .ok()?;
-
-        parse_version_file(&output.output).map(String::from)
+            .await;
+        let output = output_unless_absent("PHS version helper failed", result)?;
+        Ok(output.and_then(|output| parse_version_file(&output.output).map(String::from)))
     }
 
     /// Run `dpkg-query` to detect the installed version of a Debian package.
-    /// Returns `None` if the package is not installed or the command fails.
-    async fn dpkg_version(&self, apt_package: &str) -> Option<String> {
-        let output = self
+    /// Returns `None` if the package is not installed or `dpkg-query` exits
+    /// non-zero. A query that did not finish is an error.
+    async fn dpkg_version(
+        &self,
+        apt_package: &str,
+    ) -> uptrakit_plugin_infrastructure_core::Result<Option<String>> {
+        let result = self
             .executor
             .execute_quiet(&CommandSpec::exec(
                 "dpkg-query",
@@ -281,10 +288,11 @@ impl ProxmoxHelperScriptsPlugin {
                     apt_package.to_string(),
                 ],
             ))
-            .await
-            .ok()?;
-        let v = output.output.trim().to_string();
-        if v.is_empty() { None } else { Some(v) }
+            .await;
+        let output = output_unless_absent("dpkg-query failed", result)?;
+        Ok(output
+            .map(|output| output.output.trim().to_string())
+            .filter(|version| !version.is_empty()))
     }
 
     /// Build the per-item outputs for a forge-managed PHS item from one
@@ -454,9 +462,12 @@ impl ProxmoxHelperScriptsPlugin {
     /// version of a globally-installed npm package.
     ///
     /// Returns the version string, or `None` if the package is not installed
-    /// or the command fails.
-    async fn npm_global_version(&self, package: &str) -> Option<String> {
-        let output = self
+    /// or npm exits non-zero. A command that did not finish is an error.
+    async fn npm_global_version(
+        &self,
+        package: &str,
+    ) -> uptrakit_plugin_infrastructure_core::Result<Option<String>> {
+        let result = self
             .executor
             .execute_quiet(&CommandSpec::exec(
                 "npm",
@@ -468,26 +479,11 @@ impl ProxmoxHelperScriptsPlugin {
                     "--json".to_string(),
                 ],
             ))
-            .await
-            .ok()?;
-
-        if output.exit_code != 0 {
-            return None;
-        }
-
-        // Parse {"dependencies":{"<package>":{"version":"X.Y.Z"}}}
-        let json: serde_json::Value = serde_json::from_str(&output.output).ok()?;
-        let version = json
-            .get("dependencies")?
-            .get(package)?
-            .get("version")?
-            .as_str()?
-            .to_string();
-        if version.is_empty() {
-            None
-        } else {
-            Some(version)
-        }
+            .await;
+        let output = output_unless_absent("npm list failed", result)?;
+        Ok(output
+            .filter(|output| output.exit_code == 0)
+            .and_then(|output| parse_npm_list_version(&output.output, package)))
     }
 
     /// Build a `DiscoveryTarget` for an APT-managed PHS app.
@@ -677,7 +673,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
                     .version_file_basename
                     .as_deref()
                     .unwrap_or(&script.slug);
-                let Some(installed_version) = self.phs_version(vfb).await else {
+                let Some(installed_version) = self.phs_version(vfb).await? else {
                     tracing::debug!(slug = %script.slug,
                         "PHS version helper absent or version file absent; skipping GitHub item");
                     continue;
@@ -721,7 +717,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
                     .version_file_basename
                     .as_deref()
                     .unwrap_or(&script.slug);
-                let Some(installed_version) = self.phs_version(vfb).await else {
+                let Some(installed_version) = self.phs_version(vfb).await? else {
                     tracing::debug!(slug = %script.slug,
                         "PHS version helper absent or version file absent; skipping Codeberg item");
                     continue;
@@ -759,7 +755,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
                 });
             } else if let Some(ref npm_pkg) = analysis.npm_package {
                 // npm-managed: verify installed via `npm list -g`.
-                let Some(installed_version) = self.npm_global_version(npm_pkg).await else {
+                let Some(installed_version) = self.npm_global_version(npm_pkg).await? else {
                     tracing::debug!(slug = %script.slug, package = %npm_pkg,
                         "npm package not installed globally; skipping");
                     continue;
@@ -786,7 +782,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
                 });
             } else if let Some(ref apt_pkg) = analysis.apt_package {
                 // APT direct: verify installed via dpkg-query.
-                let Some(installed_version) = self.dpkg_version(apt_pkg).await else {
+                let Some(installed_version) = self.dpkg_version(apt_pkg).await? else {
                     tracing::debug!(slug = %script.slug, package = %apt_pkg,
                         "APT package not installed; skipping");
                     continue;
@@ -836,7 +832,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
                 // Try npm detection first so these are discovered as npm-managed
                 // rather than being incorrectly skipped or classified as APT.
                 if let Some(npm_pkg) = extract_npm_package(&install_body) {
-                    let Some(installed_version) = self.npm_global_version(&npm_pkg).await else {
+                    let Some(installed_version) = self.npm_global_version(&npm_pkg).await? else {
                         tracing::debug!(slug = %script.slug, package = %npm_pkg,
                             "npm package not installed globally; skipping");
                         continue;
@@ -875,7 +871,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
 
                 let mut found_any = false;
                 for candidate in &candidates {
-                    let Some(installed_version) = self.dpkg_version(candidate).await else {
+                    let Some(installed_version) = self.dpkg_version(candidate).await? else {
                         continue;
                     };
 
@@ -937,6 +933,18 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
             ))),
         }
     }
+}
+
+/// Version of `package` in `npm list --json` output, which has the shape
+/// `{"dependencies":{"<package>":{"version":"X.Y.Z"}}}`.
+fn parse_npm_list_version(output: &str, package: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(output).ok()?;
+    let version = json
+        .get("dependencies")?
+        .get(package)?
+        .get("version")?
+        .as_str()?;
+    (!version.is_empty()).then(|| version.to_string())
 }
 
 #[cfg(test)]
@@ -1624,13 +1632,46 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
         );
     }
 
+    /// A version command that did not finish says nothing about the software, so
+    /// it must not read as "not installed".
+    #[tokio::test]
+    async fn version_commands_report_an_unfinished_command_as_an_error() {
+        let executor = RecordingExecutor::erroring(|| {
+            Err(report!(uptrakit_command::CommandError::TimedOutUnkillable))
+        });
+        let plugin = test_plugin_with(executor, test_http_client());
+        for result in [
+            plugin.phs_version("sonarr").await,
+            plugin.dpkg_version("sonarr").await,
+            plugin.npm_global_version("sonarr").await,
+        ] {
+            let err = result.expect_err("an unfinished command must fail");
+            assert!(
+                matches!(err.current_context(), PluginError::TimedOutUnkillable),
+                "{err}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn version_commands_report_a_nonzero_exit_as_not_installed() {
+        let plugin = test_plugin_with(RecordingExecutor::failed(1), test_http_client());
+        for result in [
+            plugin.phs_version("sonarr").await,
+            plugin.dpkg_version("sonarr").await,
+            plugin.npm_global_version("sonarr").await,
+        ] {
+            assert_eq!(result.expect("a non-zero exit is no error"), None);
+        }
+    }
+
     /// The root `TIMEOUT=` backstop on `uptrakit-phs-version` is valid only
     /// while its call carries no per-call timeout.
     #[tokio::test]
     async fn phs_version_helper_call_sets_no_per_call_timeout() {
         let executor = RecordingExecutor::ok(0);
         let plugin = test_plugin_with(executor.clone(), test_http_client());
-        plugin.phs_version("sonarr").await;
+        plugin.phs_version("sonarr").await.expect("exit 0");
         let recorded = executor.recorded();
         assert_eq!(recorded.len(), 1);
         assert!(recorded[0].privileged);

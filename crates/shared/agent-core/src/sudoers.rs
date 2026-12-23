@@ -413,15 +413,23 @@ fn root_grant_options(grant: &str) -> Option<&str> {
         .find_map(|runas| grant.strip_prefix(runas))
 }
 
-/// The option part of the first root grant line that ends with `tail` and
-/// carries `NOPASSWD:`. The agent runs `sudo -n`, so a grant that asks for a
-/// password permits nothing.
-fn passwordless_grant<'a>(grants: &'a str, tail: &str) -> Option<&'a str> {
+/// The options of the root grant that sudo applies to the rendered command
+/// `spec`: the last line that grants this exact spec or `ALL`, as sudoers(5)
+/// says. `None` when no line matches, or when that line lacks `NOPASSWD:`. The
+/// agent runs `sudo -n`, so a grant that asks for a password permits nothing.
+fn passwordless_grant<'a>(grants: &'a str, spec: &str) -> Option<&'a str> {
+    let exact = format!(" {spec}");
     grants
         .lines()
-        .filter_map(|line| line.trim_end().strip_suffix(tail))
-        .filter_map(root_grant_options)
-        .find(|options| has_option(options, "NOPASSWD:"))
+        .rev()
+        .find_map(|line| {
+            let line = line.trim_end();
+            let grant = line
+                .strip_suffix(exact.as_str())
+                .or_else(|| line.strip_suffix(" ALL"))?;
+            root_grant_options(grant)
+        })
+        .filter(|options| has_option(options, "NOPASSWD:"))
 }
 
 /// Compare `sudo -n -l` output (`grants`) with the declared `entries`.
@@ -468,11 +476,9 @@ pub async fn verify_sudoers(
             }
         };
         let rendered = render_sudoers_command_spec(&resolved.command_path);
-        let tail = format!(" {rendered}");
-        // A grant for this exact spec, else a blanket `ALL` grant (which
-        // permits the command too; its options still decide the TIMEOUT check).
-        let options =
-            passwordless_grant(grants, &tail).or_else(|| passwordless_grant(grants, " ALL"));
+        // A blanket `ALL` grant permits the command too, and its options then
+        // decide the TIMEOUT check.
+        let options = passwordless_grant(grants, &rendered);
         match (options, entry.root_backstop.filter(|_| timeout_supported)) {
             (None, _) => delta.missing_commands.push(rendered),
             (Some(options), Some(timeout)) => {
@@ -1036,6 +1042,35 @@ mod tests {
             );
             let delta = refresh_delta(&grants).await;
             assert!(delta.is_empty(), "{grants}: {delta:?}");
+        }
+    }
+
+    /// sudoers(5): "Where there are multiple matches, the last match is used".
+    #[tokio::test]
+    async fn verify_sudoers_judges_the_last_matching_grant() {
+        const SPEC: &str = "/usr/bin/apt-get update *";
+        let with = |spec: &str| format!("    (root) TIMEOUT=730 NOPASSWD: {spec}\n");
+        let without = |spec: &str| format!("    (root) NOPASSWD: {spec}\n");
+        let password = |spec: &str| format!("    (ALL : ALL) {spec}\n");
+        for first in [SPEC, "ALL"] {
+            for last in [SPEC, "ALL"] {
+                let grants = without(first) + &with(last);
+                let delta = refresh_delta(&grants).await;
+                assert!(delta.is_empty(), "{grants}: {delta:?}");
+
+                let grants = password(first) + &with(last);
+                let delta = refresh_delta(&grants).await;
+                assert!(delta.is_empty(), "{grants}: {delta:?}");
+
+                let grants = with(first) + &without(last);
+                let delta = refresh_delta(&grants).await;
+                assert_eq!(delta.missing_timeouts, vec![SPEC], "{grants}");
+                assert!(delta.missing_commands.is_empty(), "{grants}: {delta:?}");
+
+                let grants = with(first) + &password(last);
+                let delta = refresh_delta(&grants).await;
+                assert_eq!(delta.missing_commands, vec![SPEC], "{grants}");
+            }
         }
     }
 

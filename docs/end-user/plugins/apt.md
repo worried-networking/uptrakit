@@ -100,8 +100,9 @@ uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get -o Dir\:\:Etc\:\:Preferen
 `SETENV:` lets the agent set `DEBIAN_FRONTEND=noninteractive` for each command.
 The `upgrade` entry is for batch updates.
 
-`TIMEOUT=730` is the root-side time limit for the index refresh. The host
-status check reports sudoers drift when the grant lacks it. Remove
+`TIMEOUT=730` is the root-side time limit for the index refresh. An agent that
+runs on the host reports sudoers drift at connect when the grant lacks it. A
+host that is managed over SSH gets no such check. Remove
 `TIMEOUT=730` when the host's sudo does not support it (older than 1.8.20, or
 sudo-rs). `bootstrap-host` writes the complete set of entries for each host. See
 [Sudoers

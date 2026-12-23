@@ -169,10 +169,16 @@ pub(crate) async fn run_remote_on<S: RemoteExec>(
     let remote_cmd = uptrakit_command::build_remote_command_string_wrapped(spec, wrapper.as_ref())?;
     tracing::debug!(cmd_len = remote_cmd.len(), "executing remote SSH command");
 
+    let started = tokio::time::Instant::now();
     let fut = session.exec_command_streaming_outcome(&remote_cmd, output_tx, Some(resolved));
 
     let result = match fut.await {
-        Ok(outcome) => outcome_into_result(outcome, wrapper_applied)?,
+        Ok(outcome) => {
+            let result = outcome_into_result(outcome, wrapper_applied)?;
+            let (program, _) = spec.resolve()?;
+            uptrakit_command::warn_slow_command(&program, started.elapsed(), resolved);
+            result
+        }
         Err(e) if matches!(e.current_context(), Error::SshCommandTimedOut(_)) => {
             bail!(local_deadline_error(wrapper_applied));
         }
@@ -529,6 +535,58 @@ mod tests {
                 Some(Duration::from_millis(1500))
             )]
         );
+    }
+
+    /// Session whose command completes after a fixed time.
+    struct SlowSession(Duration);
+
+    #[async_trait]
+    impl RemoteExec for SlowSession {
+        async fn timeout_wrapper_path(&self) -> Option<String> {
+            None
+        }
+
+        async fn exec_command_streaming_outcome(
+            &self,
+            _command: &str,
+            _output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
+            _timeout: Option<Duration>,
+        ) -> crate::error::Result<StreamingOutcome> {
+            tokio::time::sleep(self.0).await;
+            Ok(outcome(0, None))
+        }
+    }
+
+    /// The event comes from `uptrakit-command`, and `traced_test` records only
+    /// this crate. So the test installs its own subscriber.
+    #[tokio::test(start_paused = true)]
+    async fn run_remote_on_logs_a_command_that_completes_above_80_percent() {
+        let log = tempfile::NamedTempFile::new().expect("log file");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.reopen().expect("log writer"))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let spec = plain_ls(Some(Duration::from_secs(100)));
+        for secs in [80, 85] {
+            run_remote_on(&SlowSession(Duration::from_secs(secs)), &spec, None, false)
+                .await
+                .expect("exit 0");
+        }
+        let logged = std::fs::read_to_string(log.path()).expect("read the log");
+        let hits = logged
+            .lines()
+            .filter(|line| line.contains("command completed above 80% of its budget"))
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1, "{logged}");
+        for part in [
+            "WARN",
+            "program=\"ls\"",
+            "duration_secs=85",
+            "timeout_secs=100",
+        ] {
+            assert!(hits[0].contains(part), "{part} is missing in {}", hits[0]);
+        }
     }
 
     #[tokio::test]

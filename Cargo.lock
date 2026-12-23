@@ -6788,6 +6788,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "tracing-subscriber",
  "tracing-test",
  "uptrakit-agent-core",
  "uptrakit-audit-log",

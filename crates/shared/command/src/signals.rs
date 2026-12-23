@@ -414,6 +414,34 @@ async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
     group_empty_by(pid, &mut probe, reap_deadline).await
 }
 
+/// Terminate the members of a process group that outlived its leader, with the
+/// steps and the result of [`terminate_group_with_escalation`]. The leader is
+/// already reaped, so only the members keep `pgid` in use.
+///
+/// Returns `false` without a signal when no live member is left. Then a process
+/// outside the group keeps the command open and this kill cannot reach it.
+/// Also, the id of an empty group can belong to another process by now.
+pub(crate) async fn terminate_leaderless_group<F: Future<Output = GroupProbe>>(
+    pgid: i32,
+    mut probe: impl FnMut(i32) -> F,
+    bounds: KillBounds,
+) -> bool {
+    if probe(pgid).await != GroupProbe::Present {
+        return false;
+    }
+    if signal_group(pgid, Signal::TERM) == GroupSignal::PermissionDenied {
+        tracing::warn!(
+            pid = pgid,
+            "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
+        );
+        return false;
+    }
+    let grace_deadline = tokio::time::Instant::now() + bounds.grace;
+    wait_no_live_member(|| probe(pgid), grace_deadline).await;
+    signal_group(pgid, Signal::KILL);
+    group_empty_by(pgid, probe, tokio::time::Instant::now() + bounds.reap).await
+}
+
 /// Map the result of a deadline kill to its error. `reaped` is true when the
 /// leader was reaped and the process group is empty (or holds only zombies)
 /// within the reap bound, on both the non-interactive and the interactive arm

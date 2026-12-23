@@ -13,6 +13,7 @@ pub mod types;
 pub use command::{
     run_command, run_command_exec, run_command_exec_quiet, run_command_quiet,
     run_command_with_shell, run_command_with_shell_quiet, send_output, shell_escape,
+    warn_slow_command,
 };
 pub use error::{CommandError, Result};
 #[cfg(feature = "interactive")]

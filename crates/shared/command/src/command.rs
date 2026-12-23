@@ -33,6 +33,23 @@ pub fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Log a command that completed above 80% of its budget, so that budgets can
+/// be tuned from data.
+pub fn warn_slow_command(
+    program: &str,
+    duration: std::time::Duration,
+    budget: std::time::Duration,
+) {
+    if duration > budget.mul_f64(0.8) {
+        tracing::warn!(
+            program,
+            duration_secs = duration.as_secs(),
+            timeout_secs = budget.as_secs(),
+            "command completed above 80% of its budget"
+        );
+    }
+}
+
 /// Send an output line to the channel.
 #[expect(
     clippy::let_underscore_must_use,
@@ -116,8 +133,13 @@ impl Drop for ReaderAbandonGuard {
                 let stdout_abort = stdout_handle.abort_handle();
                 let stderr_abort = stderr_handle.abort_handle();
                 let drain = async move {
-                    drop(stdout_handle.await);
-                    drop(stderr_handle.await);
+                    // A reader that has ended may have been awaited already.
+                    // A second await of its handle would panic.
+                    for handle in [stdout_handle, stderr_handle] {
+                        if !handle.is_finished() {
+                            drop(handle.await);
+                        }
+                    }
                 };
                 if let Ok(rt) = tokio::runtime::Handle::try_current() {
                     drop(rt.spawn(async move {
@@ -234,11 +256,12 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
     // Outer cancellation (op deadline, hook timeout, aborted task) of a
     // CloseOnAbandon command SIGKILLs the whole group, not only the leader
     // kill_on_drop reaches. DrainOnAbandon commands are abandoned passively.
+    let pgid = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .unwrap_or(0);
     let mut group_guard = crate::signals::GroupKillGuard::new(
-        child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .unwrap_or(0),
+        pgid,
         matches!(abandonment, AbandonmentPolicy::CloseOnAbandon),
     );
 
@@ -322,15 +345,28 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         budget: timeout,
     };
 
-    // Bound child.wait() by the deadline, warning once at 80% of the budget.
-    // The pinned `wait` future holds the &mut child borrow, so the borrow is
-    // scoped: the block returns None on deadline expiry, releasing the
-    // borrow before the kill escalation below.
-    let wait_result = {
-        let wait = child.wait();
-        tokio::pin!(wait);
+    // Bound the whole command by the deadline, warning once at 80% of the
+    // budget. The command ends when its leader has exited and both readers
+    // have reached EOF: a background child can hold the pipes open after the
+    // leader exits. The pinned future borrows `child` and the guards, so the
+    // block returns None on deadline expiry and releases them before the kill
+    // escalation below.
+    let run_result = {
+        let Some((stdout_handle, stderr_handle)) = guard.handles.as_mut() else {
+            // Unreachable: the guard keeps the handles until the command ends.
+            bail!(CommandError::CaptureFailed(
+                "reader task handles".to_string()
+            ));
+        };
+        let run = async {
+            let status = child.wait().await?;
+            group_guard.disarm();
+            let (stdout, stderr) = tokio::join!(stdout_handle, stderr_handle);
+            Ok::<_, std::io::Error>((status, stdout, stderr))
+        };
+        tokio::pin!(run);
         let before_warn = tokio::select! {
-            res = &mut wait => Some(res),
+            res = &mut run => Some(res),
             () = tokio::time::sleep_until(warn_at) => {
                 tracing::warn!(
                     program,
@@ -343,13 +379,13 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         match before_warn {
             Some(res) => Some(res),
             None => tokio::select! {
-                res = &mut wait => Some(res),
+                res = &mut run => Some(res),
                 () = tokio::time::sleep_until(deadline) => None,
             },
         }
     };
 
-    let Some(wait_status) = wait_result else {
+    let Some(run_result) = run_result else {
         tracing::warn!(
             program,
             timeout_secs = timeout.as_secs(),
@@ -360,13 +396,17 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         // group, then escalate (SIGTERM the group, wait the grace, SIGKILL
         // the group, bounded reap + group-empty check). This runs before
         // `child` (and its kill_on_drop) drops, so the group signals go out
-        // while the pgid is still anchored by the leader. The readers are not
-        // touched here: `guard` decides them when it drops at the `bail!`,
-        // exactly as on outer cancellation. The group probe behind `reaped` is
-        // diagnostic only; it cannot prove that nobody holds the pipes.
+        // while the pgid is still anchored by the leader, or by the members
+        // that outlived it. The readers are not touched here: `guard` decides
+        // them when it drops at the `bail!`, exactly as on outer cancellation.
+        // The group probe behind `reaped` cannot prove that nobody holds the
+        // pipes.
         group_guard.arm();
-        let reaped =
-            crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await;
+        let reaped = if child.id().is_some() {
+            crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await
+        } else {
+            crate::signals::terminate_leaderless_group(pgid, probe, bounds).await
+        };
         group_guard.disarm();
         if !reaped {
             tracing::warn!(
@@ -376,16 +416,10 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         }
         bail!(crate::signals::deadline_error(reaped));
     };
-    group_guard.disarm();
-    let status = wait_status.map_err(|e| report!(CommandError::CommandWait(e)))?;
-
-    let Some((stdout_handle, stderr_handle)) = guard.handles.take() else {
-        // Unreachable: the guard's handles are taken exactly once.
-        bail!(CommandError::CaptureFailed(
-            "reader task handles".to_string()
-        ));
-    };
-    let (stdout_output, stderr_output) = tokio::join!(stdout_handle, stderr_handle);
+    let (status, stdout_output, stderr_output) =
+        run_result.map_err(|e| report!(CommandError::CommandWait(e)))?;
+    guard.handles = None;
+    warn_slow_command(program, started.elapsed(), timeout);
 
     let mut accumulated = String::new();
     match stdout_output {
@@ -1041,6 +1075,141 @@ mod tests {
             (earliest..=latest + Duration::from_secs(1)).contains(&waited),
             "waited {waited:?}"
         );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The leader exits at once, but a background child keeps the output pipes
+    /// open. The deadline still ends the command and kills the child.
+    #[tokio::test]
+    async fn deadline_covers_a_background_child_that_holds_the_output() {
+        for policy in [
+            AbandonmentPolicy::CloseOnAbandon,
+            AbandonmentPolicy::DrainOnAbandon,
+        ] {
+            let (tx, mut rx) = mpsc::channel(4);
+            let started = std::time::Instant::now();
+            let result = run_command_exec_impl(
+                "sh",
+                &["-c".to_owned(), "sleep 8 & echo $$".to_owned()],
+                None,
+                &[],
+                Some(&tx),
+                Duration::from_secs(1),
+                policy,
+            )
+            .await;
+            let took = started.elapsed();
+            let line = rx.recv().await.expect("the pgid line");
+            let pgid: i32 = line.text.trim().parse().expect("pgid parses");
+            let err = result.expect_err("the deadline must fire");
+            assert!(
+                matches!(err.current_context(), crate::CommandError::TimedOut),
+                "{policy:?}: {err:?}"
+            );
+            assert!(took < Duration::from_secs(6), "{policy:?}: took {took:?}");
+            assert!(
+                crate::signals::wait_real_group_empty(pgid).await,
+                "{policy:?}: the background child must be killed"
+            );
+        }
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The leader has exited and its group is empty, so a process outside the
+    /// group holds the output. The kill cannot reach it. The injected probe
+    /// stands in for a holder that left the group.
+    #[tokio::test]
+    async fn deadline_with_an_output_holder_outside_the_group_reports_unkillable() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let args = ["-c".to_owned(), "sleep 30 & echo $$".to_owned()];
+        let request = ExecRequest {
+            program: "sh",
+            args: &args,
+            working_dir: None,
+            envs: &[],
+            timeout: Duration::from_secs(1),
+            abandonment: AbandonmentPolicy::CloseOnAbandon,
+        };
+        let result = run_command_exec_probed(
+            request,
+            Some(&tx),
+            |_| std::future::ready(crate::signals::GroupProbe::Empty),
+            crate::signals::KillBounds::PRODUCTION,
+        )
+        .await;
+        let line = rx.recv().await.expect("the pgid line");
+        let pgid: i32 = line.text.trim().parse().expect("pgid parses");
+        let holder = crate::signals::probe_group(pgid).await;
+        crate::signals::kill_process_group(pgid);
+        let err = result.expect_err("the deadline must fire");
+        assert!(
+            matches!(
+                err.current_context(),
+                crate::CommandError::TimedOutUnkillable
+            ),
+            "got {err:?}"
+        );
+        assert_eq!(
+            holder,
+            crate::signals::GroupProbe::Present,
+            "a group that the probe reports as empty must get no signal"
+        );
+    }
+
+    /// Paused clock around a real child: the blocking task holds the clock, so
+    /// only `advance` moves it. The command completes at 85% of its budget.
+    #[tracing_test::traced_test]
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_completes_above_80_percent_is_logged_with_its_duration() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let go = dir.path().join("go");
+        let script = format!(
+            "echo ready; while [ ! -e '{}' ]; do sleep 0.05; done",
+            go.display()
+        );
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let hold =
+            tokio::task::spawn_blocking(move || done_rx.recv_timeout(Duration::from_secs(20)));
+        let (tx, mut rx) = mpsc::channel(4);
+        let run = tokio::spawn(async move {
+            run_command_exec_impl(
+                "sh",
+                &["-c".to_owned(), script],
+                None,
+                &[],
+                Some(&tx),
+                Duration::from_secs(100),
+                AbandonmentPolicy::CloseOnAbandon,
+            )
+            .await
+        });
+        rx.recv().await.expect("the child is ready");
+        tokio::time::advance(Duration::from_secs(85)).await;
+        std::fs::write(&go, "").expect("release the child");
+        run.await
+            .expect("run task joins")
+            .expect("the command succeeds");
+        done_tx.send(()).expect("the clock is still held");
+        hold.await
+            .expect("hold task joins")
+            .expect("the clock was held to the end");
+        logs_assert(|lines: &[&str]| {
+            let hits = lines
+                .iter()
+                .filter(|line| line.contains("command completed above 80% of its budget"))
+                .collect::<Vec<_>>();
+            match hits.as_slice() {
+                [line]
+                    if line.contains("WARN")
+                        && line.contains("program=\"sh\"")
+                        && line.contains("duration_secs=85")
+                        && line.contains("timeout_secs=100") =>
+                {
+                    Ok(())
+                }
+                _ => Err(format!("expected one WARN with the duration: {hits:?}")),
+            }
+        });
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).

@@ -97,8 +97,9 @@ uptrakit ALL=(ALL) TIMEOUT=730 NOPASSWD: /usr/bin/pacman -Sy
 uptrakit ALL=(ALL) NOPASSWD: /usr/bin/pacman -S --noconfirm *
 ```
 
-`TIMEOUT=730` is the root-side time limit for the database sync. The host
-status check reports sudoers drift when the grant lacks it. Remove
+`TIMEOUT=730` is the root-side time limit for the database sync. An agent that
+runs on the host reports sudoers drift at connect when the grant lacks it. A
+host that is managed over SSH gets no such check. Remove
 `TIMEOUT=730` when the host's sudo does not support it (older than 1.8.20, or
 sudo-rs). `bootstrap-host` writes the complete set of entries for each host. See
 [Sudoers

@@ -280,16 +280,7 @@ async fn drive_interactive_session<F: Future<Output = crate::signals::GroupProbe
             biased;
 
             _ = deadline_sleep, if deadline.is_some() => {
-                tracing::warn!("interactive command timed out");
-                kill_process_group(child_pid);
-                // If the child survives the kill (e.g. root-owned group members the
-                // unprivileged agent cannot signal), the blocking PTY reader thread
-                // stays parked until the survivor drops the PTY slave — a bounded
-                // one-thread leak per abandoned session.
-                let reap_deadline = tokio::time::Instant::now() + reap_grace;
-                let reaped = reap_child_bounded(child.wait(), child_pid, reap_grace).await
-                    && crate::signals::group_empty_by(child_pid, &mut probe, reap_deadline).await;
-                bail!(crate::signals::deadline_error(reaped));
+                bail!(expire_session(&mut child, child_pid, &mut probe, reap_grace).await);
             }
 
             result = chunk_rx.recv() => {
@@ -343,10 +334,16 @@ async fn drive_interactive_session<F: Future<Output = crate::signals::GroupProbe
         }
     }
 
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| report!(CommandError::CommandWait(e)))?;
+    // The output ends when the child closes the PTY, and the child can keep
+    // running after that. The deadline bounds this wait too.
+    let waited = match deadline {
+        Some(at) => tokio::time::timeout_at(at, child.wait()).await.ok(),
+        None => Some(child.wait().await),
+    };
+    let Some(waited) = waited else {
+        bail!(expire_session(&mut child, child_pid, &mut probe, reap_grace).await);
+    };
+    let status = waited.map_err(|e| report!(CommandError::CommandWait(e)))?;
 
     let exit_code = match status.code() {
         Some(code) => code,
@@ -367,6 +364,27 @@ async fn drive_interactive_session<F: Future<Output = crate::signals::GroupProbe
         output: accumulated_output,
         exit_code,
     })
+}
+
+/// Kill the process group of a session that reached its deadline, and return
+/// the error to report. The reap and the group-empty check share `reap_grace`.
+///
+/// If the child survives the kill (e.g. root-owned group members the
+/// unprivileged agent cannot signal), the blocking PTY reader thread stays
+/// parked until the survivor drops the PTY slave: a bounded one-thread leak
+/// per abandoned session.
+async fn expire_session<F: Future<Output = crate::signals::GroupProbe>>(
+    child: &mut tokio::process::Child,
+    child_pid: i32,
+    probe: impl FnMut(i32) -> F,
+    reap_grace: std::time::Duration,
+) -> CommandError {
+    tracing::warn!("interactive command timed out");
+    kill_process_group(child_pid);
+    let reap_deadline = tokio::time::Instant::now() + reap_grace;
+    let reaped = reap_child_bounded(child.wait(), child_pid, reap_grace).await
+        && crate::signals::group_empty_by(child_pid, probe, reap_deadline).await;
+    crate::signals::deadline_error(reaped)
 }
 
 /// Await `wait` for at most `grace`. Returns `true` if the child was reaped
@@ -565,6 +583,55 @@ mod tests {
         .expect_err("the deadline must fire");
         assert!(
             matches!(err.current_context(), CommandError::TimedOutUnkillable),
+            "got {err:?}"
+        );
+    }
+
+    /// Real PTY + real process + real time: documented kill-path exception
+    /// (testing.md). The output ends while the child keeps running, as for a
+    /// command that closes its terminal. The deadline still ends the child.
+    /// The session reads a second PTY without a slave, because macOS keeps the
+    /// PTY of a running session leader open.
+    #[tokio::test]
+    async fn interactive_deadline_covers_a_child_that_outlives_its_output() {
+        let (first, second) = (allocate_pty(), allocate_pty());
+        let ((_child_master, child_slave), (master_fd, unused_slave)) = match (first, second) {
+            (Ok(first), Ok(second)) => (first, second),
+            (Err(e), _) | (_, Err(e)) => {
+                tracing::warn!(error = %e, "skipping: PTY unavailable");
+                return;
+            }
+        };
+        drop(unused_slave);
+        let args = ["-c".to_string(), "sleep 300".to_string()];
+        let child = spawn_child_with_pty("sh", &args, None, &[], child_slave).expect("spawn child");
+        let child_pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let (_stdin_tx, stdin_rx) = mpsc::channel(1);
+        let (_signal_tx, signal_rx) = mpsc::channel(1);
+        let (attention_tx, _attention_rx) = mpsc::channel(1);
+        let (output_tx, _output_rx) = mpsc::channel(100);
+        let channels = SessionChannels {
+            stdin_rx,
+            signal_rx,
+            attention_tx,
+            output_tx,
+        };
+        let session = drive_interactive_session(
+            master_fd,
+            child,
+            child_pid,
+            channels,
+            Some(std::time::Duration::from_secs(1)),
+            crate::signals::probe_group,
+            std::time::Duration::from_secs(5),
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(9), session).await;
+        kill_process_group(child_pid);
+        let err = result
+            .expect("the deadline must bound the wait for the child")
+            .expect_err("the deadline must fire");
+        assert!(
+            matches!(err.current_context(), CommandError::TimedOut),
             "got {err:?}"
         );
     }

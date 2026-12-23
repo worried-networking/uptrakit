@@ -53,9 +53,16 @@ decision point** inside `run_command_exec_impl`. The default is never written
 back into the `CommandSpec` itself. So callers that inspect the spec after
 dispatch (promotion, update-budget forwarding) still observe `timeout: None`.
 They can substitute their own budget before execution. At 80% of the resolved
-budget a structured `tracing::warn!` fires. At the deadline the executor kills
-the command's whole process group (see [Kill escalation](#kill-escalation)) and
-returns a deadline error.
+budget a structured `tracing::warn!` fires. A command that completes above 80%
+of its budget is logged again with its program, duration and budget
+(`warn_slow_command`). The SSH executor logs only this second line. At the
+deadline the executor kills the command's whole process group (see [Kill
+escalation](#kill-escalation)) and returns a deadline error.
+
+A command is complete when its leader has exited and its output pipes are
+closed. A background child that inherits the pipes keeps the command open, so
+the deadline covers it too. Redirect the output of a process that must outlive
+its command.
 
 `abandonment: AbandonmentPolicy` governs what happens if the execution future itself is dropped
 before completion (e.g. the caller's task is cancelled) — orthogonal to the timeout above:
@@ -109,6 +116,11 @@ escalation lives in `crates/shared/command/src/signals.rs`
    for example a Shell-mode script that runs `sudo`) passes steps 1 and 3
    without `EPERM`. Only this empty-group check catches it. The kill is then
    reported as failed.
+
+A leader can exit before the deadline while a member of its group keeps the
+output open. `terminate_leaderless_group` then does the same steps without the
+leader. If the group has no live member, a process outside the group holds the
+output. No signal is sent and the kill is reported as failed.
 
 The group-empty check is a signal-0 probe plus a procfs scan (`GroupProbe`:
 `Empty`, `Present`, `OnlyZombies`). On Linux, zombie members count as killed.
@@ -510,7 +522,8 @@ hang up the PTY. The kernel then sends SIGHUP to the session without a
 permission check. sshd sends the SSH `KILL` as the login user. So for a
 privileged (sudo) session only that PTY hangup reaches the root processes. The
 local interactive (PTY) path uses `KILL_REAP_GRACE` for its bounded reap and the
-group-empty check, then `deadline_error`.
+group-empty check, then `deadline_error`. Its deadline also covers a child that
+keeps running after the PTY output has ended.
 
 ### Output limits
 
