@@ -403,14 +403,37 @@ fn has_option(options: &str, token: &str) -> bool {
 /// Runas forms of a `sudo -l` grant line that let the agent become root.
 const ROOT_RUNAS_FORMS: [&str; 3] = ["(root)", "(ALL)", "(ALL : ALL)"];
 
-/// The options of a grant line that starts with one of [`ROOT_RUNAS_FORMS`],
-/// else `None`. A grant for another user, or in an unknown form, does not
-/// count as a root grant.
+/// Whether a word of a `sudo -l` grant line is a tag (`NOPASSWD:`) or an option
+/// (`TIMEOUT=730`), and not a part of a command.
+fn is_grant_option(word: &str) -> bool {
+    word.strip_suffix(':')
+        .or_else(|| word.split_once('=').map(|(name, _)| name))
+        .is_some_and(|name| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+        })
+}
+
+/// The part of a grant line between its runas form and the matched command,
+/// from `grant`, the line without that command. `None` when the runas form is
+/// not one of [`ROOT_RUNAS_FORMS`]: a grant for another user, or in an unknown
+/// form, does not count as a root grant. Also `None` when the matched text is
+/// only the end of the arguments of another command. A command starts after
+/// the options or after a list comma. sudo prints a comma inside an argument
+/// as `\,`.
 fn root_grant_options(grant: &str) -> Option<&str> {
     let grant = grant.trim_start();
-    ROOT_RUNAS_FORMS
+    let options = ROOT_RUNAS_FORMS
         .iter()
-        .find_map(|runas| grant.strip_prefix(runas))
+        .find_map(|runas| grant.strip_prefix(runas))?;
+    let before_command = match options.rsplit_once(',') {
+        Some((before, _)) if before.ends_with('\\') => return None,
+        Some((_, after)) => after,
+        None => options,
+    };
+    before_command
+        .split_whitespace()
+        .all(is_grant_option)
+        .then_some(options)
 }
 
 /// The options of the root grant that sudo applies to the rendered command
@@ -450,8 +473,9 @@ fn passwordless_grant<'a>(grants: &'a str, spec: &str) -> Option<&'a str> {
 /// `sudo -l` prints each grant on one line with the command spec last, the
 /// sudoers escapes intact, and the tags reordered (sudo 1.9.13 prints
 /// `    (root) TIMEOUT=730 SETENV: NOPASSWD: /usr/bin/apt-get update *`).
-/// So a grant matches when its line ends with ` <rendered spec>`, and the
-/// `TIMEOUT=` check reads only the part between the runas form and the spec. The timeout is
+/// So a grant matches when its line ends with ` <rendered spec>` and that text
+/// is a whole command, not the arguments of another one. The `TIMEOUT=` check
+/// reads only the part between the runas form and the spec. The timeout is
 /// checked only when the local sudo supports it, so an old-sudo host does
 /// not report drift for a backstop the generator would not write either.
 ///
@@ -1276,6 +1300,37 @@ mod tests {
             .await
             .expect("verify");
         assert_eq!(delta.missing_commands, vec!["/usr/bin/npm".to_string()]);
+    }
+
+    /// A grant for another command does not count, also when its arguments end
+    /// with the word `ALL` or with the text of the declared spec.
+    #[tokio::test]
+    async fn verify_sudoers_does_not_match_the_arguments_of_another_command() {
+        for spec in [
+            "/usr/local/bin/backup ALL",
+            "/usr/local/bin/backup MODE=full ALL",
+            "/usr/local/bin/backup a\\, ALL",
+            "sudoedit ALL",
+            "/usr/local/bin/wrap /usr/bin/apt-get update *",
+            "/usr/bin/true, /usr/local/bin/wrap /usr/bin/apt-get update *",
+        ] {
+            let grants = format!("    (root) TIMEOUT=730 NOPASSWD: {spec}\n");
+            assert_eq!(
+                refresh_delta(&grants).await.missing_commands,
+                vec!["/usr/bin/apt-get update *".to_string()],
+                "{grants}"
+            );
+        }
+    }
+
+    /// A list of commands on one grant line still grants its last command.
+    #[tokio::test]
+    async fn verify_sudoers_accepts_the_last_command_of_a_list() {
+        for spec in ["/usr/bin/apt-get update *", "ALL"] {
+            let grants = format!("    (root) TIMEOUT=730 NOPASSWD: /usr/bin/true, {spec}\n");
+            let delta = refresh_delta(&grants).await;
+            assert!(delta.is_empty(), "{grants}: {delta:?}");
+        }
     }
 
     #[tokio::test]
