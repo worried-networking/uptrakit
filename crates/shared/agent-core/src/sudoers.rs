@@ -408,9 +408,7 @@ const ROOT_RUNAS_FORMS: [&str; 3] = ["(root)", "(ALL)", "(ALL : ALL)"];
 fn is_grant_option(word: &str) -> bool {
     word.strip_suffix(':')
         .or_else(|| word.split_once('=').map(|(name, _)| name))
-        .is_some_and(|name| {
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-        })
+        .is_some_and(|name| name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
 }
 
 /// The part of a grant line between its runas form and the matched command,
@@ -1357,7 +1355,8 @@ mod tests {
             stdout_result(SUDO_NEW),
             stdout_result("/usr/bin/apt-get\n"),
         ]);
-        let grants = "    (root) TIMEOUT=730,SETENV: NOPASSWD: /usr/bin/apt-get update *\n";
+        let grants =
+            "    (root) TIMEOUT=730,SETENV: LOG_OUTPUT: NOPASSWD: /usr/bin/apt-get update *\n";
         let delta = verify_sudoers(&exec, grants, &[refresh_entry()])
             .await
             .expect("verify");

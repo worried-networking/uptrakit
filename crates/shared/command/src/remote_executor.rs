@@ -218,6 +218,30 @@ mod tests {
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
+    /// A command that ends in time leaves a background process of its group
+    /// alive.
+    #[tokio::test]
+    async fn local_exec_normal_exit_leaves_a_background_process_alive() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("finished");
+        let script = format!(
+            "(sleep 0.5; touch '{}') >/dev/null 2>&1 &",
+            marker.display()
+        );
+        let result = exec_local(&script, std::time::Duration::from_secs(20))
+            .await
+            .expect("the child ran");
+        assert_eq!(result.exit_code, 0);
+        for _ in 0..100 {
+            if marker.exists() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("a normal exit killed the background process");
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
     #[tokio::test]
     async fn local_exec_times_out_and_kills_the_child() {
         let dir = tempfile::tempdir().expect("tempdir");
