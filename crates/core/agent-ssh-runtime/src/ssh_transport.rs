@@ -2624,6 +2624,10 @@ mod interactive_timeout_tests {
         KilledBySignal,
         /// As `KilledBySignal`, with the EOF before the `exit-signal`.
         KilledBySignalAfterEof,
+        /// Exits with status 0 and sends EOF, but never closes the channel.
+        ExitWithoutClose,
+        /// As `ExitWithoutClose`, with the EOF before the exit status.
+        ExitAfterEofWithoutClose,
         /// Runs each command to completion on a host with GNU `timeout`.
         GnuTimeout,
     }
@@ -2703,6 +2707,14 @@ mod interactive_timeout_tests {
                     session.eof(channel)?;
                     killed(session)?;
                     session.close(channel)
+                }
+                RemoteBehavior::ExitWithoutClose => {
+                    session.exit_status_request(channel, 0)?;
+                    session.eof(channel)
+                }
+                RemoteBehavior::ExitAfterEofWithoutClose => {
+                    session.eof(channel)?;
+                    session.exit_status_request(channel, 0)
                 }
                 RemoteBehavior::GnuTimeout => {
                     let command = String::from_utf8_lossy(data).into_owned();
@@ -3029,6 +3041,29 @@ mod interactive_timeout_tests {
                 ),
                 "got {err:?}"
             );
+        }
+    }
+
+    // Real socket I/O against a local in-process server: documented exception
+    // in docs/development/testing.md. No real wait unless the test fails.
+    #[tokio::test]
+    async fn real_session_command_completes_without_a_channel_close() {
+        for behavior in [
+            RemoteBehavior::ExitWithoutClose,
+            RemoteBehavior::ExitAfterEofWithoutClose,
+        ] {
+            let (handle, _events) = connect_loopback(behavior)
+                .await
+                .expect("loopback SSH session");
+            let session = loopback_session(handle);
+            let result = tokio::time::timeout(
+                Duration::from_secs(10),
+                session.exec_command_with_timeout("ls", Some(Duration::from_secs(60))),
+            )
+            .await
+            .expect("the command must end at the exit status and EOF")
+            .expect("exit 0");
+            assert_eq!(result.exit_code, 0);
         }
     }
 
