@@ -70,7 +70,10 @@ All are re-exported from the `uptrakit-plugin-infrastructure-core` crate root:
 - `execute_and_capture(executor, cmd, context)` (`src/command.rs`) -- runs a command via `execute_quiet`,
   maps process-level errors to `PluginError::PluginInternal(context)`, and maps non-zero exit codes to
   `PluginError::CommandFailed(code)`. Do not use it where a non-zero exit has a meaningful non-error
-  interpretation (e.g. `rpm -q` exit 1 = not installed) -- call `execute_quiet` directly in that case.
+  interpretation (e.g. `rpm -q` exit 1 = not installed) -- call
+  `execute_quiet` directly in that case and map its error with
+  `command_error(context, error)`. Both keep
+  `PluginError::TimedOutUnkillable` typed.
 - Update helpers in `src/helpers.rs`:
   - `require_package_identifier(value, predicate)` -- one-line identifier validation wrapper.
   - `execute_command_update` / `CommandUpdateParams` -- single-package update execution.

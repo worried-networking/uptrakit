@@ -25,9 +25,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for SnapPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "snap list failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("snap list failed", e)
             })?;
 
         match cmd_output.exit_code {

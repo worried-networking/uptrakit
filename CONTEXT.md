@@ -75,8 +75,11 @@ instance. _Avoid_: timeout (too generic — name the layer)
 sequence run against a non-interactive local command's whole process group when
 its deadline fires. The interactive (PTY) arm skips SIGTERM and `KILL_GRACE`.
 It sends the group SIGKILL at once. Then it runs the bounded `KILL_REAP_GRACE`
-reap and group-empty check. Remotely, the probed `timeout -k` wrapper does the
-same job (layer 2). _Avoid_: kill (one signal is not the escalation), terminate
+reap and group-empty check. The local provisioning executor
+(`LocalRemoteExecutor`) does not run the sequence: it sends the group SIGKILL at
+once and does no reap or group-empty check. Remotely, the probed `timeout -k`
+wrapper does the same job (layer 2). _Avoid_: kill (one signal is not the
+escalation), terminate
 
 **Root Backstop**: The sudoers `TIMEOUT=` limit on refresh-class root commands,
 which the host's sudo enforces even when the agent is gone (layer 3). In code:

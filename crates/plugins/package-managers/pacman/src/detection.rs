@@ -25,9 +25,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for PacmanPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "pacman -Q failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("pacman -Q failed", e)
             })?;
 
         match cmd_output.exit_code {

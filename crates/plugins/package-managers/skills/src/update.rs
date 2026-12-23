@@ -48,9 +48,10 @@ impl uptrakit_plugin_infrastructure_core::UpdateExecutor for SkillsPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "failed to read skill lock file: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error(
+                    "failed to read skill lock file",
+                    e,
+                )
             })?;
 
         if lock_output.exit_code != 0 {
@@ -117,7 +118,7 @@ mod tests {
     use tokio::sync::mpsc;
     use uptrakit_plugin_infrastructure_core::{
         UpdateExecutor,
-        testing::{RoutedOutputExecutor, test_runtime_with_executor},
+        testing::{RecordingExecutor, RoutedOutputExecutor, test_runtime_with_executor},
     };
 
     use crate::config::SkillsConfig;
@@ -191,6 +192,33 @@ mod tests {
             .execute_update("not-an-identifier", "deadbeef", None, &tx)
             .await;
         assert!(result.is_err(), "invalid identifier must return Err");
+    }
+
+    // ── unkillable lock read ──────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn execute_update_keeps_an_unkillable_lock_read_typed() {
+        let executor = RecordingExecutor::erroring(|| {
+            Err(rootcause::report!(
+                uptrakit_command::CommandError::TimedOutUnkillable
+            ))
+        });
+        let plugin = SkillsPlugin::new(
+            SkillsConfig::default(),
+            test_runtime_with_executor(executor),
+        )
+        .expect("create");
+        let err = plugin
+            .execute_update(&brainstorming_id(), "deadbeef", None, &make_tx())
+            .await
+            .expect_err("the lock read fails");
+        assert!(
+            matches!(
+                err.current_context(),
+                uptrakit_plugin_infrastructure_core::PluginError::TimedOutUnkillable
+            ),
+            "{err}"
+        );
     }
 
     // ── skill not in lock ─────────────────────────────────────────────────────

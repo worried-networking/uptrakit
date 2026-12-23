@@ -42,8 +42,11 @@ Three layers bound a command. Each layer works when the one above it has failed.
    `KILL_REAP_GRACE` (5 s) for the leader to be reaped and the group to be
    empty. The interactive (PTY) deadline arm sends the group SIGKILL at once.
    It sends no SIGTERM and waits no `KILL_GRACE`. Then it does the same bounded
-   reap and group-empty check. Remotely, a probed `timeout -k` wrapper does the
-   same on the host.
+   reap and group-empty check. The local provisioning executor
+   (`LocalRemoteExecutor`, for example in `agent bootstrap-host`) also sends the
+   group SIGKILL at once. It does no reap or group-empty check, and it always
+   reports `CommandError::TimedOut`. Remotely, a probed `timeout -k` wrapper
+   does the same on the host.
 3. **Root backstop.** Refresh-class sudoers entries carry a `TIMEOUT=` limit
    that the host's sudo enforces even when the agent is gone. It is
    version-gated (sudo 1.8.20 or later) and fires only when layers 1 and 2

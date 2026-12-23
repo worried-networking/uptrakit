@@ -232,10 +232,13 @@ impl ProxmoxHelperScriptsPlugin {
                  {unprivileged_exit}, privileged exit {})",
                 out.exit_code
             ))),
-            Err(e) => bail!(PluginError::PluginInternal(format!(
-                "failed to read {UPDATE_SCRIPT_PATH} (unprivileged exit \
-                 {unprivileged_exit}): {e}"
-            ))),
+            Err(e) => Err(uptrakit_plugin_infrastructure_core::command_error(
+                &format!(
+                    "failed to read {UPDATE_SCRIPT_PATH} (unprivileged exit \
+                     {unprivileged_exit})"
+                ),
+                e,
+            )),
         }
     }
 
@@ -617,9 +620,10 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ProxmoxHelperScriptsPlu
             Ok(out) => self.read_update_script_privileged(out.exit_code).await?,
             Err(e) => {
                 let uptrakit_command::CommandError::CommandFailed(c) = e.current_context() else {
-                    bail!(PluginError::PluginInternal(format!(
-                        "failed to read {UPDATE_SCRIPT_PATH}: {e}"
-                    )));
+                    return Err(uptrakit_plugin_infrastructure_core::command_error(
+                        &format!("failed to read {UPDATE_SCRIPT_PATH}"),
+                        e,
+                    ));
                 };
                 if *c == UPDATE_SCRIPT_ABSENT_EXIT {
                     tracing::debug!("no PHS update script found at {UPDATE_SCRIPT_PATH}");
@@ -1598,6 +1602,26 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
         };
         assert_eq!(program, "cat");
         assert_eq!(args, &vec![UPDATE_SCRIPT_PATH.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn discovery_keeps_an_unkillable_privileged_read_typed() {
+        let calls = std::sync::atomic::AtomicU32::new(0);
+        let executor = RecordingExecutor::erroring(move || {
+            let first = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Err(report!(if first {
+                uptrakit_command::CommandError::CommandFailed(1)
+            } else {
+                uptrakit_command::CommandError::TimedOutUnkillable
+            }))
+        });
+        let plugin = test_plugin_with(executor.clone(), test_http_client());
+        let err = plugin.discover_software().await.unwrap_err();
+        assert_eq!(executor.recorded().len(), 2);
+        assert!(
+            matches!(err.current_context(), PluginError::TimedOutUnkillable),
+            "{err}"
+        );
     }
 
     /// The root `TIMEOUT=` backstop on `uptrakit-phs-version` is valid only

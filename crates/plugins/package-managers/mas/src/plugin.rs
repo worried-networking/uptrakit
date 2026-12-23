@@ -182,9 +182,7 @@ impl MasPlugin {
             .execute_quiet(&CommandSpec::exec("mas", ["outdated".to_string()]))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "mas outdated failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("mas outdated failed", e)
             })?;
 
         // `mas outdated` exits with code 0 even when there are no outdated apps.

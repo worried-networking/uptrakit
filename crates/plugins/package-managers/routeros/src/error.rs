@@ -15,11 +15,18 @@ pub enum RouterOsError {
     },
     #[error("version not available: {0}")]
     VersionUnavailable(String),
+    /// Kept apart from [`Self::SshExec`] so that the plugin error stays
+    /// `PluginError::TimedOutUnkillable`, which is not retryable.
+    #[error("command timed out and could not be killed")]
+    CommandUnkillable,
 }
 
 pub type Result<T> = std::result::Result<T, Report<RouterOsError>>;
 
 impl_report_conversion!(
     RouterOsError => PluginError,
-    |e: RouterOsError| PluginError::PluginInternal(e.to_string())
+    |e: RouterOsError| match e {
+        RouterOsError::CommandUnkillable => PluginError::TimedOutUnkillable,
+        other => PluginError::PluginInternal(other.to_string()),
+    }
 );

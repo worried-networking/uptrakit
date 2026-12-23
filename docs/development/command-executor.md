@@ -405,13 +405,15 @@ Use `CommandSpec::exec()` when running a known program with fixed arguments (avo
 interpretation). Use `CommandSpec::shell()` when the command requires shell features (pipes, variable
 expansion, compound statements).
 
-## `SshCommandExecutor`
+## `PosixSshCommandExecutor`
 
 The SSH-backed implementation lives in
 `crates/core/agent-ssh-runtime/src/ssh_executor.rs`. It runs commands on remote
 hosts via an `SshSession` from the SSH transport layer.
 
-In practice, `SshCommandExecutor` is always wrapped with `SudoAwareCommandExecutor` in the SSH agent's handler functions — never used bare:
+In practice, `PosixSshCommandExecutor` is always wrapped with
+`SudoAwareCommandExecutor` in the SSH agent's handler functions — never used
+bare:
 
 ```rust
 use std::sync::Arc;
@@ -419,7 +421,7 @@ use uptrakit_command::{CommandExecutor, SudoAwareCommandExecutor};
 
 // Wrap an authenticated SSH session in Arc and pass it to the executor.
 let session = Arc::new(session);
-let raw: Arc<dyn CommandExecutor> = Arc::new(SshCommandExecutor::new(Arc::clone(&session)));
+let raw: Arc<dyn CommandExecutor> = Arc::new(PosixSshCommandExecutor::new(Arc::clone(&session)));
 // Wrap with sudo-aware behavior from the database-backed context.
 let executor: Arc<dyn CommandExecutor> =
     Arc::new(SudoAwareCommandExecutor::new(raw, host.resolved_sudo_context()));
@@ -512,8 +514,8 @@ group-empty check, then `deadline_error`.
 
 ### Output limits
 
-Both `SshCommandExecutor` and `LocalCommandExecutor` enforce a 10 MB output limit to prevent OOM
-from runaway commands.
+Both `PosixSshCommandExecutor` and `LocalCommandExecutor` enforce a 10 MB output
+limit to prevent OOM from runaway commands.
 
 ## StdioTunnel
 
@@ -539,7 +541,7 @@ streams that bypass sudo wrapping.
 
 ### `SshStdioTunnel`
 
-`SshCommandExecutor` (`crates/core/agent-ssh-runtime/src/ssh_executor.rs`)
+`PosixSshCommandExecutor` (`crates/core/agent-ssh-runtime/src/ssh_executor.rs`)
 implements `supports_stdio_tunnel()` returning `true` and opens tunnels via
 `SshSession::open_channel_for_command()`. The returned `SshStdioTunnel`
 (`crates/core/agent-ssh-runtime/src/ssh_stdio_tunnel.rs`) wraps a

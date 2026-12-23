@@ -18,9 +18,7 @@ impl uptrakit_plugin_infrastructure_core::PackageIndexer for HomebrewPlugin {
             .execute_quiet(&CommandSpec::exec("brew", ["update".to_string()]))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "brew update failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("brew update failed", e)
             })?;
 
         if cmd_output.exit_code != 0 {

@@ -418,10 +418,11 @@ Plugins declare which commands they need `sudo` for via `required_sudo_commands(
 [Plugin Guidelines](../development/plugin-guidelines.md#declaring-privileged-commands-with-required_sudo_commands)).
 Each command has a `privileged: bool` flag on its `CommandSpec`.
 
-At runtime, the SSH agent wraps `SshCommandExecutor` with `SudoAwareCommandExecutor`:
+At runtime, the SSH agent wraps `PosixSshCommandExecutor` with
+`SudoAwareCommandExecutor`:
 
 ```text
-SudoAwareCommandExecutor { inner: SshCommandExecutor, context: SudoContext }
+SudoAwareCommandExecutor { inner: PosixSshCommandExecutor, context: SudoContext }
      │
      │  spec.privileged && context.should_use_sudo()
      ▼
@@ -467,30 +468,30 @@ See [Sudoers Management](../security/sudoers-management.md) for the security mod
 
 ## Command Execution over SSH
 
-The `SshCommandExecutor` (`ssh_executor.rs`) implements the `CommandExecutor` trait from
-`uptrakit-command`, enabling plugins to run version detection and update commands on remote hosts
-transparently.
+The `PosixSshCommandExecutor` (`ssh_executor.rs`) implements the
+`CommandExecutor` trait from `uptrakit-command`, enabling plugins to run version
+detection and update commands on remote hosts transparently.
 
 ### Architecture
 
 ```text
-┌────────────────────┐      CommandSpec      ┌─────────────────────┐
-│  Plugin            │ ────────────────────► │  SshCommandExecutor │
-│  (transport-       │      CommandOutput    │                     │
-│   agnostic)        │ ◄──────────────────── │  build_remote_      │
-└────────────────────┘                       │  command_string()   │
-                                             │        │            │
-                                             │        ▼            │
-                                             │  SshSession::       │
-                                             │  exec_command_      │
-                                             │  streaming()        │
-                                             └─────────────────────┘
+┌────────────────────┐      CommandSpec      ┌──────────────────────────┐
+│  Plugin            │ ────────────────────► │  PosixSshCommandExecutor │
+│  (transport-       │      CommandOutput    │                          │
+│   agnostic)        │ ◄──────────────────── │  build_remote_           │
+└────────────────────┘                       │  command_string()        │
+                                             │        │                 │
+                                             │        ▼                 │
+                                             │  SshSession::            │
+                                             │  exec_command_           │
+                                             │  streaming()             │
+                                             └──────────────────────────┘
                                                       │
                                                       │ russh channel
                                                       ▼
-                                             ┌─────────────────────┐
-                                             │  Remote Host        │
-                                             └─────────────────────┘
+                                             ┌──────────────────────────┐
+                                             │  Remote Host             │
+                                             └──────────────────────────┘
 ```
 
 ### Key details
@@ -510,11 +511,11 @@ transparently.
 
 ### StdioTunnel support
 
-`SshCommandExecutor` implements `supports_stdio_tunnel()` (returns `true`) and
-`open_stdio_tunnel(command)`, which opens a dedicated russh channel and runs the given command on
-the remote host. The returned `SshStdioTunnel` wraps `russh::ChannelStream` and implements
-`AsyncRead + AsyncWrite`, providing a bidirectional byte stream connected to the remote command's
-stdin/stdout.
+`PosixSshCommandExecutor` implements `supports_stdio_tunnel()` (returns `true`)
+and `open_stdio_tunnel(command)`, which opens a dedicated russh channel and runs
+the given command on the remote host. The returned `SshStdioTunnel` wraps
+`russh::ChannelStream` and implements `AsyncRead + AsyncWrite`, providing a
+bidirectional byte stream connected to the remote command's stdin/stdout.
 
 This is used by the Docker plugin to tunnel Docker API traffic via
 `docker system dial-stdio` over the existing SSH session, avoiding a second SSH connection. See
@@ -609,8 +610,9 @@ specification.
    `fetch_releases`).
 2. `on_message` calls `spawn_check_versions_ssh()`, which spawns a background tokio task.
 3. The background task looks up the matching host in `ssh_hosts`, acquires a session from
-   `SshConnectionPool`, constructs an `SshCommandExecutor` (wrapped with `SudoAwareCommandExecutor`),
-   and calls `uptrakit_agent_core::run_check_versions()`.
+   `SshConnectionPool`, constructs a `PosixSshCommandExecutor` (wrapped with
+   `SudoAwareCommandExecutor`), and calls
+   `uptrakit_agent_core::run_check_versions()`.
 4. The result (`ServiceMessage::VersionCheckResults`) is sent through `bg_tx` to the event loop,
    which forwards it to the controller via `conn.send()`.
 5. The caller's `Arc<SshSession>` clone is dropped; the pool retains its own clone for future reuse.
@@ -624,7 +626,7 @@ specification.
    **for that specific host**, the request is rejected immediately. Updates for **different hosts**
    proceed concurrently.
 3. A session is acquired from `SshConnectionPool` and passed (via `Arc<SshSession>`) to
-   `SshCommandExecutor` (wrapped with `SudoAwareCommandExecutor`).
+   `PosixSshCommandExecutor` (wrapped with `SudoAwareCommandExecutor`).
 4. `uptrakit_agent_core::start_update()` spawns an async task that uses the
    `execute_update_plugin` to perform the update and the `detect_version_plugin` (if present) for
    before/after version detection. It streams `update_output` lines to an `mpsc` channel.
@@ -827,7 +829,7 @@ crates/core/agent-ssh-runtime/         # Library — uptrakit-agent-ssh-runtime
     │                    # helpers — accepts &mut dyn ServiceTransport
     ├── surface_runtime/  # (sub-modules of surface_runtime.rs)
     ├── error.rs         # Error types (rootcause + thiserror)
-    ├── ssh_executor.rs  # SshCommandExecutor (CommandExecutor impl over SSH, StdioTunnel support)
+    ├── ssh_executor.rs  # PosixSshCommandExecutor (CommandExecutor impl over SSH, StdioTunnel support)
     ├── ssh_stdio_tunnel.rs  # SshStdioTunnel (AsyncRead + AsyncWrite over russh ChannelStream)
     ├── ssh_key.rs       # SSH private key reading, key type auto-detection, Ed25519 keygen
     ├── ssh_pool.rs      # Pooled SSH connections

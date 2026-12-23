@@ -255,7 +255,8 @@ sudo supports `TIMEOUT=`.
 Drift means "differs from what `bootstrap-host` would write". A hand-written
 sudoers that puts several commands on one line, or that uses another path to the
 same binary, reports drift. Sudo still permits the command. A blanket `ALL`
-grant counts as permitting every command.
+grant counts as permitting every command. Only a grant for root counts: its
+runas part is `(root)`, `(ALL)` or `(ALL : ALL)`.
 
 ## Helper scripts
 

@@ -400,13 +400,27 @@ fn has_option(options: &str, token: &str) -> bool {
         .any(|option| option == token)
 }
 
-/// The option part of the first grant line that ends with `tail` and carries
-/// `NOPASSWD:`. The agent runs `sudo -n`, so a grant that asks for a password
-/// permits nothing.
+/// Runas forms of a `sudo -l` grant line that let the agent become root.
+const ROOT_RUNAS_FORMS: [&str; 3] = ["(root)", "(ALL)", "(ALL : ALL)"];
+
+/// The options of a grant line that starts with one of [`ROOT_RUNAS_FORMS`],
+/// else `None`. A grant for another user, or in an unknown form, does not
+/// count as a root grant.
+fn root_grant_options(grant: &str) -> Option<&str> {
+    let grant = grant.trim_start();
+    ROOT_RUNAS_FORMS
+        .iter()
+        .find_map(|runas| grant.strip_prefix(runas))
+}
+
+/// The option part of the first root grant line that ends with `tail` and
+/// carries `NOPASSWD:`. The agent runs `sudo -n`, so a grant that asks for a
+/// password permits nothing.
 fn passwordless_grant<'a>(grants: &'a str, tail: &str) -> Option<&'a str> {
     grants
         .lines()
         .filter_map(|line| line.trim_end().strip_suffix(tail))
+        .filter_map(root_grant_options)
         .find(|options| has_option(options, "NOPASSWD:"))
 }
 
@@ -418,7 +432,9 @@ fn passwordless_grant<'a>(grants: &'a str, tail: &str) -> Option<&'a str> {
 /// line (`sudo -l` prints them comma-joined), or another path to the same
 /// binary (`/bin/apt-get` on a merged-/usr host). A blanket `ALL` grant is
 /// accepted as permitting every command. A grant without `NOPASSWD:` counts
-/// as missing, because the agent runs `sudo -n`.
+/// as missing, because the agent runs `sudo -n`. A grant counts only when its
+/// runas part is `(root)`, `(ALL)` or `(ALL : ALL)`, because the agent runs
+/// its commands as root.
 ///
 /// Each entry resolves exactly as `bootstrap-host` resolves it: a helper
 /// script's install path, or `command -v <command>` plus `args_suffix`. An
@@ -427,7 +443,7 @@ fn passwordless_grant<'a>(grants: &'a str, tail: &str) -> Option<&'a str> {
 /// sudoers escapes intact, and the tags reordered (sudo 1.9.13 prints
 /// `    (root) TIMEOUT=730 SETENV: NOPASSWD: /usr/bin/apt-get update *`).
 /// So a grant matches when its line ends with ` <rendered spec>`, and the
-/// `TIMEOUT=` check reads only the part before the spec. The timeout is
+/// `TIMEOUT=` check reads only the part between the runas form and the spec. The timeout is
 /// checked only when the local sudo supports it, so an old-sudo host does
 /// not report drift for a backstop the generator would not write either.
 ///
@@ -964,6 +980,62 @@ mod tests {
                 vec!["/usr/bin/apt-get update *".to_string()],
                 "{grants}"
             );
+        }
+    }
+
+    async fn refresh_delta(grants: &str) -> SudoersDelta {
+        let exec = ScriptedRemoteExecutor::new([
+            stdout_result(SUDO_NEW),
+            stdout_result("/usr/bin/apt-get\n"),
+        ]);
+        verify_sudoers(&exec, grants, &[refresh_entry()])
+            .await
+            .expect("verify")
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_accepts_each_root_runas_form() {
+        for runas in ["(root)", "(ALL)", "(ALL : ALL)"] {
+            for spec in ["/usr/bin/apt-get update *", "ALL"] {
+                let grants = format!("    {runas} TIMEOUT=730 NOPASSWD: {spec}\n");
+                let delta = refresh_delta(&grants).await;
+                assert!(delta.is_empty(), "{grants}: {delta:?}");
+            }
+        }
+    }
+
+    /// The agent runs `sudo -n <command>`, which asks for root. A grant for
+    /// another user, or in a form the check does not know, permits nothing.
+    #[tokio::test]
+    async fn verify_sudoers_rejects_grants_that_are_not_for_root() {
+        for runas in [
+            "(postgres)",
+            "(postgres : postgres)",
+            "(ALL, !root)",
+            "(rooty)",
+            "(root",
+            "(postgres) (root)",
+            "",
+        ] {
+            for spec in ["/usr/bin/apt-get update *", "ALL"] {
+                let grants = format!("    {runas} TIMEOUT=730 NOPASSWD: {spec}\n");
+                assert_eq!(
+                    refresh_delta(&grants).await.missing_commands,
+                    vec!["/usr/bin/apt-get update *".to_string()],
+                    "{grants}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn verify_sudoers_finds_the_root_grant_after_another_users_grant() {
+        for spec in ["/usr/bin/apt-get update *", "ALL"] {
+            let grants = format!(
+                "    (postgres) NOPASSWD: {spec}\n    (root) TIMEOUT=730 NOPASSWD: {spec}\n"
+            );
+            let delta = refresh_delta(&grants).await;
+            assert!(delta.is_empty(), "{grants}: {delta:?}");
         }
     }
 

@@ -27,9 +27,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for NpmPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "npm list -g failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("npm list -g failed", e)
             })?;
 
         if cmd_output.exit_code != 0 {

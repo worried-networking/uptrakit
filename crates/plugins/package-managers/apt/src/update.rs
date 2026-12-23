@@ -23,9 +23,7 @@ impl uptrakit_plugin_infrastructure_core::PackageIndexer for AptPlugin {
             )
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "apt-get update failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("apt-get update failed", e)
             })?;
 
         if cmd_output.exit_code != 0 {

@@ -6,7 +6,7 @@ use std::time::Duration;
 use uptrakit_plugin_infrastructure_registry::{PluginError, RouterOsExecutor};
 
 use crate::ssh_executor::SshCommandExecutor;
-use crate::ssh_transport::SshSession;
+use crate::ssh_transport::{SshExecError, SshSession};
 
 const ROS_CMD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -22,27 +22,38 @@ impl RouterOsSshExecutor {
     }
 }
 
+/// Map a failed raw SSH command to the plugin error.
+///
+/// RouterOS has no remote `timeout` wrapper. After a deadline the command can
+/// still run on the host, so it is reported as unkillable: not retryable.
+fn ros_exec_error(error: SshExecError) -> PluginError {
+    match error {
+        SshExecError::TimedOut => PluginError::TimedOutUnkillable,
+        SshExecError::Exec(_) => PluginError::PluginInternal(error.to_string()),
+    }
+}
+
 #[async_trait::async_trait]
 impl RouterOsExecutor for RouterOsSshExecutor {
     async fn resource_print(&self) -> std::result::Result<String, PluginError> {
         self.inner
             .exec_raw("/system resource print", Some(ROS_CMD_TIMEOUT))
             .await
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))
+            .map_err(ros_exec_error)
     }
 
     async fn routerboard_print(&self) -> std::result::Result<String, PluginError> {
         self.inner
             .exec_raw("/system routerboard print", Some(ROS_CMD_TIMEOUT))
             .await
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))
+            .map_err(ros_exec_error)
     }
 
     async fn license_print(&self) -> std::result::Result<String, PluginError> {
         self.inner
             .exec_raw("/system license print", Some(ROS_CMD_TIMEOUT))
             .await
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))
+            .map_err(ros_exec_error)
     }
 
     async fn set_update_channel(&self, channel: &str) -> std::result::Result<(), PluginError> {
@@ -51,7 +62,7 @@ impl RouterOsExecutor for RouterOsSshExecutor {
             .inner
             .exec_raw(&cmd, Some(ROS_CMD_TIMEOUT))
             .await
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))?;
+            .map_err(ros_exec_error)?;
         check_ros_write_output_for_error(&cmd, &output)
     }
 
@@ -63,7 +74,7 @@ impl RouterOsExecutor for RouterOsSshExecutor {
                 Some(ROS_CMD_TIMEOUT),
             )
             .await
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))?;
+            .map_err(ros_exec_error)?;
         // Only surface permission errors — connectivity failures like
         // "failure: dns name does not exist" are transient and should not
         // abort the update attempt.
@@ -83,7 +94,7 @@ impl RouterOsExecutor for RouterOsSshExecutor {
         self.inner
             .exec_raw("/system package update print", Some(ROS_CMD_TIMEOUT))
             .await
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))
+            .map_err(ros_exec_error)
     }
 
     async fn package_install(&self) -> std::result::Result<(), PluginError> {
@@ -91,7 +102,7 @@ impl RouterOsExecutor for RouterOsSshExecutor {
             .exec_raw("/system package update install", Some(ROS_CMD_TIMEOUT))
             .await
             .map(|_| ())
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))
+            .map_err(ros_exec_error)
     }
 
     async fn package_download(&self) -> std::result::Result<(), PluginError> {
@@ -99,7 +110,7 @@ impl RouterOsExecutor for RouterOsSshExecutor {
             .exec_raw("/system package update download", Some(ROS_CMD_TIMEOUT))
             .await
             .map(|_| ())
-            .map_err(|e| PluginError::PluginInternal(e.to_string()))
+            .map_err(ros_exec_error)
     }
 }
 
@@ -240,6 +251,18 @@ pub(crate) fn parse_routeros_field<'a>(output: &'a str, key: &str) -> Option<&'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_raw_command_deadline_is_reported_as_unkillable() {
+        assert!(matches!(
+            ros_exec_error(SshExecError::TimedOut),
+            PluginError::TimedOutUnkillable
+        ));
+        assert!(matches!(
+            ros_exec_error(SshExecError::Exec("channel closed".to_string())),
+            PluginError::PluginInternal(_)
+        ));
+    }
 
     #[test]
     fn parse_routeros_field_found() {

@@ -739,7 +739,7 @@ agent-side.
 - [Host Runtime](host-runtime.md) -- `HostRuntime` trait, `PosixHostRuntime`,
   `ControllerRuntime`, and runtime selection.
 - [Command Executor](command-executor.md) -- `CommandExecutor` trait, `CommandSpec`, and
-  `LocalCommandExecutor` / `SshCommandExecutor`.
+  `LocalCommandExecutor` / `PosixSshCommandExecutor`.
 - [Update Lifecycle Plugins](update-hooks.md) -- systemd and shell hook plugins for pre/post-update
   hooks.
 - [Autodiscovery](../end-user/autodiscovery.md) -- end-user discovery workflow and ignore rules.

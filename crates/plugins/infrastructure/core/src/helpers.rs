@@ -403,6 +403,7 @@ pub async fn execute_batch_names_command(
 ///
 /// Propagates any error returned by [`execute_and_capture`]:
 /// - Process-level failures → `PluginError::PluginInternal`
+/// - A command that could not be killed → `PluginError::TimedOutUnkillable`
 /// - Non-zero exit code → `PluginError::CommandFailed`
 pub async fn refresh_package_index_command(
     executor: &dyn CommandExecutor,

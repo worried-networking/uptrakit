@@ -379,7 +379,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for DnfPlugin {
                 ],
             ))
             .await
-            .map_err(|e| report!(PluginError::PluginInternal(format!("rpm -q failed: {e}"))))?;
+            .map_err(|e| uptrakit_plugin_infrastructure_core::command_error("rpm -q failed", e))?;
 
         match cmd_output.exit_code {
             0 => {
@@ -491,9 +491,7 @@ impl uptrakit_plugin_infrastructure_core::ReleaseFetcher for DnfPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "dnf check-update failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("dnf check-update failed", e)
             })?;
 
         // Exit code 0 = up to date (no updates), 100 = update available, 1 = error.
@@ -571,9 +569,7 @@ impl uptrakit_plugin_infrastructure_core::ReleaseFetcher for DnfPlugin {
             .execute_quiet(&CommandSpec::exec("dnf", args))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "dnf check-update failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("dnf check-update failed", e)
             })?;
 
         match cmd_output.exit_code {

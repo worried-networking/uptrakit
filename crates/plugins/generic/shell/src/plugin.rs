@@ -69,9 +69,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for ShellPlugin {
             spec = spec.with_timeout(std::time::Duration::from_secs(u64::from(t)));
         }
         let output = self.executor.execute_quiet(&spec).await.map_err(|e| {
-            report!(PluginError::PluginInternal(format!(
-                "version_command failed: {e}"
-            )))
+            uptrakit_plugin_infrastructure_core::command_error("version_command failed", e)
         })?;
 
         let version = output

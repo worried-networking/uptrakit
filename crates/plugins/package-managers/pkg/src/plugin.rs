@@ -238,9 +238,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for PkgPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "pkg query failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("pkg query failed", e)
             })?;
 
         match cmd_output.exit_code {
@@ -339,9 +337,7 @@ impl uptrakit_plugin_infrastructure_core::ReleaseFetcher for PkgPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "pkg rquery failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("pkg rquery failed", e)
             })?;
 
         if cmd_output.exit_code != 0 {
@@ -389,9 +385,7 @@ impl uptrakit_plugin_infrastructure_core::ReleaseFetcher for PkgPlugin {
             .execute_quiet(&CommandSpec::exec("pkg", args))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "pkg rquery failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("pkg rquery failed", e)
             })?;
 
         let parsed: HashMap<String, String> = Self::parse_pkg_query_line(&cmd_output.output)

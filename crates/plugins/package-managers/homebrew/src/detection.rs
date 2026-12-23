@@ -108,9 +108,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for HomebrewPlugin {
             .execute_quiet(&CommandSpec::exec("brew", args))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "brew info failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("brew info failed", e)
             })?;
 
         if cmd_output.exit_code != 0 {

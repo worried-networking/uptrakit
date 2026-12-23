@@ -361,9 +361,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for ApkPlugin {
                     .execute_quiet(&CommandSpec::exec("apk", info_args))
                     .await
                     .map_err(|e| {
-                        report!(PluginError::PluginInternal(format!(
-                            "apk info -v failed: {e}"
-                        )))
+                        uptrakit_plugin_infrastructure_core::command_error("apk info -v failed", e)
                     })?;
 
                 // apk info exits non-zero if any package is not found; treat as partial result.
@@ -442,9 +440,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for ApkPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "apk info -v failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("apk info -v failed", e)
             })?;
 
         // apk info exits non-zero when package is not installed.
@@ -490,9 +486,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for ApkPlugin {
             .execute_quiet(&CommandSpec::exec("apk", args))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "apk info -v failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("apk info -v failed", e)
             })?;
 
         // apk info exits non-zero if any requested package is not installed.

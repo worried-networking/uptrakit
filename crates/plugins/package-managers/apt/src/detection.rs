@@ -30,9 +30,7 @@ impl uptrakit_plugin_infrastructure_core::VersionDetector for AptPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "dpkg-query failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("dpkg-query failed", e)
             })?;
 
         match cmd_output.exit_code {

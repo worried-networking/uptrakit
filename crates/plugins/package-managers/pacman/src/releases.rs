@@ -23,9 +23,7 @@ impl uptrakit_plugin_infrastructure_core::ReleaseFetcher for PacmanPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "pacman -Si failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("pacman -Si failed", e)
             })?;
 
         match cmd_output.exit_code {

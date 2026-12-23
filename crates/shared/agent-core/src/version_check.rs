@@ -1140,4 +1140,227 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 3, "2 retries + 1 initial = 3");
     }
+
+    /// Executor whose every command outlives its kill, counting the runs.
+    #[derive(Default)]
+    struct UnkillableExecutor {
+        runs: std::sync::atomic::AtomicU32,
+    }
+
+    impl UnkillableExecutor {
+        fn runs(&self) -> u32 {
+            self.runs.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn run(&self) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(rootcause::report!(
+                uptrakit_command::CommandError::TimedOutUnkillable
+            ))
+        }
+    }
+
+    #[async_trait]
+    impl uptrakit_command::CommandExecutor for UnkillableExecutor {
+        async fn execute(
+            &self,
+            _spec: &uptrakit_command::CommandSpec,
+            _output_tx: &tokio::sync::mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            self.run()
+        }
+
+        async fn execute_quiet(
+            &self,
+            _spec: &uptrakit_command::CommandSpec,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            self.run()
+        }
+    }
+
+    fn unkillable_runtime() -> (Arc<UnkillableExecutor>, Arc<dyn HostRuntime>) {
+        use uptrakit_plugin_infrastructure_core::{HostCapabilities, StandardHostRuntime};
+        let executor = Arc::new(UnkillableExecutor::default());
+        let runtime = Arc::new(StandardHostRuntime::new(
+            Arc::clone(&executor) as Arc<dyn uptrakit_command::CommandExecutor>,
+            HostCapabilities::default(),
+        ));
+        (executor, runtime)
+    }
+
+    fn assignment(
+        plugin_type: PluginTypeId,
+        package_identifier: &str,
+        config: serde_json::Value,
+    ) -> PluginAssignment {
+        PluginAssignment {
+            plugin_type,
+            package_identifier: package_identifier.to_string(),
+            config,
+        }
+    }
+
+    const SKILL_ID: &str = "https://github.com/obra/superpowers#skills/brainstorming/SKILL.md";
+
+    /// A second run would stack on a process that may still hold a
+    /// package-manager lock, so the retry loop must stop after the first one.
+    #[tokio::test(start_paused = true)]
+    async fn unkillable_command_is_not_retried_by_detect_installed() {
+        let empty = serde_json::json!({});
+        for (plugin_type, package, config) in [
+            (
+                plugin_ids::GENERIC_SHELL,
+                "nginx",
+                serde_json::json!({"version_command": "true"}),
+            ),
+            (plugin_ids::PACKAGE_MANAGER_APK, "nginx", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_APT, "nginx", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_CARGO, "ripgrep", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_DNF, "nginx", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_HOMEBREW, "wget", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_MAS, "497799835", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_PACMAN, "nginx", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_PKG, "nginx", empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_SKILLS, SKILL_ID, empty.clone()),
+            (plugin_ids::PACKAGE_MANAGER_SNAP, "firefox", empty.clone()),
+        ] {
+            let (executor, runtime) = unkillable_runtime();
+            let result = detect_installed(
+                &assignment(plugin_type.clone(), package, config),
+                runtime,
+                &no_ctx(),
+            )
+            .await;
+            assert!(result.is_err(), "{plugin_type}: {result:?}");
+            assert_eq!(executor.runs(), 1, "{plugin_type}: {result:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unkillable_command_is_not_retried_by_fetch_latest() {
+        for (plugin_type, package) in [
+            (plugin_ids::PACKAGE_MANAGER_APK, "nginx"),
+            (plugin_ids::PACKAGE_MANAGER_APT, "nginx"),
+            (plugin_ids::PACKAGE_MANAGER_DNF, "nginx"),
+            (plugin_ids::PACKAGE_MANAGER_HOMEBREW, "wget"),
+            (plugin_ids::PACKAGE_MANAGER_MAS, "497799835"),
+            (plugin_ids::PACKAGE_MANAGER_PACMAN, "nginx"),
+            (plugin_ids::PACKAGE_MANAGER_PKG, "nginx"),
+            (plugin_ids::PACKAGE_MANAGER_SNAP, "firefox"),
+        ] {
+            let (executor, runtime) = unkillable_runtime();
+            let result = fetch_latest(
+                &assignment(plugin_type.clone(), package, serde_json::json!({})),
+                runtime,
+                &no_ctx(),
+            )
+            .await;
+            assert!(result.is_err(), "{plugin_type}: {result:?}");
+            assert_eq!(executor.runs(), 1, "{plugin_type}: {result:?}");
+        }
+    }
+
+    /// The roles below have no retry loop today. They still keep the typed
+    /// error, so a caller that adds one stops at an unkillable command.
+    #[tokio::test]
+    async fn unkillable_command_keeps_its_type_in_discovery_index_and_batch_roles() {
+        fn kind<T>(result: PluginResult<T>) -> Option<PluginError> {
+            result.err().map(|e| e.into_current_context())
+        }
+        let config = serde_json::json!({});
+        let mut wrong = Vec::new();
+        let mut check = |role: &str, plugin_type: &PluginTypeId, error: Option<PluginError>| {
+            if !matches!(error, Some(PluginError::TimedOutUnkillable)) {
+                wrong.push(format!("{plugin_type} {role}: {error:?}"));
+            }
+        };
+
+        for plugin_type in [
+            plugin_ids::DISCOVERY_PROXMOX_HELPER_SCRIPTS,
+            plugin_ids::PACKAGE_MANAGER_APK,
+            plugin_ids::PACKAGE_MANAGER_APT,
+            plugin_ids::PACKAGE_MANAGER_CARGO,
+            plugin_ids::PACKAGE_MANAGER_DNF,
+            plugin_ids::PACKAGE_MANAGER_HOMEBREW,
+            plugin_ids::PACKAGE_MANAGER_MAS,
+            plugin_ids::PACKAGE_MANAGER_NPM,
+            plugin_ids::PACKAGE_MANAGER_PACMAN,
+            plugin_ids::PACKAGE_MANAGER_PKG,
+            plugin_ids::PACKAGE_MANAGER_SKILLS,
+            plugin_ids::PACKAGE_MANAGER_SNAP,
+        ] {
+            let roles = &get_descriptor(plugin_type.as_str())
+                .expect("descriptor")
+                .roles;
+            let slot = roles.discoverer.as_ref().expect("discoverer");
+            let plugin = (slot.create)(&config, unkillable_runtime().1).expect("create");
+            check(
+                "discover",
+                &plugin_type,
+                kind(plugin.discover_software().await),
+            );
+        }
+
+        for plugin_type in [
+            plugin_ids::PACKAGE_MANAGER_APK,
+            plugin_ids::PACKAGE_MANAGER_APT,
+            plugin_ids::PACKAGE_MANAGER_DNF,
+            plugin_ids::PACKAGE_MANAGER_HOMEBREW,
+            plugin_ids::PACKAGE_MANAGER_PACMAN,
+            plugin_ids::PACKAGE_MANAGER_PKG,
+        ] {
+            let roles = &get_descriptor(plugin_type.as_str())
+                .expect("descriptor")
+                .roles;
+            let slot = roles.package_indexer.as_ref().expect("indexer");
+            let plugin = (slot.create)(&config, unkillable_runtime().1).expect("create");
+            check(
+                "refresh",
+                &plugin_type,
+                kind(plugin.refresh_package_index().await),
+            );
+        }
+
+        for plugin_type in [
+            plugin_ids::PACKAGE_MANAGER_APK,
+            plugin_ids::PACKAGE_MANAGER_HOMEBREW,
+        ] {
+            let roles = &get_descriptor(plugin_type.as_str())
+                .expect("descriptor")
+                .roles;
+            let slot = roles.version_detector.as_ref().expect("detector");
+            let plugin = (slot.create)(&config, unkillable_runtime().1).expect("create");
+            let items = [BatchDetectItem::new("wget")];
+            check(
+                "batch_detect",
+                &plugin_type,
+                kind(plugin.batch_detect(&items).await),
+            );
+        }
+
+        for plugin_type in [
+            plugin_ids::PACKAGE_MANAGER_DNF,
+            plugin_ids::PACKAGE_MANAGER_HOMEBREW,
+            plugin_ids::PACKAGE_MANAGER_PKG,
+        ] {
+            let roles = &get_descriptor(plugin_type.as_str())
+                .expect("descriptor")
+                .roles;
+            let slot = roles.release_fetcher.as_ref().expect("fetcher");
+            let plugin = (slot.create)(
+                &config,
+                unkillable_runtime().1,
+                &ReleaseFetchContext::none(),
+            )
+            .expect("create");
+            let items = [BatchFetchItem::new("wget")];
+            check(
+                "batch_fetch",
+                &plugin_type,
+                kind(plugin.batch_fetch(&items).await),
+            );
+        }
+
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

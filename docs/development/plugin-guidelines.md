@@ -847,7 +847,8 @@ propagate automatically.
 
 Plugins do not spawn processes directly. Instead, each POSIX plugin receives an `Arc<dyn CommandExecutor>` via `require_posix_executor(&runtime)` at
 construction time and delegates all command execution through that trait. This decouples plugin logic from the execution transport, enabling the same
-plugin code to run commands locally (via `LocalCommandExecutor`) or remotely (via `SshCommandExecutor`).
+plugin code to run commands locally (via `LocalCommandExecutor`) or remotely
+(via `PosixSshCommandExecutor`).
 
 See [Command Executor](command-executor.md) for the full trait reference, `CommandSpec` constructors, and guidance on implementing custom executors.
 
@@ -909,10 +910,14 @@ let output = execute_and_capture(
 ```
 
 This helper calls `execute_quiet`, maps any spawn/IO error to `PluginError::PluginInternal(context)`, and propagates a non-zero exit code as
-`PluginError::CommandFailed(code)`. Use it instead of inline `.execute_quiet()` + `.map_err()` boilerplate.
+`PluginError::CommandFailed(code)`. A command that could not be killed stays
+`PluginError::TimedOutUnkillable`, which is not retryable. Use the helper
+instead of inline `.execute_quiet()` + `.map_err()` boilerplate.
 
 **Do not use it** for commands where a non-zero exit code has a meaningful non-error interpretation (e.g. `rpm -q` exit 1 = package not installed,
-`dnf check-update` exit 100 = updates available). In those cases, call `execute_quiet` directly and inspect `exit_code`.
+`dnf check-update` exit 100 = updates available). In those cases, call
+`execute_quiet` directly, inspect `exit_code`, and map the error with
+`command_error(context, error)`, which keeps `TimedOutUnkillable` too.
 
 ### Declaring privileged commands with `required_sudo_commands()`
 

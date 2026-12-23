@@ -76,9 +76,10 @@ impl SkillsPlugin {
                     tracing::debug!("skill lock file absent (sentinel exit {LOCK_ABSENT_EXIT})");
                     return Ok(None);
                 }
-                bail!(PluginError::PluginInternal(format!(
-                    "failed to read skill lock file: {e}"
-                )))
+                Err(uptrakit_plugin_infrastructure_core::command_error(
+                    "failed to read skill lock file",
+                    e,
+                ))
             }
         }
     }

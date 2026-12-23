@@ -49,6 +49,29 @@ uptrakit_shared_macros::impl_report_conversion!(
     }
 );
 
+/// Map a failed [`CommandExecutor`] call to the [`PluginError`] a plugin returns.
+///
+/// An unkillable command stays [`PluginError::TimedOutUnkillable`], so a retry
+/// loop stops at it: a second run would stack on a process that may still hold
+/// a lock. Every other error becomes a [`PluginError::PluginInternal`] that
+/// holds `context` and the error message.
+///
+/// `context` says what failed, for example `"pacman -Q failed"`.
+pub fn command_error(
+    context: &str,
+    error: Report<uptrakit_command::CommandError>,
+) -> Report<PluginError> {
+    if matches!(
+        error.current_context(),
+        uptrakit_command::CommandError::TimedOutUnkillable
+    ) {
+        return error
+            .context_to::<PluginError>()
+            .attach(context.to_string());
+    }
+    report!(PluginError::PluginInternal(format!("{context}: {error}")))
+}
+
 /// Execute a command quietly and capture its stdout as a [`String`].
 ///
 /// This is the canonical helper for package-manager plugins that need to run a
@@ -61,7 +84,9 @@ uptrakit_shared_macros::impl_report_conversion!(
 /// 1. Calls [`CommandExecutor::execute_quiet`] with `cmd`.
 /// 2. On a process-level error (spawn failure, I/O error, timeout, …), logs a
 ///    warning and propagates a [`PluginError::PluginInternal`] that includes
-///    `context` and the underlying error message.
+///    `context` and the underlying error message. A command that could not be
+///    killed propagates [`PluginError::TimedOutUnkillable`] instead (see
+///    [`command_error`]).
 /// 3. On a non-zero exit code, propagates [`PluginError::CommandFailed`] with
 ///    that exit code.
 /// 4. On success (`exit_code == 0`) returns the captured stdout as a `String`.
@@ -97,9 +122,7 @@ pub async fn execute_and_capture(
 ) -> crate::error::Result<String> {
     let cmd_output = executor.execute_quiet(&cmd).await.map_err(|e| {
         tracing::warn!(context, error = ?e, "command failed");
-        report!(PluginError::PluginInternal(format!(
-            "{context} failed: {e}"
-        )))
+        command_error(&format!("{context} failed"), e)
     })?;
 
     if cmd_output.exit_code != 0 {
@@ -140,6 +163,34 @@ mod tests {
         ));
         assert!(!converted.current_context().is_retryable());
         assert!(PluginError::KilledBySignal(9).is_retryable());
+    }
+
+    #[test]
+    fn command_error_keeps_an_unkillable_command_typed() {
+        let error = command_error(
+            "dpkg-query failed",
+            report!(uptrakit_command::CommandError::TimedOutUnkillable),
+        );
+        assert!(matches!(
+            error.current_context(),
+            PluginError::TimedOutUnkillable
+        ));
+        assert!(error.to_string().contains("dpkg-query failed"), "{error}");
+    }
+
+    #[test]
+    fn command_error_wraps_other_errors_with_the_context() {
+        let error = command_error(
+            "dpkg-query failed",
+            report!(uptrakit_command::CommandError::TimedOut),
+        );
+        assert!(
+            matches!(
+                error.current_context(),
+                PluginError::PluginInternal(message) if message.starts_with("dpkg-query failed: ")
+            ),
+            "{error}"
+        );
     }
 
     /// Minimal inline executor for unit tests in this module.

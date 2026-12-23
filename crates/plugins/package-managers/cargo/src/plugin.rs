@@ -183,9 +183,7 @@ impl uptrakit_plugin_infrastructure_core::Discoverer for CargoPlugin {
             ))
             .await
             .map_err(|e| {
-                report!(PluginError::PluginInternal(format!(
-                    "cargo install --list failed: {e}"
-                )))
+                uptrakit_plugin_infrastructure_core::command_error("cargo install --list failed", e)
             })?;
 
         if cmd_output.exit_code != 0 {

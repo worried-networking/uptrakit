@@ -88,13 +88,17 @@ in the `dpkg` database:
 
 ## Required `sudoers` Entries
 
-The agent runs as an unprivileged user (typically `uptrakit`). Two `apt-get` commands
-require `sudo` access without a password:
+The agent runs as an unprivileged user (typically `uptrakit`). Three `apt-get`
+commands require `sudo` access without a password:
 
 ```text
-uptrakit ALL=(ALL) TIMEOUT=730 NOPASSWD: /usr/bin/apt-get update *
-uptrakit ALL=(ALL) NOPASSWD: /usr/bin/apt-get install *
+uptrakit ALL=(root) TIMEOUT=730 NOPASSWD: SETENV: /usr/bin/apt-get update *
+uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get install *
+uptrakit ALL=(root) NOPASSWD: SETENV: /usr/bin/apt-get -o Dir\:\:Etc\:\:Preferences\=/tmp/uptrakit-apt-batch.pref upgrade *
 ```
+
+`SETENV:` lets the agent set `DEBIAN_FRONTEND=noninteractive` for each command.
+The `upgrade` entry is for batch updates.
 
 `TIMEOUT=730` is the root-side time limit for the index refresh. The host
 status check reports sudoers drift when the grant lacks it. Remove
@@ -112,7 +116,7 @@ sudo visudo -c -f /etc/sudoers.d/uptrakit
 
 > [!CAUTION]
 > These rules restrict the allowed `sudo` invocations to
-> `apt-get update` and `apt-get install` only. See
+> `apt-get update`, `apt-get install` and the batch `apt-get upgrade` only. See
 > [Filesystem and Dependency Security](../../security/filesystem-dependency-security.md)
 > for background on the agent's privilege model.
 
