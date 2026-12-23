@@ -423,13 +423,24 @@ async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
 /// Also, the id of an empty group can belong to another process by now.
 pub(crate) async fn terminate_leaderless_group<F: Future<Output = GroupProbe>>(
     pgid: i32,
+    probe: impl FnMut(i32) -> F,
+    bounds: KillBounds,
+) -> bool {
+    escalate_leaderless_with_probe(pgid, probe, signal_group, bounds).await
+}
+
+/// The leaderless escalation with an injectable group signaller, as in
+/// [`escalate_with_probe`]: an unprivileged test cannot create EPERM for real.
+async fn escalate_leaderless_with_probe<F: Future<Output = GroupProbe>>(
+    pgid: i32,
     mut probe: impl FnMut(i32) -> F,
+    mut signal: impl FnMut(i32, Signal) -> GroupSignal,
     bounds: KillBounds,
 ) -> bool {
     if probe(pgid).await != GroupProbe::Present {
         return false;
     }
-    if signal_group(pgid, Signal::TERM) == GroupSignal::PermissionDenied {
+    if signal(pgid, Signal::TERM) == GroupSignal::PermissionDenied {
         tracing::warn!(
             pid = pgid,
             "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
@@ -438,7 +449,7 @@ pub(crate) async fn terminate_leaderless_group<F: Future<Output = GroupProbe>>(
     }
     let grace_deadline = tokio::time::Instant::now() + bounds.grace;
     wait_no_live_member(|| probe(pgid), grace_deadline).await;
-    signal_group(pgid, Signal::KILL);
+    signal(pgid, Signal::KILL);
     group_empty_by(pgid, probe, tokio::time::Instant::now() + bounds.reap).await
 }
 
@@ -948,6 +959,77 @@ mod tests {
         assert!(logs_contain("WARN"));
         kill_process_group(pid);
         child.wait().await.expect("reap child");
+    }
+
+    /// EPERM on the group SIGTERM of a group without a leader gives "not
+    /// reaped" at once: no grace wait and no SIGKILL. Both seams are injected,
+    /// so no process gets a signal.
+    #[tracing_test::traced_test]
+    #[tokio::test(start_paused = true)]
+    async fn leaderless_eperm_on_sigterm_returns_not_reaped_at_once_without_sigkill() {
+        let pgid = 4242;
+        let mut calls = Vec::new();
+        let started = tokio::time::Instant::now();
+        let reaped = escalate_leaderless_with_probe(
+            pgid,
+            |_| std::future::ready(GroupProbe::Present),
+            |p, sig| {
+                calls.push((p, sig));
+                GroupSignal::PermissionDenied
+            },
+            KillBounds::PRODUCTION,
+        )
+        .await;
+        assert!(!reaped);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(calls, vec![(pgid, Signal::TERM)]);
+        assert!(logs_contain(
+            "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
+        ));
+        assert!(logs_contain("WARN"));
+    }
+
+    /// A member that outlives the leader and never goes away gets SIGKILL
+    /// after 10 s and is reported as "not reaped" 5 s later. Only EPERM ends
+    /// the escalation early, so a SIGTERM that failed for another reason takes
+    /// the same path. The literals are the design's values, so a change of
+    /// either bound fails here.
+    #[tokio::test(start_paused = true)]
+    async fn leaderless_surviving_member_gets_sigkill_and_is_not_reaped() {
+        let pgid = 4242;
+        let slack = Duration::from_secs(1);
+        for term_answer in [GroupSignal::Delivered, GroupSignal::Failed] {
+            let mut calls = Vec::new();
+            let started = tokio::time::Instant::now();
+            let reaped = escalate_leaderless_with_probe(
+                pgid,
+                |_| std::future::ready(GroupProbe::Present),
+                |p, sig| {
+                    calls.push((p, sig, started.elapsed()));
+                    if sig == Signal::TERM {
+                        term_answer
+                    } else {
+                        GroupSignal::Delivered
+                    }
+                },
+                KillBounds::PRODUCTION,
+            )
+            .await;
+            let total = started.elapsed();
+            assert!(!reaped, "{term_answer:?}");
+            let [(term_pgid, term, _), (kill_pgid, kill, kill_after)] = calls[..] else {
+                panic!("{term_answer:?}: want SIGTERM then SIGKILL, got {calls:?}");
+            };
+            assert_eq!((term_pgid, term), (pgid, Signal::TERM), "{term_answer:?}");
+            assert_eq!((kill_pgid, kill), (pgid, Signal::KILL), "{term_answer:?}");
+            assert!(kill_after >= Duration::from_secs(10), "{kill_after:?}");
+            assert!(
+                kill_after < Duration::from_secs(10) + slack,
+                "{kill_after:?}"
+            );
+            assert!(total >= Duration::from_secs(15), "{total:?}");
+            assert!(total < Duration::from_secs(15) + slack, "{total:?}");
+        }
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).
