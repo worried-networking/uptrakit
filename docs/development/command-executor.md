@@ -143,10 +143,13 @@ process that the command started on purpose. A `DrainOnAbandon` command
 cancelled from outside before its deadline is abandoned passively and keeps
 running.
 
-While the guard is armed, its signal must not hit another process group. So the
-executor reads the output to its end first and reaps the leader last. An exited
-leader that is not reaped keeps the group id in use, also when every other
-member has exited. `LocalRemoteExecutor` uses the same order.
+While the command runs, a signal of the armed guard must not hit another process
+group. So the executor reads the output to its end first and reaps the leader
+last. An exited leader that is not reaped keeps the group id in use, also when
+every other member has exited. `LocalRemoteExecutor` uses the same order. The
+kill escalation reaps the leader earlier. Then the remaining members keep the
+group id in use. The final SIGKILL can follow the exit of the last member by up
+to one poll interval (50 ms). This remainder is accepted.
 
 A command started from a foreground terminal (development, `cargo run`, a
 manually started agent) is no longer in the terminal's foreground process group

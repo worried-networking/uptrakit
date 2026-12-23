@@ -426,7 +426,7 @@ SudoAwareCommandExecutor { inner: PosixSshCommandExecutor, context: SudoContext 
      │
      │  spec.privileged && context.should_use_sudo()
      ▼
-CommandSpec { Exec { program: "sudo", args: ["apt-get", "install", ...] } }
+CommandSpec { Exec { program: "sudo", args: ["-n", "--", "apt-get", "install", ...] } }
 ```
 
 `SudoContext` is built from the database columns:

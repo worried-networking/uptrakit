@@ -301,9 +301,11 @@ pub fn kill_process_group(pid: i32) {
 /// reaped on its own, and after the escalation: a later signal could hit a
 /// reused pgid or a background process the command started on purpose.
 ///
-/// The holder must reap the leader last, after the output has ended. An
-/// unreaped leader keeps the pgid in use, so the armed guard signals only the
-/// command's own group.
+/// While the command runs, the holder must reap the leader last, after the
+/// output has ended. An unreaped leader keeps the pgid in use, so the armed
+/// guard signals only the command's own group. The deadline kill reaps the
+/// leader earlier. Then the remaining members keep the pgid in use, and the kill
+/// ends within one poll interval after the last one exits.
 pub(crate) struct GroupKillGuard {
     pid: i32,
     armed: bool,
