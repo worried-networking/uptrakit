@@ -1302,6 +1302,7 @@ mod tests {
             (list("/usr/bin/apt-get [t-v]pdate *"), No),
             (list("/usr/bin/apt-get []u-]pdate *"), No),
             (list("/usr/bin/apt-get [!a-t]pdate *"), No),
+            (list("/usr/bin/apt-get [!]x]pdate *"), No),
             (list("/usr/bin/apt-get ?pdate *"), No),
             (list("/usr/bin/apt-ge?"), No),
             (list("/usr/bin/"), No),
@@ -1384,6 +1385,7 @@ mod tests {
             (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 /usr/bin/apt-get"), Command),
             (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 ALL"), Command),
             (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25, sha256:7eb0af386085bf9da30f0f4c7a3fdce7086f0fb0fedb1a6cfb288a254619afb8 !ALL"), Command),
+            (list("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 /usr/bin/true, /usr/bin/apt-get update *"), No),
             (list("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 /usr/bin/apt-get"), Command),
         ];
         for (grants, expected) in cases {
