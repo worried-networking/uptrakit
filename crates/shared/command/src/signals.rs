@@ -300,6 +300,10 @@ pub fn kill_process_group(pid: i32) {
 /// escalation still ends in the group SIGKILL. Disarmed once the leader is
 /// reaped on its own, and after the escalation: a later signal could hit a
 /// reused pgid or a background process the command started on purpose.
+///
+/// The holder must reap the leader last, after the output has ended. An
+/// unreaped leader keeps the pgid in use, so the armed guard signals only the
+/// command's own group.
 pub(crate) struct GroupKillGuard {
     pid: i32,
     armed: bool,
@@ -466,6 +470,30 @@ pub(crate) fn deadline_error(reaped: bool) -> crate::CommandError {
     } else {
         crate::CommandError::TimedOutUnkillable
     }
+}
+
+/// Test helper: wait up to 5 s for the group leader to exit, and return
+/// whether it stays a zombie after that. An unreaped leader keeps its id in
+/// use, so no other process group can get the same id.
+#[cfg(test)]
+pub(crate) async fn exited_leader_keeps_its_id(pid: i32) -> bool {
+    let state = || {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("run ps");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !state().is_empty() && !state().starts_with('Z') {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the leader did not exit within 5 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    state().starts_with('Z')
 }
 
 /// Test helper: wait up to 2 s for the process group to be empty, under the

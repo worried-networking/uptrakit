@@ -7,6 +7,7 @@
 
 use async_trait::async_trait;
 use rootcause::prelude::*;
+use tokio::io::AsyncReadExt;
 
 use crate::error::CommandError;
 
@@ -99,7 +100,7 @@ async fn exec_with_shell(
     command: &str,
     deadline: std::time::Duration,
 ) -> crate::Result<RemoteCommandResult> {
-    let child = tokio::process::Command::new(shell)
+    let mut child = tokio::process::Command::new(shell)
         .arg("-c")
         .arg(command)
         // Provisioning runs unattended (PVEHS `/usr/bin/update` calls it);
@@ -119,18 +120,35 @@ async fn exec_with_shell(
             .unwrap_or(0),
         true,
     );
-    let output = match tokio::time::timeout(deadline, child.wait_with_output()).await {
-        Ok(result) => {
-            group_guard.disarm();
-            result.map_err(|e| report!(CommandError::CommandWait(e)))?
-        }
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| report!(CommandError::CaptureFailed("stdout".to_string())))?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| report!(CommandError::CaptureFailed("stderr".to_string())))?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    // Reap the leader last, not with `wait_with_output`: until then its process
+    // entry keeps the group id in use, so the armed guard cannot hit a group
+    // that has reused the id.
+    let run = async {
+        tokio::try_join!(
+            stdout_pipe.read_to_end(&mut stdout),
+            stderr_pipe.read_to_end(&mut stderr),
+        )?;
+        let status = child.wait().await;
+        group_guard.disarm();
+        status
+    };
+    let status = match tokio::time::timeout(deadline, run).await {
+        Ok(result) => result.map_err(|e| report!(CommandError::CommandWait(e)))?,
         Err(_elapsed) => bail!(CommandError::TimedOut),
     };
     Ok(RemoteCommandResult {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        exit_code: output
-            .status
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit_code: status
             .code()
             .and_then(|c| u32::try_from(c).ok())
             .unwrap_or(u32::MAX),
@@ -164,6 +182,39 @@ mod tests {
             !finished.exists(),
             "a background member survived the deadline"
         );
+    }
+
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// The shell has exited and a process outside its group holds the output.
+    /// The group id must stay reserved until the deadline kill, so that the
+    /// kill cannot hit another process group.
+    #[tokio::test]
+    async fn local_exec_keeps_the_group_id_reserved_until_the_deadline() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        let script = format!(
+            "perl -e 'setpgrp(0,0); sleep 5' & echo $$ > '{}'",
+            pid_file.display()
+        );
+        let task =
+            tokio::spawn(
+                async move { exec_local(&script, std::time::Duration::from_secs(3)).await },
+            );
+        let pid: i32 = loop {
+            let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            if let Ok(pid) = text.trim().parse() {
+                break pid;
+            }
+            assert!(!task.is_finished(), "the shell must write its id");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        let reserved = crate::signals::exited_leader_keeps_its_id(pid).await;
+        let err = task
+            .await
+            .expect("the task joins")
+            .expect_err("deadline must fire");
+        assert!(matches!(err.current_context(), CommandError::TimedOut));
+        assert!(reserved, "the group id was free while the guard was armed");
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).

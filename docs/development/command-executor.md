@@ -118,8 +118,8 @@ escalation lives in `crates/shared/command/src/signals.rs`
    reported as failed.
 
 A leader can exit before the deadline while a member of its group keeps the
-output open. `terminate_leaderless_group` then does the same steps without the
-leader. If the group has no live member, a process outside the group holds the
+output open. The deadline path then reaps the leader and
+`terminate_leaderless_group` does the same steps without it. If the group has no live member, a process outside the group holds the
 output. No signal is sent and the kill is reported as failed.
 
 The group-empty check is a signal-0 probe plus a procfs scan (`GroupProbe`:
@@ -138,11 +138,15 @@ procfs and the check relies on signal-0 alone.
 armed at spawn for `CloseOnAbandon` specs. It is armed for every spec once the
 deadline fires. So a cancellation during the escalation still ends in the group
 SIGKILL. The guard is disarmed when the command completes and after the
-escalation. It is disarmed earlier when the leader exits and no live member is
-left in the group. A later signal could hit a reused process group or a
-background process that the command started on purpose. A `DrainOnAbandon`
-command cancelled from outside before its deadline is abandoned passively and
-keeps running.
+escalation. A later signal could hit a reused process group or a background
+process that the command started on purpose. A `DrainOnAbandon` command
+cancelled from outside before its deadline is abandoned passively and keeps
+running.
+
+While the guard is armed, its signal must not hit another process group. So the
+executor reads the output to its end first and reaps the leader last. An exited
+leader that is not reaped keeps the group id in use, also when every other
+member has exited. `LocalRemoteExecutor` uses the same order.
 
 A command started from a foreground terminal (development, `cargo run`, a
 manually started agent) is no longer in the terminal's foreground process group

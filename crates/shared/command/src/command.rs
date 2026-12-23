@@ -212,7 +212,7 @@ pub(crate) async fn run_command_exec_impl(
 async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>(
     request: ExecRequest<'_>,
     output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
-    mut probe: impl FnMut(i32) -> F,
+    probe: impl FnMut(i32) -> F,
     bounds: crate::signals::KillBounds,
 ) -> crate::Result<(String, i32)> {
     let ExecRequest {
@@ -361,15 +361,13 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
             ));
         };
         let run = async {
-            let status = child.wait().await?;
-            // A live member keeps the pgid in use, so the guard can stay armed
-            // until the output ends. Without one, the pgid can be reused.
-            if probe(pgid).await != crate::signals::GroupProbe::Present {
-                group_guard.disarm();
-            }
+            // Reap the leader last. Until then its process entry keeps the
+            // pgid in use, also when the group has no other member left, so
+            // the armed guard cannot hit a group that has reused the id.
             let (stdout, stderr) = tokio::join!(stdout_handle, stderr_handle);
+            let status = child.wait().await;
             group_guard.disarm();
-            Ok::<_, std::io::Error>((status, stdout, stderr))
+            status.map(|status| (status, stdout, stderr))
         };
         tokio::pin!(run);
         let before_warn = tokio::select! {
@@ -409,10 +407,11 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         // The group probe behind `reaped` cannot prove that nobody holds the
         // pipes.
         group_guard.arm();
-        let reaped = if child.id().is_some() {
-            crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await
-        } else {
+        let leader_exited = matches!(child.try_wait(), Ok(Some(_)));
+        let reaped = if leader_exited {
             crate::signals::terminate_leaderless_group(pgid, probe, bounds).await
+        } else {
+            crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await
         };
         group_guard.disarm();
         if !reaped {
@@ -1183,16 +1182,97 @@ mod tests {
         });
         let line = rx.recv().await.expect("the pgid line");
         let pgid: i32 = line.text.trim().parse().expect("pgid parses");
-        let leader = rustix::process::Pid::from_raw(pgid).expect("pid");
-        while rustix::process::test_kill_process(leader).is_ok() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let reserved = crate::signals::exited_leader_keeps_its_id(pgid).await;
         task.abort();
         task.await.expect_err("the command was cancelled");
         let empty = crate::signals::wait_real_group_empty(pgid).await;
         crate::signals::kill_process_group(pgid);
         assert!(empty, "the background child must be killed");
+        assert!(
+            reserved,
+            "the leader must not be reaped before the output ends"
+        );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The leader exits, then the last member of its group exits, and a process
+    /// outside the group holds the output. The group id must stay reserved,
+    /// because a cancellation still signals it.
+    #[tokio::test]
+    async fn the_group_id_stays_reserved_after_the_last_member_exits() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let task = tokio::spawn(async move {
+            run_command_exec(
+                "sh",
+                &[
+                    "-c".to_owned(),
+                    "perl -e 'setpgrp(0,0); sleep 4' & sleep 0.5 & echo $$".to_owned(),
+                ],
+                None,
+                &tx,
+            )
+            .await
+        });
+        let line = rx.recv().await.expect("the pgid line");
+        let pgid: i32 = line.text.trim().parse().expect("pgid parses");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let reserved = crate::signals::exited_leader_keeps_its_id(pgid).await;
+        let running = !task.is_finished();
+        task.abort();
+        task.await.expect_err("the command was cancelled");
+        assert!(running, "the output holder must keep the command open");
+        assert!(reserved, "the group id was free while the guard was armed");
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The leader has exited, its group is empty, and a process outside the
+    /// group holds the output at the deadline. After the probe that finds the
+    /// group empty, its id is not used again: the later answers stand for
+    /// another process group that has reused the id.
+    #[tokio::test]
+    async fn deadline_uses_the_id_of_an_empty_group_only_for_one_probe() {
+        let answers = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&answers);
+        let args = [
+            "-c".to_owned(),
+            "perl -e 'setpgrp(0,0); sleep 4' & sleep 0.3".to_owned(),
+        ];
+        let request = ExecRequest {
+            program: "sh",
+            args: &args,
+            working_dir: None,
+            envs: &[],
+            timeout: Duration::from_secs(1),
+            abandonment: AbandonmentPolicy::CloseOnAbandon,
+        };
+        let bounds = crate::signals::KillBounds {
+            grace: Duration::from_millis(300),
+            reap: Duration::from_millis(300),
+        };
+        let probe = move |pgid| {
+            let seen = std::sync::Arc::clone(&seen);
+            async move {
+                let first = seen.lock().is_empty();
+                let answer = if first {
+                    crate::signals::probe_group(pgid).await
+                } else {
+                    crate::signals::GroupProbe::Present
+                };
+                seen.lock().push(answer);
+                answer
+            }
+        };
+        let err = run_command_exec_probed(request, None, probe, bounds)
+            .await
+            .expect_err("the deadline must fire");
+        assert_eq!(*answers.lock(), vec![crate::signals::GroupProbe::Empty]);
+        assert!(
+            matches!(
+                err.current_context(),
+                crate::CommandError::TimedOutUnkillable
+            ),
+            "got {err:?}"
+        );
     }
 
     /// The deadline can end the join after one reader was awaited to its end.
