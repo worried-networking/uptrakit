@@ -131,34 +131,18 @@ the paused state.
   Tokio's virtual clock) cannot use `start_paused = true` — it has no
   effect on `time::OffsetDateTime`. See
   [**Wall-Clock Time Injection**](#wall-clock-time-injection) below.
-- Kill-path tests spawn a **real child process** and assert the deadline or
-  abandonment behaviour around it. Examples are `uptrakit-command`'s
-  `execute`/`execute_quiet` timeout and `AbandonmentPolicy` tests. They must use
-  real short timeouts. With time paused the runtime auto-advances to the next
-  pending timer whenever it has nothing else to poll. The virtual clock cannot
-  see the wait on a real child's pipes and exit status. So the deadline fires
-  before the child has done any work, and the test asserts nothing. These tests
-  pay real wall-clock time. A deadline needs a few hundred milliseconds to fire.
-  Proof that an abandoned child did or did not run to completion needs a second
-  or two. Keep every delay the shortest one the assertion tolerates, and comment
-  the exception at the test. The other kill-path tests in
-  `crates/shared/command/src/` use the same exception: escalation
-  (`escalation_*`), group guard, signal death, reader abort and surviving
-  member. Each one carries the comment
-  "documented kill-path exception".
-
-  Some kill-path tests use a paused clock, because they assert only how long
-  the executor waits and nothing about the child:
-
-  - `exec_command_applies_the_default_command_deadline` in `remote_executor.rs`
-    (`DEFAULT_COMMAND_TIMEOUT` applies)
-  - `escalation_reports_surviving_member_as_not_reaped` in `signals.rs` (the
-    production `KILL_GRACE` and `KILL_REAP_GRACE` apply)
-  - `deadline_expiry_waits_the_production_grace` in `command.rs` (the deadline
-    path uses the production bounds). It holds the clock with a blocking task
-    until the child is ready.
-  - `a_command_that_completes_above_80_percent_is_logged_with_its_duration` in
-    `command.rs`. It holds the clock with a blocking task until the child ends.
+- Kill-path tests that spawn a **real child process** and assert the
+  deadline or abandonment behaviour around it (`uptrakit-command`'s
+  `execute`/`execute_quiet` timeout and `AbandonmentPolicy` tests) must use
+  real short timeouts. With time paused the runtime auto-advances to the
+  next pending timer whenever it has nothing else to poll — and waiting on
+  a real child's pipes and exit status is not something the virtual clock
+  can see — so the deadline fires before the child has done any work and
+  the test asserts nothing. These tests pay real wall-clock time (a few
+  hundred milliseconds for a deadline to fire, a second or two to prove an
+  abandoned child did or did not run to completion); keep every delay the
+  shortest one the assertion tolerates, and comment the exception at the
+  test.
 
   `group_kill_escalates_to_sigkill_when_term_is_trapped` shortens the
   SIGTERM-to-SIGKILL grace through the `escalate_with_probe` seam so it stays

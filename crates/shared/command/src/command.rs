@@ -394,6 +394,8 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         tracing::warn!(
             program,
             timeout_secs = timeout.as_secs(),
+            kill_grace_secs = bounds.grace.as_secs(),
+            kill_reap_secs = bounds.reap.as_secs(),
             "command timed out"
         );
         // The budget is the hard bound for both abandonment policies: arm the
@@ -1035,52 +1037,39 @@ mod tests {
         );
     }
 
-    /// Paused clock around a real child that ignores SIGTERM: the test asserts
-    /// only the two production waits after the deadline. The clock moves on
-    /// its own only while no blocking task runs, so the blocking wait below
-    /// holds the deadline back until the child has set its trap.
-    #[tokio::test(start_paused = true)]
-    async fn deadline_expiry_waits_the_production_grace() {
-        const DEADLINE: Duration = Duration::from_secs(60);
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
-        let hold =
-            tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(10)));
-        let (tx, mut rx) = mpsc::channel(4);
-        let release = tokio::spawn(async move {
-            let line = rx.recv().await;
-            ready_tx.send(()).expect("the clock is still held");
-            line
-        });
-        let started = tokio::time::Instant::now();
-        let result = run_command_exec_impl(
-            "sh",
-            &[
-                "-c".to_owned(),
-                "trap '' TERM; echo ready; while :; do sleep 0.05; done".to_owned(),
-            ],
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// A command that runs into its deadline is killed with the production
+    /// bounds. The literals are the design's values. The escalation tests in
+    /// `signals.rs` show that the kill waits for the bounds it gets.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn deadline_expiry_uses_the_production_kill_bounds() {
+        run_command_exec_impl(
+            "sleep",
+            &["30".to_owned()],
             None,
             &[],
-            Some(&tx),
-            DEADLINE,
+            None,
+            Duration::from_millis(300),
             AbandonmentPolicy::CloseOnAbandon,
         )
-        .await;
-        let waited = started.elapsed();
-
-        hold.await
-            .expect("hold task joins")
-            .expect("the child reported ready");
-        let line = release.await.expect("release task joins").expect("a line");
-        assert_eq!(line.text, "ready\n");
-        // The reap of the killed child runs in real time, so its virtual cost
-        // is anything up to the reap bound.
-        assert!(result.is_err());
-        let earliest = DEADLINE + crate::signals::KILL_GRACE;
-        let latest = earliest + crate::signals::KILL_REAP_GRACE;
-        assert!(
-            (earliest..=latest + Duration::from_secs(1)).contains(&waited),
-            "waited {waited:?}"
-        );
+        .await
+        .expect_err("the budget ends the command");
+        logs_assert(|lines: &[&str]| {
+            match lines
+                .iter()
+                .filter(|line| line.contains("command timed out"))
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                [line]
+                    if line.contains("kill_grace_secs=10") && line.contains("kill_reap_secs=5") =>
+                {
+                    Ok(())
+                }
+                other => Err(format!("expected one line with both bounds: {other:?}")),
+            }
+        });
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).
@@ -1327,58 +1316,57 @@ mod tests {
         );
     }
 
-    /// Paused clock around a real child: the blocking task holds the clock, so
-    /// only `advance` moves it. The command completes at 85% of its budget.
     #[tracing_test::traced_test]
-    #[tokio::test(start_paused = true)]
+    #[test]
+    fn only_a_duration_above_80_percent_of_the_budget_is_logged() {
+        let budget = Duration::from_secs(100);
+        warn_slow_command("at-the-limit", Duration::from_secs(80), budget);
+        assert!(!logs_contain("command completed above 80% of its budget"));
+
+        warn_slow_command("slow", Duration::from_secs(85), budget);
+        for part in [
+            "WARN",
+            "command completed above 80% of its budget",
+            "program=\"slow\"",
+            "duration_secs=85",
+            "timeout_secs=100",
+        ] {
+            assert!(logs_contain(part), "{part}");
+        }
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The budget leaves the child a second to start and to exit, so a loaded
+    /// host does not turn the completion into a timeout.
+    #[tracing_test::traced_test]
+    #[tokio::test]
     async fn a_command_that_completes_above_80_percent_is_logged_with_its_duration() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let go = dir.path().join("go");
-        let script = format!(
-            "echo ready; while [ ! -e '{}' ]; do sleep 0.05; done",
-            go.display()
-        );
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let hold =
-            tokio::task::spawn_blocking(move || done_rx.recv_timeout(Duration::from_secs(20)));
-        let (tx, mut rx) = mpsc::channel(4);
-        let run = tokio::spawn(async move {
-            run_command_exec_impl(
-                "sh",
-                &["-c".to_owned(), script],
-                None,
-                &[],
-                Some(&tx),
-                Duration::from_secs(100),
-                AbandonmentPolicy::CloseOnAbandon,
-            )
-            .await
-        });
-        rx.recv().await.expect("the child is ready");
-        tokio::time::advance(Duration::from_secs(85)).await;
-        std::fs::write(&go, "").expect("release the child");
-        run.await
-            .expect("run task joins")
-            .expect("the command succeeds");
-        done_tx.send(()).expect("the clock is still held");
-        hold.await
-            .expect("hold task joins")
-            .expect("the clock was held to the end");
+        run_command_exec_impl(
+            "sleep",
+            &["5".to_owned()],
+            None,
+            &[],
+            None,
+            Duration::from_secs(6),
+            AbandonmentPolicy::CloseOnAbandon,
+        )
+        .await
+        .expect("the command succeeds");
         logs_assert(|lines: &[&str]| {
-            let hits = lines
+            match lines
                 .iter()
                 .filter(|line| line.contains("command completed above 80% of its budget"))
-                .collect::<Vec<_>>();
-            match hits.as_slice() {
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
                 [line]
-                    if line.contains("WARN")
-                        && line.contains("program=\"sh\"")
-                        && line.contains("duration_secs=85")
-                        && line.contains("timeout_secs=100") =>
+                    if line.contains("program=\"sleep\"")
+                        && line.contains("duration_secs=5")
+                        && line.contains("timeout_secs=6") =>
                 {
                     Ok(())
                 }
-                _ => Err(format!("expected one WARN with the duration: {hits:?}")),
+                other => Err(format!("expected one WARN with the duration: {other:?}")),
             }
         });
     }

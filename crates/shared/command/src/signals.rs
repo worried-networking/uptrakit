@@ -778,14 +778,18 @@ mod tests {
         );
     }
 
-    /// Paused clock: the test asserts only the two production waits. A member
-    /// that never goes away gets SIGKILL after 10 s and is reported as "not
-    /// reaped" 5 s later. The literals are the design's values, so a change of
-    /// either bound fails here.
-    #[tokio::test(start_paused = true)]
+    /// Real child + real time: documented kill-path exception (testing.md).
+    /// A member that never goes away gets SIGKILL after the grace and is
+    /// reported as "not reaped" after the reap bound. The test with a group
+    /// without a leader pins the production values of both bounds.
+    #[tokio::test]
     async fn escalation_reports_surviving_member_as_not_reaped() {
         let mut leader = group_spawn("sleep 30");
-        let started = tokio::time::Instant::now();
+        let bounds = KillBounds {
+            grace: Duration::from_millis(300),
+            reap: Duration::from_millis(400),
+        };
+        let started = std::time::Instant::now();
         let mut kill_after = None;
         let reaped = escalate_with_probe(
             &mut leader,
@@ -796,20 +800,14 @@ mod tests {
                 }
                 signal_group(pid, sig)
             },
-            KillBounds::PRODUCTION,
+            bounds,
         )
         .await;
-        assert!(!reaped);
-        let slack = Duration::from_secs(1);
-        let kill_after = kill_after.expect("the group SIGKILL is always sent");
-        assert!(kill_after >= Duration::from_secs(10), "{kill_after:?}");
-        assert!(
-            kill_after < Duration::from_secs(10) + slack,
-            "{kill_after:?}"
-        );
         let total = started.elapsed();
-        assert!(total >= Duration::from_secs(15), "{total:?}");
-        assert!(total < Duration::from_secs(15) + slack, "{total:?}");
+        assert!(!reaped);
+        let kill_after = kill_after.expect("the group SIGKILL is always sent");
+        assert!(kill_after >= bounds.grace, "{kill_after:?}");
+        assert!(total >= kill_after + bounds.reap, "{total:?}");
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).

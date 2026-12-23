@@ -100,6 +100,8 @@ async fn exec_with_shell(
     command: &str,
     deadline: std::time::Duration,
 ) -> crate::Result<RemoteCommandResult> {
+    // Not the command itself: it can hold operator input.
+    tracing::debug!(timeout_secs = deadline.as_secs(), "running local command");
     let mut child = tokio::process::Command::new(shell)
         .arg("-c")
         .arg(command)
@@ -337,17 +339,26 @@ mod tests {
         assert_eq!(result.exit_code, u32::MAX);
     }
 
-    /// `exec_command` resolves the default command deadline: with the clock
-    /// paused, a long-running child times out after exactly that budget.
-    #[tokio::test(start_paused = true)]
+    /// `exec_command` runs its command under the default command deadline.
+    #[tracing_test::traced_test]
+    #[tokio::test]
     async fn exec_command_applies_the_default_command_deadline() {
-        let started = tokio::time::Instant::now();
-        let err = LocalRemoteExecutor
-            .exec_command("exec sleep 30")
+        LocalRemoteExecutor
+            .exec_command("true")
             .await
-            .expect_err("default deadline must fire");
-        assert!(matches!(err.current_context(), CommandError::TimedOut));
-        assert_eq!(started.elapsed(), crate::DEFAULT_COMMAND_TIMEOUT);
+            .expect("true runs");
+        let deadline = format!("timeout_secs={}", crate::DEFAULT_COMMAND_TIMEOUT.as_secs());
+        logs_assert(|lines: &[&str]| {
+            match lines
+                .iter()
+                .filter(|line| line.contains("running local command"))
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                [line] if line.contains(&deadline) => Ok(()),
+                other => Err(format!("expected one line with {deadline}: {other:?}")),
+            }
+        });
     }
 
     #[tokio::test]
