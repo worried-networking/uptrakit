@@ -1303,6 +1303,7 @@ mod tests {
             (list("/usr/bin/apt-get []u-]pdate *"), No),
             (list("/usr/bin/apt-get [!a-t]pdate *"), No),
             (list("/usr/bin/apt-get [!]x]pdate *"), No),
+            (list("/usr/bin/apt-get updat\\? *"), Command),
             (list("/usr/bin/apt-get ?pdate *"), No),
             (list("/usr/bin/apt-ge?"), No),
             (list("/usr/bin/"), No),

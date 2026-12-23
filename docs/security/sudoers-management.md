@@ -413,9 +413,10 @@ appear in the middle or at the end of a command spec.
 > because `upgrade` preserves the apt **manual/auto install mark**. Packages auto-installed as
 > dependencies keep their `auto` mark, allowing `apt autoremove` to clean them up correctly
 > later. Changing to `install` would flip those packages to `manual` and break auto-removal.
-> The preferences file path `/tmp/uptrakit-apt-batch.pref` is fixed on both the write side and
-> the sudoers declaration side. The `*` at the end still permits other arguments, and that
-> includes more `-o` options.
+
+The preferences file path `/tmp/uptrakit-apt-batch.pref` is fixed on both the
+write side and the sudoers declaration side. The `*` at the end still permits
+other arguments, and that includes more `-o` options.
 
 ### `*` wildcard semantics
 

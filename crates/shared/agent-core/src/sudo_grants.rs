@@ -450,6 +450,18 @@ impl Glob {
 mod tests {
     use super::*;
 
+    /// sudoers writes `:`, `,` and `=` in arguments with a `\`, and the
+    /// command that sudo compares has none.
+    #[test]
+    fn a_backslash_makes_the_next_character_literal() {
+        let glob = |pattern: &str| pattern.parse::<Glob>().expect("valid");
+        assert!(glob("Dir??Etc").contains(&glob(r"Dir\:\:Etc")));
+        assert!(!glob(r"updat\?").overlaps(&glob("update")));
+        r"update\"
+            .parse::<Glob>()
+            .expect_err("the last backslash escapes nothing");
+    }
+
     /// No text matches both patterns, but the comparison has to track each
     /// position of the last 21 characters. It stops at the limit and gives the
     /// answer that counts against a grant.
