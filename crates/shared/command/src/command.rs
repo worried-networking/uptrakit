@@ -132,15 +132,7 @@ impl Drop for ReaderAbandonGuard {
                 let drain_budget = self.budget;
                 let stdout_abort = stdout_handle.abort_handle();
                 let stderr_abort = stderr_handle.abort_handle();
-                let drain = async move {
-                    // A reader that has ended may have been awaited already.
-                    // A second await of its handle would panic.
-                    for handle in [stdout_handle, stderr_handle] {
-                        if !handle.is_finished() {
-                            drop(handle.await);
-                        }
-                    }
-                };
+                let drain = drain_readers([stdout_handle, stderr_handle]);
                 if let Ok(rt) = tokio::runtime::Handle::try_current() {
                     drop(rt.spawn(async move {
                         if tokio::time::timeout(drain_budget, drain).await.is_err() {
@@ -155,6 +147,16 @@ impl Drop for ReaderAbandonGuard {
                     stderr_abort.abort();
                 }
             }
+        }
+    }
+}
+
+/// Await the readers that still run. The caller may have awaited a reader that
+/// has ended, and a second await of its handle would panic.
+async fn drain_readers(handles: [tokio::task::JoinHandle<String>; 2]) {
+    for handle in handles {
+        if !handle.is_finished() {
+            drop(handle.await);
         }
     }
 }
@@ -210,7 +212,7 @@ pub(crate) async fn run_command_exec_impl(
 async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>(
     request: ExecRequest<'_>,
     output_tx: Option<&mpsc::Sender<UpdateOutputLine>>,
-    probe: impl FnMut(i32) -> F,
+    mut probe: impl FnMut(i32) -> F,
     bounds: crate::signals::KillBounds,
 ) -> crate::Result<(String, i32)> {
     let ExecRequest {
@@ -360,8 +362,13 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         };
         let run = async {
             let status = child.wait().await?;
-            group_guard.disarm();
+            // A live member keeps the pgid in use, so the guard can stay armed
+            // until the output ends. Without one, the pgid can be reused.
+            if probe(pgid).await != crate::signals::GroupProbe::Present {
+                group_guard.disarm();
+            }
             let (stdout, stderr) = tokio::join!(stdout_handle, stderr_handle);
+            group_guard.disarm();
             Ok::<_, std::io::Error>((status, stdout, stderr))
         };
         tokio::pin!(run);
@@ -1112,6 +1119,90 @@ mod tests {
                 "{policy:?}: the background child must be killed"
             );
         }
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// A member that outlived the leader gets the grace after SIGTERM, and
+    /// SIGKILL when it ignores SIGTERM.
+    #[tokio::test]
+    async fn deadline_escalates_against_members_that_outlived_the_leader() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("cleaned");
+        let cleans_up = format!(
+            "(trap 'sleep 0.3; : > \"{}\"; exit 0' TERM; while :; do sleep 0.05; done) & echo $$",
+            marker.display()
+        );
+        let ignores_term = "(trap '' TERM; exec sleep 30) & echo $$".to_owned();
+        for (script, grace) in [
+            (cleans_up, Duration::from_secs(5)),
+            (ignores_term, Duration::from_millis(200)),
+        ] {
+            let (tx, mut rx) = mpsc::channel(16);
+            let args = ["-c".to_owned(), script];
+            let request = ExecRequest {
+                program: "sh",
+                args: &args,
+                working_dir: None,
+                envs: &[],
+                timeout: Duration::from_secs(1),
+                abandonment: AbandonmentPolicy::CloseOnAbandon,
+            };
+            let bounds = crate::signals::KillBounds {
+                grace,
+                reap: Duration::from_secs(2),
+            };
+            let result =
+                run_command_exec_probed(request, Some(&tx), crate::signals::probe_group, bounds)
+                    .await;
+            let line = rx.recv().await.expect("the pgid line");
+            let pgid: i32 = line.text.trim().parse().expect("pgid parses");
+            crate::signals::kill_process_group(pgid);
+            let err = result.expect_err("the deadline must fire");
+            assert!(
+                matches!(err.current_context(), crate::CommandError::TimedOut),
+                "{args:?}: {err:?}"
+            );
+        }
+        assert!(marker.exists(), "SIGKILL came before the end of the grace");
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The leader has exited, but a member of its group holds the output, so
+    /// the command still runs. Its cancellation kills the group.
+    #[tokio::test]
+    async fn outer_cancellation_after_the_leader_exit_kills_the_group() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let task = tokio::spawn(async move {
+            run_command_exec(
+                "sh",
+                &["-c".to_owned(), "sleep 30 & echo $$".to_owned()],
+                None,
+                &tx,
+            )
+            .await
+        });
+        let line = rx.recv().await.expect("the pgid line");
+        let pgid: i32 = line.text.trim().parse().expect("pgid parses");
+        let leader = rustix::process::Pid::from_raw(pgid).expect("pid");
+        while rustix::process::test_kill_process(leader).is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        task.abort();
+        task.await.expect_err("the command was cancelled");
+        let empty = crate::signals::wait_real_group_empty(pgid).await;
+        crate::signals::kill_process_group(pgid);
+        assert!(empty, "the background child must be killed");
+    }
+
+    /// The deadline can end the join after one reader was awaited to its end.
+    /// A second await of that handle would panic.
+    #[tokio::test]
+    async fn drain_skips_a_reader_that_was_already_awaited() {
+        let mut ended = tokio::spawn(async { String::new() });
+        (&mut ended).await.expect("the first reader ends");
+        let running = tokio::spawn(async { String::new() });
+        drain_readers([ended, running]).await;
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).
