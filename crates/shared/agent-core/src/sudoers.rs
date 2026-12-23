@@ -411,46 +411,79 @@ fn is_grant_option(word: &str) -> bool {
         .is_some_and(|name| name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
 }
 
-/// The part of a grant line between its runas form and the matched command,
-/// from `grant`, the line without that command. `None` when the runas form is
-/// not one of [`ROOT_RUNAS_FORMS`]: a grant for another user, or in an unknown
-/// form, does not count as a root grant. Also `None` when the matched text is
-/// only the end of the arguments of another command. A command starts after
-/// the options or after a list comma. sudo prints a comma inside an argument
-/// as `\,`.
-fn root_grant_options(grant: &str) -> Option<&str> {
-    let grant = grant.trim_start();
-    let options = ROOT_RUNAS_FORMS
+/// The commands of a `sudo -l` grant line, each split into its options and its
+/// command. `None` when the runas form is not one of [`ROOT_RUNAS_FORMS`]: a
+/// grant for another user, or in an unknown form, does not count as a root
+/// grant.
+fn root_grant_commands(line: &str) -> Option<Vec<(&str, &str)>> {
+    let line = line.trim();
+    let list = ROOT_RUNAS_FORMS
         .iter()
-        .find_map(|runas| grant.strip_prefix(runas))?;
-    let before_command = match options.rsplit_once(',') {
-        Some((before, _)) if before.ends_with('\\') => return None,
-        Some((_, after)) => after,
-        None => options,
+        .find_map(|runas| line.strip_prefix(runas))?;
+    Some(list.split(", ").map(split_grant_options).collect())
+}
+
+/// Split one command of a grant line after its leading options.
+fn split_grant_options(entry: &str) -> (&str, &str) {
+    let mut command = entry.trim_start();
+    while let Some((word, rest)) = command.split_once(' ')
+        && word.split(',').all(is_grant_option)
+    {
+        command = rest.trim_start();
+    }
+    (entry.strip_suffix(command).unwrap_or_default(), command)
+}
+
+/// Whether a command of a grant line decides about the rendered command
+/// `spec`: it is this exact spec or `ALL`, or it denies `ALL`, the program of
+/// `spec`, a directory or a wildcard path.
+fn decides_about(command: &str, spec: &str) -> bool {
+    let Some(denied) = command.strip_prefix('!') else {
+        return command == spec || command == "ALL";
     };
-    before_command
-        .split_whitespace()
-        .all(is_grant_option)
-        .then_some(options)
+    let denied_program = program_of(denied);
+    denied == "ALL"
+        || denied_program == program_of(spec)
+        || denied_program.ends_with('/')
+        || denied_program.contains(['*', '?', '['])
+}
+
+/// The program path of a rendered command, without its arguments.
+fn program_of(command: &str) -> &str {
+    command
+        .split_once(' ')
+        .map_or(command, |(program, _)| program)
 }
 
 /// The options of the root grant that sudo applies to the rendered command
-/// `spec`: the last line that grants this exact spec or `ALL`, as sudoers(5)
-/// says. `None` when no line matches, or when that line lacks `NOPASSWD:`. The
-/// agent runs `sudo -n`, so a grant that asks for a password permits nothing.
-fn passwordless_grant<'a>(grants: &'a str, spec: &str) -> Option<&'a str> {
-    let exact = format!(" {spec}");
-    grants
-        .lines()
-        .rev()
-        .find_map(|line| {
-            let line = line.trim_end();
-            let grant = line
-                .strip_suffix(exact.as_str())
-                .or_else(|| line.strip_suffix(" ALL"))?;
-            root_grant_options(grant)
+/// `spec`: the last line that decides about it, as sudoers(5) says. `None` when
+/// there is no such line, or when that line is not a passwordless grant of only
+/// this spec or `ALL`. A list of commands counts as no grant: each command can
+/// have its own tags, and `bootstrap-host` writes no lists. The agent runs
+/// `sudo -n`, so a grant that asks for a password permits nothing.
+fn passwordless_grant(grants: &str, spec: &str) -> Option<String> {
+    // sudo prints a comma inside an argument as `\,`. Hide it, so that `, `
+    // only separates commands.
+    let hide_escaped_commas = |text: &str| text.replace("\\,", "\0");
+    let spec = hide_escaped_commas(spec);
+    grants.lines().rev().find_map(|line| {
+        let line = hide_escaped_commas(line);
+        let commands = root_grant_commands(&line)?;
+        if !commands
+            .iter()
+            .any(|(_, command)| decides_about(command, &spec))
+        {
+            return None;
+        }
+        Some(match commands.as_slice() {
+            [(options, command)]
+                if !command.starts_with('!') && has_option(options, "NOPASSWD:") =>
+            {
+                Some((*options).to_owned())
+            }
+            _ => None,
         })
-        .filter(|options| has_option(options, "NOPASSWD:"))
+    })?
 }
 
 /// Compare `sudo -n -l` output (`grants`) with the declared `entries`.
@@ -460,10 +493,11 @@ fn passwordless_grant<'a>(grants: &'a str, spec: &str) -> Option<&'a str> {
 /// in a form this check reports as drift: several commands on one sudoers
 /// line (`sudo -l` prints them comma-joined), or another path to the same
 /// binary (`/bin/apt-get` on a merged-/usr host). A blanket `ALL` grant is
-/// accepted as permitting every command. A grant without `NOPASSWD:` counts
-/// as missing, because the agent runs `sudo -n`. A grant counts only when its
-/// runas part is `(root)`, `(ALL)` or `(ALL : ALL)`, because the agent runs
-/// its commands as root.
+/// accepted as permitting every command. A later line that denies the command
+/// also reports drift. A grant without `NOPASSWD:` counts as missing, because
+/// the agent runs `sudo -n`. A grant counts only when its runas part is
+/// `(root)`, `(ALL)` or `(ALL : ALL)`, because the agent runs its commands as
+/// root.
 ///
 /// Each entry resolves exactly as `bootstrap-host` resolves it: a helper
 /// script's install path, or `command -v <command>` plus `args_suffix`. An
@@ -471,10 +505,10 @@ fn passwordless_grant<'a>(grants: &'a str, spec: &str) -> Option<&'a str> {
 /// `sudo -l` prints each grant on one line with the command spec last, the
 /// sudoers escapes intact, and the tags reordered (sudo 1.9.13 prints
 /// `    (root) TIMEOUT=730 SETENV: NOPASSWD: /usr/bin/apt-get update *`).
-/// So a grant matches when its line ends with ` <rendered spec>` and that text
-/// is a whole command, not the arguments of another one. The `TIMEOUT=` check
-/// reads only the part between the runas form and the spec. The timeout is
-/// checked only when the local sudo supports it, so an old-sudo host does
+/// So a grant matches when its command is the rendered spec, and not when only
+/// the arguments of another command end with it. The `TIMEOUT=` check reads
+/// only the part between the runas form and the spec. The timeout is checked
+/// only when the local sudo supports it, so an old-sudo host does
 /// not report drift for a backstop the generator would not write either.
 ///
 /// # Errors
@@ -505,7 +539,7 @@ pub async fn verify_sudoers(
             (None, _) => delta.missing_commands.push(rendered),
             (Some(options), Some(timeout)) => {
                 let expected = format!("TIMEOUT={}", timeout.as_secs());
-                if !has_option(options, &expected) {
+                if !has_option(&options, &expected) {
                     delta.missing_timeouts.push(rendered);
                 }
             }
@@ -1308,6 +1342,7 @@ mod tests {
             "/usr/local/bin/backup ALL",
             "/usr/local/bin/backup MODE=full ALL",
             "/usr/local/bin/backup a\\, ALL",
+            "/opt/a\\=b ALL",
             "sudoedit ALL",
             "/usr/local/bin/wrap /usr/bin/apt-get update *",
             "/usr/bin/true, /usr/local/bin/wrap /usr/bin/apt-get update *",
@@ -1321,13 +1356,64 @@ mod tests {
         }
     }
 
-    /// A list of commands on one grant line still grants its last command.
+    /// Each command of a list can have its own tags, and a later tag overrides
+    /// an earlier one. `bootstrap-host` writes no lists, so a list that names
+    /// the command is drift.
     #[tokio::test]
-    async fn verify_sudoers_accepts_the_last_command_of_a_list() {
-        for spec in ["/usr/bin/apt-get update *", "ALL"] {
-            let grants = format!("    (root) TIMEOUT=730 NOPASSWD: /usr/bin/true, {spec}\n");
-            let delta = refresh_delta(&grants).await;
-            assert!(delta.is_empty(), "{grants}: {delta:?}");
+    async fn verify_sudoers_reports_a_list_that_names_the_command() {
+        const SPEC: &str = "/usr/bin/apt-get update *";
+        for list in [
+            "NOPASSWD: /usr/bin/true, /usr/bin/apt-get update *",
+            "NOPASSWD: /usr/bin/true, ALL",
+            "NOPASSWD: /usr/bin/true, PASSWD: /usr/bin/apt-get update *",
+            "NOPASSWD: /usr/bin/true, PASSWD: ALL",
+            "NOPASSWD: /usr/bin/apt-get update *, /usr/bin/true",
+            "NOPASSWD: /usr/bin/true, /usr/bin/false, ALL",
+        ] {
+            let grants = format!("    (root) TIMEOUT=730 {list}\n");
+            assert_eq!(
+                refresh_delta(&grants).await.missing_commands,
+                vec![SPEC],
+                "{grants}"
+            );
+        }
+    }
+
+    /// sudo uses the last match, also when it denies the command or stands in
+    /// a list. An earlier grant does not count then.
+    #[tokio::test]
+    async fn verify_sudoers_does_not_pass_a_grant_that_a_later_line_overrides() {
+        const SPEC: &str = "/usr/bin/apt-get update *";
+        for first in [SPEC, "ALL"] {
+            for later in [
+                "!/usr/bin/apt-get update *",
+                "NOPASSWD: !/usr/bin/apt-get",
+                "!/usr/bin/apt-ge?",
+                "!/usr/bin/*",
+                "!/usr/bin/",
+                "!ALL",
+                "PASSWD: /usr/bin/apt-get update *, /usr/bin/true",
+                "NOPASSWD: /usr/bin/true, PASSWD: ALL",
+                "NOPASSWD: /usr/bin/true, !/usr/bin/apt-get",
+            ] {
+                let grants =
+                    format!("    (root) TIMEOUT=730 NOPASSWD: {first}\n    (root) {later}\n");
+                assert_eq!(
+                    refresh_delta(&grants).await.missing_commands,
+                    vec![SPEC],
+                    "{grants}"
+                );
+            }
+            for later in [
+                "(root) !/usr/bin/su",
+                "(root) PASSWD: /usr/bin/true, /usr/bin/false",
+                "(root) PASSWD: /usr/local/bin/backup a\\, ALL",
+                "(postgres) !ALL",
+            ] {
+                let grants = format!("    (root) TIMEOUT=730 NOPASSWD: {first}\n    {later}\n");
+                let delta = refresh_delta(&grants).await;
+                assert!(delta.is_empty(), "{grants}: {delta:?}");
+            }
         }
     }
 
