@@ -76,7 +76,8 @@ All are re-exported from the `uptrakit-plugin-infrastructure-core` crate root:
   `output_unless_absent(context, result)` for a query of one item that exits 1
   when the item is absent. Use `output_unless_missing(context, result)` for a
   query that names no item. All of them keep `PluginError::TimedOutUnkillable`
-  typed.
+  typed. A refused `sudo -n` also exits 1. For a privileged query, read the
+  message with `execute_with_stderr(executor, spec)`.
 - Update helpers in `src/helpers.rs`:
   - `require_package_identifier(value, predicate)` -- one-line identifier validation wrapper.
   - `execute_command_update` / `CommandUpdateParams` -- single-package update execution.

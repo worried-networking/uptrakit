@@ -123,6 +123,45 @@ pub fn output_unless_missing(
     }
 }
 
+/// The most stderr lines that [`execute_with_stderr`] keeps.
+const MAX_STDERR_LINES: usize = 64;
+
+/// Run a command and also return its stderr lines, when it fails too.
+///
+/// A [`CommandError::CommandFailed`] holds only the exit code. Use this where
+/// one exit code has two meanings and the message tells them apart, for example
+/// a refused `sudo -n` and a command that itself exits 1. Lines after the first
+/// [`MAX_STDERR_LINES`] are dropped.
+///
+/// [`CommandError::CommandFailed`]: uptrakit_command::CommandError::CommandFailed
+pub async fn execute_with_stderr(
+    executor: &dyn CommandExecutor,
+    spec: &CommandSpec,
+) -> (uptrakit_command::Result<CommandOutput>, Vec<String>) {
+    let (output_tx, mut output_rx) = tokio::sync::mpsc::channel(MAX_STDERR_LINES);
+    let mut stderr = Vec::new();
+    let mut keep = |line: uptrakit_command::UpdateOutputLine| {
+        if line.stream == uptrakit_shared_types::OutputStreamType::Stderr
+            && stderr.len() < MAX_STDERR_LINES
+        {
+            stderr.push(line.text.trim_end().to_owned());
+        }
+    };
+    let run = executor.execute(spec, &output_tx);
+    tokio::pin!(run);
+    // Read while the command runs: a full channel would stop its output.
+    let result = loop {
+        tokio::select! {
+            result = &mut run => break result,
+            Some(line) = output_rx.recv() => keep(line),
+        }
+    };
+    while let Ok(line) = output_rx.try_recv() {
+        keep(line);
+    }
+    (result, stderr)
+}
+
 /// Execute a command quietly and capture its stdout as a [`String`].
 ///
 /// This is the canonical helper for package-manager plugins that need to run a
@@ -193,6 +232,22 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
+
+    /// The command writes more lines than the channel holds, so the call ends
+    /// only when the lines are read while the command runs.
+    #[tokio::test]
+    async fn execute_with_stderr_keeps_the_first_stderr_lines_of_a_failed_command() {
+        let script =
+            "i=0; while [ $i -lt 200 ]; do echo out$i; echo err$i >&2; i=$((i+1)); done; exit 1";
+        let spec = CommandSpec::exec("sh", ["-c", script].map(String::from));
+        let (result, stderr) = execute_with_stderr(&LocalCommandExecutor, &spec).await;
+        assert!(matches!(
+            result.expect_err("exit 1").current_context(),
+            uptrakit_command::CommandError::CommandFailed(1)
+        ));
+        let expected: Vec<String> = (0..MAX_STDERR_LINES).map(|i| format!("err{i}")).collect();
+        assert_eq!(stderr, expected);
+    }
 
     #[test]
     fn killed_by_signal_maps_with_number() {

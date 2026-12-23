@@ -220,9 +220,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// Pins the root-backstop classification: exactly the seven refresh and read-only
-    /// entries carry the root backstop, all with SUDO_REFRESH_BACKSTOP; no
-    /// mutating entry does.
+    /// Pins the root-backstop classification: exactly the refresh entries and the
+    /// read of `/usr/bin/update` carry the root backstop, all with
+    /// SUDO_REFRESH_BACKSTOP. No mutating entry does, and neither does the PHS
+    /// version helper: the Shell plugin runs it with the configured
+    /// `timeout_seconds`, which can be longer than the backstop.
     #[test]
     fn root_backstop_marks_exactly_the_refresh_and_read_only_entries() {
         let backstopped: Vec<SudoCommandEntry> = all_required_sudo_commands()
@@ -244,7 +246,6 @@ mod tests {
             ("dnf", Some("makecache *")),
             ("pacman", Some("-Sy")),
             ("pkg", Some("update *")),
-            ("uptrakit-phs-version", None),
         ]
         .into_iter()
         .map(|(command, suffix)| (command.to_string(), suffix.map(str::to_string)))

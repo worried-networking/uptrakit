@@ -69,9 +69,11 @@ before completion (e.g. the caller's task is cancelled) — orthogonal to the ti
 
 - `AbandonmentPolicy::CloseOnAbandon` (default): `kill_on_drop(true)` is set on
   the spawned child and a `GroupKillGuard` is armed at spawn. Dropping the
-  future (an outer cancellation) SIGKILLs the command's whole process group, not
-  only the leader that `kill_on_drop` reaches. Correct for read-only commands
-  (version checks, detection) where a half-finished side effect is harmless.
+  future (an outer cancellation) SIGKILLs the command's process group, not only
+  the leader that `kill_on_drop` reaches. Root-owned members of the group (a
+  `sudo` child) survive when the agent is unprivileged. Correct for read-only
+  commands (version checks, detection) where a half-finished side effect is
+  harmless.
 - `AbandonmentPolicy::DrainOnAbandon` (via `.drain_on_abandon()`): the child is
   left to run to completion in the background (`kill_on_drop` is off and the
   guard is not armed at spawn). A detached `ReaderAbandonGuard` drains its
@@ -203,8 +205,11 @@ in `client.rs`) run `outer_wrap_duration(budget)`. This is the budget plus
 command's own deadline therefore fires first. Its escalation completes before an
 outer wrap could drop the pipeline future. `HOOK_TIMEOUT` (300 s) bounds
 lifecycle hooks separately. It fires before a hook command's own 600 s default
-deadline. The cancelled hook is a `CloseOnAbandon` command. So `GroupKillGuard`
-SIGKILLs its whole process group.
+deadline. The cancelled hook is a `CloseOnAbandon` command. So on the local agent
+`GroupKillGuard` SIGKILLs its process group. The unprivileged agent cannot signal
+the root-owned members of that group (the `sudo` child of a privileged hook). On
+an SSH host the agent sends no such signal. See [Per-hook plugin
+timeout](../security/secure-development.md#per-hook-plugin-timeout).
 
 #### The `privileged` flag
 

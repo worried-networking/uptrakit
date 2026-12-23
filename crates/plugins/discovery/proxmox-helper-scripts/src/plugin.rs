@@ -7,7 +7,8 @@ use uptrakit_plugin_infrastructure_core::{
     BodyReadError, ConfigModel, ConfigTestKind, DiscoveredSoftware, DiscoveryTarget,
     HostCompatibility, HostRequirements, HostRuntime, PluginError, PluginFamily,
     PluginHttpClientConfig, PluginRole, SsrfMode, SudoCommandEntry, SudoHelperScript,
-    build_plugin_http_client, declare_plugin, output_unless_absent, plugin_ids, read_text_capped,
+    build_plugin_http_client, declare_plugin, execute_with_stderr, output_unless_absent,
+    plugin_ids, read_text_capped,
 };
 
 use crate::config::ProxmoxHelperScriptsConfig;
@@ -30,6 +31,14 @@ const PHS_VERSION_HELPER_PATH: &str = "/usr/local/bin/uptrakit-phs-version";
 /// wildcards cannot express safely (sudoers `*` matches `/`, making path-based
 /// wildcard restrictions ineffective).
 const PHS_VERSION_HELPER_CONTENT: &str = include_str!("phs_version.sh");
+
+/// Whether a stderr line comes from the PHS version helper that ran as root:
+/// from its own argument checks, or from its `cat` of a file that does not
+/// exist. A `cat` without permission did not run as root.
+fn is_helper_message(line: &str) -> bool {
+    line.starts_with("uptrakit-phs-version: ")
+        || (line.starts_with("cat: ") && !line.contains("Permission denied"))
+}
 
 /// Shell command to detect the installed version of a GitHub-managed PHS app.
 ///
@@ -255,20 +264,40 @@ impl ProxmoxHelperScriptsPlugin {
     ///
     /// Returns the installed version string, or `None` if the helper is not
     /// installed, the version file does not exist, or the output is unparseable.
-    /// A helper call that did not finish is an error.
+    ///
+    /// # Errors
+    /// A helper call that did not finish, and a call that never ran the helper
+    /// as root although the helper is installed. `sudo -n` exits 1 when it
+    /// refuses a command, and the helper exits 1 when there is no version file,
+    /// so the message on stderr tells them apart.
     async fn phs_version(
         &self,
         version_file_basename: &str,
     ) -> uptrakit_plugin_infrastructure_core::Result<Option<String>> {
-        let result = self
+        const CONTEXT: &str = "PHS version helper failed";
+        let spec = CommandSpec::exec(PHS_VERSION_HELPER_PATH, [version_file_basename.to_string()])
+            .privileged();
+        let (result, stderr) = execute_with_stderr(self.executor.as_ref(), &spec).await;
+        if let Some(output) = output_unless_absent(CONTEXT, result)? {
+            return Ok(parse_version_file(&output.output).map(String::from));
+        }
+        if stderr.iter().any(|line| is_helper_message(line)) {
+            return Ok(None);
+        }
+        let installed = self
             .executor
-            .execute_quiet(
-                &CommandSpec::exec(PHS_VERSION_HELPER_PATH, [version_file_basename.to_string()])
-                    .privileged(),
-            )
+            .execute_quiet(&CommandSpec::exec(
+                "test",
+                ["-e", PHS_VERSION_HELPER_PATH].map(String::from),
+            ))
             .await;
-        let output = output_unless_absent("PHS version helper failed", result)?;
-        Ok(output.and_then(|output| parse_version_file(&output.output).map(String::from)))
+        if output_unless_absent("check for the PHS version helper failed", installed)?.is_none() {
+            return Ok(None);
+        }
+        bail!(PluginError::PluginInternal(format!(
+            "{CONTEXT}: {PHS_VERSION_HELPER_PATH} is installed, but the agent cannot run it as root: {}",
+            stderr.join("; ")
+        )))
     }
 
     /// Run `dpkg-query` to detect the installed version of a Debian package.
@@ -547,8 +576,7 @@ impl ProxmoxHelperScriptsPlugin {
             .with_helper_script(SudoHelperScript::new(
                 PHS_VERSION_HELPER_PATH,
                 PHS_VERSION_HELPER_CONTENT,
-            ))
-            .with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP),
+            )),
             SudoCommandEntry::new(
                 "update",
                 "Runs /usr/bin/update with PHS_SILENT=1 and TERM=xterm for \
@@ -1681,6 +1709,100 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
         }
     }
 
+    /// The version helper as `sudo -n` runs it on a host: exit 1 with `stderr`.
+    /// `installed` answers the check for the helper file.
+    struct FailingHelper {
+        stderr: &'static str,
+        installed: bool,
+    }
+
+    #[async_trait]
+    impl CommandExecutor for FailingHelper {
+        async fn execute(
+            &self,
+            _spec: &CommandSpec,
+            output_tx: &tokio::sync::mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            for line in self.stderr.lines() {
+                uptrakit_command::send_output(
+                    output_tx,
+                    line,
+                    uptrakit_shared_types::OutputStreamType::Stderr,
+                )
+                .await;
+            }
+            bail!(uptrakit_command::CommandError::CommandFailed(1))
+        }
+
+        async fn execute_quiet(
+            &self,
+            spec: &CommandSpec,
+        ) -> uptrakit_command::Result<uptrakit_command::CommandOutput> {
+            if !spec.privileged && self.installed {
+                return Ok(uptrakit_command::CommandOutput {
+                    output: String::new(),
+                    exit_code: 0,
+                });
+            }
+            bail!(uptrakit_command::CommandError::CommandFailed(1))
+        }
+    }
+
+    /// sudo exits 1 when it refuses a command, and the helper exits 1 when it
+    /// finds no version. The messages come from sudo 1.9.13p3, sudo-rs,
+    /// coreutils, uutils and BusyBox.
+    #[tokio::test]
+    async fn phs_version_tells_a_refused_sudo_from_an_absent_version() {
+        let version = |stderr, installed| async move {
+            let executor = Arc::new(FailingHelper { stderr, installed });
+            test_plugin_with(executor, test_http_client())
+                .phs_version("sonarr")
+                .await
+        };
+        for refused in [
+            "sudo: a password is required",
+            "Sorry, user bob is not allowed to execute '/usr/local/bin/uptrakit-phs-version sonarr' as root on ct.",
+            "sudo-rs: interactive authentication is required",
+            "sudo-rs: I'm sorry bob. I'm afraid I can't do that",
+            "sudo: unable to resolve host ct: Name or service not known\nsudo: a password is required",
+            // The agent runs the helper without sudo and cannot read /root.
+            "cat: /root/.sonarr: Permission denied",
+            "cat: /root/.sonarr: Permission denied (os error 13)",
+            "",
+        ] {
+            let error = version(refused, true)
+                .await
+                .expect_err("a refused call says nothing about the software");
+            assert!(
+                error
+                    .to_string()
+                    .contains(refused.lines().last().unwrap_or("")),
+                "{refused}: {error}"
+            );
+            assert_eq!(
+                version(refused, false)
+                    .await
+                    .expect("no helper is installed"),
+                None,
+                "{refused}"
+            );
+        }
+        for absent in [
+            "cat: /root/.sonarr: No such file or directory",
+            "cat: /root/.sonarr: No such file or directory (os error 2)",
+            "cat: can't open '/root/.sonarr': No such file or directory",
+            "cat: /root/.sonarr: Datei oder Verzeichnis nicht gefunden",
+            "sudo: unable to resolve host ct: Name or service not known\ncat: /root/.sonarr: No such file or directory",
+            "uptrakit-phs-version: invalid PHS slug (forbidden characters): a_b",
+        ] {
+            assert_eq!(
+                version(absent, true).await.expect("the helper ran"),
+                None,
+                "{absent}"
+            );
+        }
+    }
+
     /// Any other exit code means that the command failed, for example exit 2 of
     /// `dpkg-query` for a database it cannot read.
     #[tokio::test]
@@ -1706,8 +1828,8 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
             .expect_err("unparseable output must fail");
     }
 
-    /// The root `TIMEOUT=` backstop on `uptrakit-phs-version` is valid only
-    /// while its call carries no per-call timeout.
+    /// The default deadline of the executor bounds the call. The sudoers entry
+    /// has no root `TIMEOUT=` backstop.
     #[tokio::test]
     async fn phs_version_helper_call_sets_no_per_call_timeout() {
         let executor = RecordingExecutor::ok(0);

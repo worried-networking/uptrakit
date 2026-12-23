@@ -10,6 +10,7 @@ pub mod config_test;
 pub mod connection_context;
 pub mod error;
 pub mod host_info;
+mod sudo_grants;
 pub mod sudoers;
 #[cfg(test)]
 mod test_support;

@@ -186,18 +186,18 @@ and the remote wrapper both failed.
   in the middle of a package transaction can wedge the package database. The
   layered model deliberately avoids that. The current entries:
 
-  | Entry                                                                                                                     | Backstop | Why                                      |
-  | ------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------- |
-  | APT `apt-get update *`                                                                                                    | yes      | Index refresh                            |
-  | APK `apk update`                                                                                                          | yes      | Index refresh                            |
-  | DNF `dnf makecache *`                                                                                                     | yes      | Cache refresh                            |
-  | Pacman `pacman -Sy`                                                                                                       | yes      | Database sync                            |
-  | BSD pkg `pkg update *`                                                                                                    | yes      | Index refresh                            |
-  | Proxmox Helper Scripts `uptrakit-phs-version` (helper script)                                                             | yes      | Read-only version probe                  |
-  | Proxmox Helper Scripts `cat /usr/bin/update`                                                                              | yes      | Read-only fallback read                  |
-  | APT `install *` and batch `upgrade *`; APK `add *`; DNF `install -y *`; Pacman `-S --noconfirm *`; BSD pkg `install -y *` | no       | Mutating                                 |
-  | Snap `refresh *`                                                                                                          | no       | Mutating (refreshes installed snaps)     |
-  | npm `install -g *`, GitHub Releases `install`, `systemctl stop *` / `start *`, PHS `update`                               | no       | Mutating, service control or interactive |
+  | Entry                                                                                                                     | Backstop | Why                                                            |
+  | ------------------------------------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------- |
+  | APT `apt-get update *`                                                                                                    | yes      | Index refresh                                                  |
+  | APK `apk update`                                                                                                          | yes      | Index refresh                                                  |
+  | DNF `dnf makecache *`                                                                                                     | yes      | Cache refresh                                                  |
+  | Pacman `pacman -Sy`                                                                                                       | yes      | Database sync                                                  |
+  | BSD pkg `pkg update *`                                                                                                    | yes      | Index refresh                                                  |
+  | Proxmox Helper Scripts `uptrakit-phs-version` (helper script)                                                             | no       | Runs with the per-config `timeout_seconds` of the Shell plugin |
+  | Proxmox Helper Scripts `cat /usr/bin/update`                                                                              | yes      | Read-only fallback read                                        |
+  | APT `install *` and batch `upgrade *`; APK `add *`; DNF `install -y *`; Pacman `-S --noconfirm *`; BSD pkg `install -y *` | no       | Mutating                                                       |
+  | Snap `refresh *`                                                                                                          | no       | Mutating (refreshes installed snaps)                           |
+  | npm `install -g *`, GitHub Releases `install`, `systemctl stop *` / `start *`, PHS `update`                               | no       | Mutating, service control or interactive                       |
 
   The list is the set of `with_root_backstop` call sites in the plugin crates.
   A plugin author adds one by following the [authoring
@@ -253,14 +253,30 @@ budget records nothing. Only a host with its own agent gets this check. The SSH
 agent does not check the hosts that it manages over SSH. The `TIMEOUT=`
 comparison applies only when the host's sudo supports `TIMEOUT=`.
 
-Drift means "differs from what `bootstrap-host` would write". A hand-written
-sudoers that puts several commands on one line, or that uses another path to the
-same binary, reports drift. Sudo still permits the command. A blanket `ALL`
-grant counts as permitting every command. `ALL` as the last argument of another
-command is not a blanket grant. A later line that denies the command also
-reports drift. Only a grant for root counts: its
-runas part is `(root)`, `(ALL)` or `(ALL : ALL)`. When several root grants match
-one command, the check uses the last one, as sudo does.
+Drift means that sudo does not run a declared command as `bootstrap-host` would
+permit it. The check reads the grants as sudo does:
+
+- The last grant that matches the command wins. A later grant or denial for
+  other arguments changes nothing. A later grant or denial for a part of the
+  declared arguments decides that part.
+- A grant without arguments covers all arguments. The argument `""` means no
+  arguments. Wildcards match as in sudoers. In a path, a wildcard does not match
+  `/`, and a path that ends in `/` covers the files of that directory.
+- In a list of commands on one line, a command inherits the tags and the
+  `TIMEOUT=` of the command before it. A later `PASSWD:` or `TIMEOUT=` replaces
+  them.
+- A blanket `ALL` grant permits every command. `ALL` as the last argument of
+  another command is not a blanket grant.
+
+A command counts as missing when its grant has no `NOPASSWD:`, or when the entry
+declares `SETENV:` and the grant lacks it. A blanket `ALL` grant implies
+`SETENV:`. Only a grant for root counts: its runas part is `(root)`, `(ALL)` or
+`(ALL : ALL)`.
+
+Some forms report drift although sudo permits the command: another path to the
+same binary, several grants that cover the arguments only together, a regular
+expression, a character class name such as `[:alpha:]`, and a digest. The check
+does not see a denial that names another path to the same binary.
 
 ## Helper scripts
 
@@ -280,11 +296,11 @@ The script accepts a single slug argument, rejects anything outside `[a-z0-9][a-
 sudoers line is:
 
 ```text
-uptrakit ALL=(root) TIMEOUT=730 NOPASSWD: /usr/local/bin/uptrakit-phs-version
+uptrakit ALL=(root) NOPASSWD: /usr/local/bin/uptrakit-phs-version
 ```
 
-The `TIMEOUT=730` root-side backstop is present only when the host's sudo
-supports it (1.8.20 or later). Otherwise the line omits it.
+The line has no `TIMEOUT=` backstop. The Shell plugin runs the same helper as a
+version command, and its `timeout_seconds` can be longer than the backstop.
 
 This restricts root access to exactly one path pattern — PHS dot-files in `/root/` —
 and argument injection is prevented by the script's `case` guard.

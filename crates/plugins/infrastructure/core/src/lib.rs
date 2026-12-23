@@ -83,7 +83,8 @@ pub use catalog::{InstancePluginStates, PluginCatalog};
 
 // Re-export the shared command-capture helper so plugin crates access it through this crate
 pub use command::{
-    command_error, execute_and_capture, output_unless_absent, output_unless_missing,
+    command_error, execute_and_capture, execute_with_stderr, output_unless_absent,
+    output_unless_missing,
 };
 
 // Re-export the shared release-source filter diagnostics

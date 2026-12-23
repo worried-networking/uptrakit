@@ -1556,8 +1556,9 @@ Fetches all globally installed packages in one call (no package filter):
 npm list -g --depth=0 --json
 ```
 
-Results are filtered in memory via a `HashMap`. If the command fails, all items are treated as not installed (consistent with the single-item
-behaviour). `batch_fetch_releases` keeps the default sequential fallback because the npm registry has no batch endpoint.
+Results are filtered in memory via a `HashMap`. If npm is missing, all items are treated as not installed. Every other failure is an error: the
+command names no package, so a non-zero exit does not mean that a package is absent. `batch_fetch_releases` keeps the default
+sequential fallback because the npm registry has no batch endpoint.
 
 ### How the system uses batch methods
 

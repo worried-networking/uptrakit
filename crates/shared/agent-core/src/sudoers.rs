@@ -11,6 +11,8 @@ use uptrakit_command::{RemoteExecutor, shell_escape};
 use uptrakit_plugin_infrastructure_registry::{SudoCommandEntry, SudoHelperScript};
 use uptrakit_shared_macros::impl_report_conversion;
 
+use crate::sudo_grants::{self, DeclaredCommand, GrantDecision};
+
 /// Errors from host sudoers/helper provisioning.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -380,9 +382,9 @@ pub async fn probe_sudo_timeout_support(executor: &dyn RemoteExecutor) -> bool {
 #[non_exhaustive]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SudoersDelta {
-    /// Rendered command specs with no matching grant line.
+    /// Rendered command specs that sudo does not permit as declared.
     pub missing_commands: Vec<String>,
-    /// Rendered command specs whose grant line lacks the declared `TIMEOUT=`.
+    /// Rendered command specs whose grant lacks the declared `TIMEOUT=`.
     pub missing_timeouts: Vec<String>,
 }
 
@@ -393,123 +395,33 @@ impl SudoersDelta {
     }
 }
 
-/// Whether the option part of a `sudo -l` grant line holds `token`.
-fn has_option(options: &str, token: &str) -> bool {
-    options
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .any(|option| option == token)
-}
-
-/// Runas forms of a `sudo -l` grant line that let the agent become root.
-const ROOT_RUNAS_FORMS: [&str; 3] = ["(root)", "(ALL)", "(ALL : ALL)"];
-
-/// Whether a word of a `sudo -l` grant line is a tag (`NOPASSWD:`) or an option
-/// (`TIMEOUT=730`), and not a part of a command.
-fn is_grant_option(word: &str) -> bool {
-    word.strip_suffix(':')
-        .or_else(|| word.split_once('=').map(|(name, _)| name))
-        .is_some_and(|name| name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
-}
-
-/// The commands of a `sudo -l` grant line, each split into its options and its
-/// command. `None` when the runas form is not one of [`ROOT_RUNAS_FORMS`]: a
-/// grant for another user, or in an unknown form, does not count as a root
-/// grant.
-fn root_grant_commands(line: &str) -> Option<Vec<(&str, &str)>> {
-    let line = line.trim();
-    let list = ROOT_RUNAS_FORMS
-        .iter()
-        .find_map(|runas| line.strip_prefix(runas))?;
-    Some(list.split(", ").map(split_grant_options).collect())
-}
-
-/// Split one command of a grant line after its leading options.
-fn split_grant_options(entry: &str) -> (&str, &str) {
-    let mut command = entry.trim_start();
-    while let Some((word, rest)) = command.split_once(' ')
-        && word.split(',').all(is_grant_option)
-    {
-        command = rest.trim_start();
-    }
-    (entry.strip_suffix(command).unwrap_or_default(), command)
-}
-
-/// Whether a command of a grant line decides about the rendered command
-/// `spec`: it is this exact spec or `ALL`, or it denies `ALL`, the program of
-/// `spec`, a directory or a wildcard path.
-fn decides_about(command: &str, spec: &str) -> bool {
-    let Some(denied) = command.strip_prefix('!') else {
-        return command == spec || command == "ALL";
-    };
-    let denied_program = program_of(denied);
-    denied == "ALL"
-        || denied_program == program_of(spec)
-        || denied_program.ends_with('/')
-        || denied_program.contains(['*', '?', '['])
-}
-
-/// The program path of a rendered command, without its arguments.
-fn program_of(command: &str) -> &str {
-    command
-        .split_once(' ')
-        .map_or(command, |(program, _)| program)
-}
-
-/// The options of the root grant that sudo applies to the rendered command
-/// `spec`: the last line that decides about it, as sudoers(5) says. `None` when
-/// there is no such line, or when that line is not a passwordless grant of only
-/// this spec or `ALL`. A list of commands counts as no grant: each command can
-/// have its own tags, and `bootstrap-host` writes no lists. The agent runs
-/// `sudo -n`, so a grant that asks for a password permits nothing.
-fn passwordless_grant(grants: &str, spec: &str) -> Option<String> {
-    // sudo prints a comma inside an argument as `\,`. Hide it, so that `, `
-    // only separates commands.
-    let hide_escaped_commas = |text: &str| text.replace("\\,", "\0");
-    let spec = hide_escaped_commas(spec);
-    grants.lines().rev().find_map(|line| {
-        let line = hide_escaped_commas(line);
-        let commands = root_grant_commands(&line)?;
-        if !commands
-            .iter()
-            .any(|(_, command)| decides_about(command, &spec))
-        {
-            return None;
-        }
-        Some(match commands.as_slice() {
-            [(options, command)]
-                if !command.starts_with('!') && has_option(options, "NOPASSWD:") =>
-            {
-                Some((*options).to_owned())
-            }
-            _ => None,
-        })
-    })?
-}
-
 /// Compare `sudo -n -l` output (`grants`) with the declared `entries`.
 ///
-/// Drift means "the live grants differ from what `bootstrap-host` would
-/// write on this host". A hand-written sudoers can still permit a command
-/// in a form this check reports as drift: several commands on one sudoers
-/// line (`sudo -l` prints them comma-joined), or another path to the same
-/// binary (`/bin/apt-get` on a merged-/usr host). A blanket `ALL` grant is
-/// accepted as permitting every command. A later line that denies the command
-/// also reports drift. A grant without `NOPASSWD:` counts as missing, because
-/// the agent runs `sudo -n`. A grant counts only when its runas part is
-/// `(root)`, `(ALL)` or `(ALL : ALL)`, because the agent runs its commands as
-/// root.
+/// Drift means that sudo does not run a declared command as `bootstrap-host`
+/// would permit it. The check reads the grants as sudo does: the last matching
+/// grant wins, a grant without arguments covers all arguments, wildcards
+/// match as in sudoers(5), and a command of a list inherits the tags of the
+/// command before it. A grant counts as missing in these cases:
+///
+/// - It does not cover all declared arguments, or a later grant or denial
+///   takes a part of them away.
+/// - It has no `NOPASSWD:`, because the agent runs `sudo -n`.
+/// - It has no `SETENV:` and the entry declares it. A blanket `ALL` grant
+///   implies the tag.
+/// - Its runas part is not `(root)`, `(ALL)` or `(ALL : ALL)`, because the agent
+///   runs its commands as root.
+///
+/// A hand-written sudoers can still permit a command in a form that this check
+/// reports as drift: another path to the same binary (`/bin/apt-get` on a
+/// merged-/usr host), several grants that cover the arguments only together,
+/// a regular expression or a digest. The check does not see a denial of
+/// another path to the same binary.
 ///
 /// Each entry resolves exactly as `bootstrap-host` resolves it: a helper
 /// script's install path, or `command -v <command>` plus `args_suffix`. An
-/// entry whose command does not resolve is skipped, as bootstrap skips it.
-/// `sudo -l` prints each grant on one line with the command spec last, the
-/// sudoers escapes intact, and the tags reordered (sudo 1.9.13 prints
-/// `    (root) TIMEOUT=730 SETENV: NOPASSWD: /usr/bin/apt-get update *`).
-/// So a grant matches when its command is the rendered spec, and not when only
-/// the arguments of another command end with it. The `TIMEOUT=` check reads
-/// only the part between the runas form and the spec. The timeout is checked
-/// only when the local sudo supports it, so an old-sudo host does
-/// not report drift for a backstop the generator would not write either.
+/// entry whose command does not resolve is skipped, as bootstrap skips it. The
+/// timeout is checked only when the local sudo supports it, so an old-sudo host
+/// does not report drift for a backstop the generator would not write either.
 ///
 /// # Errors
 /// A `command -v` resolution that fails to execute through `resolver`
@@ -532,18 +444,15 @@ pub async fn verify_sudoers(
             }
         };
         let rendered = render_sudoers_command_spec(&resolved.command_path);
-        // A blanket `ALL` grant permits the command too, and its options then
-        // decide the TIMEOUT check.
-        let options = passwordless_grant(grants, &rendered);
-        match (options, entry.root_backstop.filter(|_| timeout_supported)) {
-            (None, _) => delta.missing_commands.push(rendered),
-            (Some(options), Some(timeout)) => {
-                let expected = format!("TIMEOUT={}", timeout.as_secs());
-                if !has_option(&options, &expected) {
-                    delta.missing_timeouts.push(rendered);
-                }
-            }
-            (Some(_), None) => {}
+        let declared = DeclaredCommand {
+            spec: &rendered,
+            needs_setenv: entry.needs_setenv,
+            timeout: entry.root_backstop.filter(|_| timeout_supported),
+        };
+        match sudo_grants::decide(grants, declared) {
+            GrantDecision::Granted => {}
+            GrantDecision::WithoutTimeout => delta.missing_timeouts.push(rendered),
+            GrantDecision::Refused => delta.missing_commands.push(rendered),
         }
     }
     Ok(delta)
@@ -1356,27 +1265,158 @@ mod tests {
         }
     }
 
-    /// Each command of a list can have its own tags, and a later tag overrides
-    /// an earlier one. `bootstrap-host` writes no lists, so a list that names
-    /// the command is drift.
+    /// The cases of the grant decision. sudo 1.9.13p3 decides them in the same
+    /// way, except where a comment says that the check cannot evaluate a grant.
+    /// The declared entry is `apt-get update *` with `SETENV:` and
+    /// the root backstop. `MANAGED` is the line that `bootstrap-host` writes.
     #[tokio::test]
-    async fn verify_sudoers_reports_a_list_that_names_the_command() {
+    async fn verify_sudoers_decides_each_grant_as_sudo_does() {
         const SPEC: &str = "/usr/bin/apt-get update *";
-        for list in [
-            "NOPASSWD: /usr/bin/true, /usr/bin/apt-get update *",
-            "NOPASSWD: /usr/bin/true, ALL",
-            "NOPASSWD: /usr/bin/true, PASSWD: /usr/bin/apt-get update *",
-            "NOPASSWD: /usr/bin/true, PASSWD: ALL",
-            "NOPASSWD: /usr/bin/apt-get update *, /usr/bin/true",
-            "PASSWD: /usr/bin/true, NOPASSWD: TIMEOUT=730 /usr/bin/apt-get update *",
-            "NOPASSWD: /usr/bin/true, /usr/bin/false, ALL",
+        const MANAGED: &str = "(root) TIMEOUT=730 SETENV: NOPASSWD: /usr/bin/apt-get update *";
+        const GOOD: &str = "TIMEOUT=730 SETENV: NOPASSWD:";
+        #[derive(Debug, PartialEq)]
+        enum Drift {
+            No,
+            Command,
+            Timeout,
+        }
+        use Drift::{Command, No, Timeout};
+        let after = |later: &str| format!("{MANAGED}\n    (root) {later}");
+        let list = |commands: &str| format!("(root) {GOOD} {commands}");
+        let cases = [
+            // One grant.
+            (MANAGED.to_string(), No),
+            (String::new(), Command),
+            // SETENV: sudo refuses the inline variables without the tag. Only
+            // `ALL` implies it.
+            ("(root) TIMEOUT=730 NOPASSWD: /usr/bin/apt-get update *".into(), Command),
+            ("(root) TIMEOUT=730 NOPASSWD: ALL".into(), No),
+            ("(root) TIMEOUT=730 NOSETENV: NOPASSWD: ALL".into(), Command),
+            ("(root) NOPASSWD: ALL".into(), Timeout),
+            // A wider grant covers the declared arguments, a narrower one does
+            // not.
+            (list("/usr/bin/apt-get"), No),
+            (list("/usr/bin/apt-get *"), No),
+            (list("/usr/bin/apt-get up*"), No),
+            (list("/usr/bin/apt-get [tu]pdate *"), No),
+            (list("/usr/bin/apt-ge?"), No),
+            (list("/usr/bin/"), No),
+            (list("/usr/bin/apt-get update"), Command),
+            (list("/usr/bin/apt-get update -q"), Command),
+            (list("/usr/bin/apt-get \"\""), Command),
+            (list("/usr/bin/apt-get install *"), Command),
+            (list("/usr/bin/apt-get [!u]pdate *"), Command),
+            (list("/usr/"), Command),
+            (list("/usr/*"), Command),
+            // The last match wins.
+            (after("/usr/bin/apt-get"), Command),
+            (after("/usr/bin/apt-get *"), Command),
+            (after("/usr/bin/apt-ge[st]"), Command),
+            (after("NOPASSWD: /usr/bin/apt-get"), Command),
+            (after("SETENV: NOPASSWD: /usr/bin/apt-get"), Timeout),
+            (after(&format!("{GOOD} /usr/bin/apt-get")), No),
+            (after("NOPASSWD: ALL"), Timeout),
+            (after("ALL"), Command),
+            // A grant for other arguments decides nothing.
+            (after("/usr/bin/apt-get install *"), No),
+            (after("/usr/bin/apt-get \"\""), No),
+            (after("/usr/bin/apt-get update"), No),
+            (after("/usr/bin/apt-cache"), No),
+            // A denial counts only when it matches the command.
+            (after("!/usr/bin/apt-get"), Command),
+            (after("!/usr/bin/apt-get up*"), Command),
+            (after("!/usr/bin/"), Command),
+            (after("!/usr/bin/apt-ge[st]"), Command),
+            (after("!/usr/bin/apt-get remove *"), No),
+            (after("!/usr/bin/apt-get \"\""), No),
+            (after("!/opt/x/"), No),
+            (after("!/usr/"), No),
+            (after("!/usr/*"), No),
+            (after("!/usr/bin/z*"), No),
+            // A grant that covers a part of the arguments decides that part.
+            (after("!/usr/bin/apt-get update -q"), Command),
+            (after("/usr/bin/apt-get update -q"), Command),
+            (after(&format!("{GOOD} /usr/bin/apt-get update -q")), No),
+            (
+                after(&format!(
+                    "!/usr/bin/apt-get update -q\n    (root) {GOOD} /usr/bin/apt-get update -q"
+                )),
+                No,
+            ),
+            // sudo prints a list as one line, and an item inherits the tags and
+            // the timeout of the item before it.
+            (list("/usr/bin/true, /usr/bin/apt-get update *"), No),
+            (list("/usr/bin/apt-get update *, /usr/bin/true"), No),
+            (list("/usr/bin/true, PASSWD: /usr/bin/apt-get update *"), Command),
+            (list("/usr/bin/true, NOSETENV: /usr/bin/apt-get update *"), Command),
+            (list("/usr/bin/true, TIMEOUT=50 /usr/bin/apt-get update *"), Timeout),
+            (list("/usr/bin/apt-get update *, PASSWD: /usr/bin/true"), No),
+            (list("/usr/bin/apt-get update *, !/usr/bin/apt-get"), Command),
+            (list("/usr/bin/apt-get update *, PASSWD: ALL"), Command),
+            (
+                "(root) PASSWD: /usr/bin/true, TIMEOUT=730 SETENV: NOPASSWD: /usr/bin/apt-get update *"
+                    .into(),
+                No,
+            ),
+            // `ALL` implies SETENV: for itself and not for the next item.
+            (
+                "(root) TIMEOUT=730 NOPASSWD: ALL, /usr/bin/apt-get update *".into(),
+                Command,
+            ),
+            // The check cannot evaluate a regular expression or a digest. Such
+            // a grant is no proof, and such a denial counts.
+            (list("/usr/bin/apt-get ^update .*$"), Command),
+            (after(&format!("{GOOD} /usr/bin/apt-get ^update .*$")), No),
+            (after("!/usr/bin/apt-get ^update .*$"), Command),
+            (after("!/usr/bin/apt-get [[\\:alpha\\:]]*"), Command),
+            (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 !/usr/bin/apt-get"), Command),
+            (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 !/usr/bin/true"), No),
+            (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 /usr/bin/apt-get"), Command),
+            (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 ALL"), Command),
+            (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25, sha256:7eb0af386085bf9da30f0f4c7a3fdce7086f0fb0fedb1a6cfb288a254619afb8 !ALL"), Command),
+            (list("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 /usr/bin/apt-get"), Command),
+        ];
+        for (grants, expected) in cases {
+            let exec = ScriptedRemoteExecutor::new([
+                stdout_result(SUDO_NEW),
+                stdout_result("/usr/bin/apt-get\n"),
+            ]);
+            let delta = verify_sudoers(
+                &exec,
+                &format!("    {grants}\n"),
+                &[refresh_entry().with_setenv()],
+            )
+            .await
+            .expect("verify");
+            let got = match (&*delta.missing_commands, &*delta.missing_timeouts) {
+                ([], []) => No,
+                ([command], []) if command == SPEC => Command,
+                ([], [command]) if command == SPEC => Timeout,
+                other => panic!("{grants}: {other:?}"),
+            };
+            assert_eq!(got, expected, "{grants}");
+        }
+    }
+
+    /// An entry without `args_suffix` permits every argument, so a grant for
+    /// the call without arguments does not cover it.
+    #[tokio::test]
+    async fn verify_sudoers_reads_an_entry_without_arguments_as_all_arguments() {
+        for (grants, missing) in [
+            ("    (root) NOPASSWD: /usr/bin/npm\n", false),
+            ("    (root) NOPASSWD: /usr/bin/npm *\n", false),
+            ("    (root) NOPASSWD: /usr/bin/npm \"\"\n", true),
+            ("    (root) NOPASSWD: /usr/bin/npm install *\n", true),
         ] {
-            let grants = format!("    (root) TIMEOUT=730 {list}\n");
-            assert_eq!(
-                refresh_delta(&grants).await.missing_commands,
-                vec![SPEC],
-                "{grants}"
-            );
+            let exec = ScriptedRemoteExecutor::new([
+                stdout_result(SUDO_NEW),
+                stdout_result("/usr/bin/npm\n"),
+            ]);
+            let entry = SudoCommandEntry::new("npm", "Manage global npm packages");
+            let delta = verify_sudoers(&exec, grants, &[entry])
+                .await
+                .expect("verify");
+            assert_eq!(!delta.missing_commands.is_empty(), missing, "{grants}");
         }
     }
 
