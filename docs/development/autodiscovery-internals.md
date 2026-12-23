@@ -102,8 +102,8 @@ source matches first, not the left-to-right position of the matched text (see th
 script logs a warning and skips that slug — the script may have vanished upstream, or the slug
 (or its install script) may never have existed at that source at all; see the `FetchOutcome::NotFound`
 arms in `plugin.rs`. Any other fetch failure aborts the discovery run to avoid a partial snapshot.
-A version command that did not finish (a deadline, a signal death, a lost connection) aborts the run
-for the same reason. Only a non-zero exit or a missing program means "not installed".
+A version command that did not finish aborts the run for the same reason. Only a
+non-zero exit or a missing program means "not installed".
 Install-script URLs are derived from the matched source via `PhsSource::install_url`. When
 analyzing a CT script, shell line continuations (a trailing `\`) are
 joined before the GitHub and Codeberg release-call collectors only — every other extractor (npm,

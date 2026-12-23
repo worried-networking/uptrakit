@@ -250,8 +250,8 @@ root to write sudoers. The check is skipped when the agent runs as root or when
 `sudo -n -l` fails. A host without sudo, or without passwordless sudo, is a
 normal case, so the agent logs no warning for it. A check that exceeds its
 budget records nothing. Only a host with its own agent gets this check. The SSH
-agent does not check the hosts that it manages over SSH. The `TIMEOUT=` comparison applies only when the host's
-sudo supports `TIMEOUT=`.
+agent does not check the hosts that it manages over SSH. The `TIMEOUT=`
+comparison applies only when the host's sudo supports `TIMEOUT=`.
 
 Drift means "differs from what `bootstrap-host` would write". A hand-written
 sudoers that puts several commands on one line, or that uses another path to the

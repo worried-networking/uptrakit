@@ -139,10 +139,10 @@ armed at spawn for `CloseOnAbandon` specs. It is armed for every spec once the
 deadline fires. So a cancellation during the escalation still ends in the group
 SIGKILL. The guard is disarmed when the command completes and after the
 escalation. It is disarmed earlier when the leader exits and no live member is
-left in the group. A later signal could hit a reused process group or a background
-process that the command started on purpose. A `DrainOnAbandon` command
-cancelled from outside before its deadline is abandoned passively and keeps
-running.
+left in the group. A later signal could hit a reused process group or a
+background process that the command started on purpose. A `DrainOnAbandon`
+command cancelled from outside before its deadline is abandoned passively and
+keeps running.
 
 A command started from a foreground terminal (development, `cargo run`, a
 manually started agent) is no longer in the terminal's foreground process group
