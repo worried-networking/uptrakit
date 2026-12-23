@@ -1368,6 +1368,7 @@ mod tests {
             "NOPASSWD: /usr/bin/true, PASSWD: /usr/bin/apt-get update *",
             "NOPASSWD: /usr/bin/true, PASSWD: ALL",
             "NOPASSWD: /usr/bin/apt-get update *, /usr/bin/true",
+            "PASSWD: /usr/bin/true, NOPASSWD: TIMEOUT=730 /usr/bin/apt-get update *",
             "NOPASSWD: /usr/bin/true, /usr/bin/false, ALL",
         ] {
             let grants = format!("    (root) TIMEOUT=730 {list}\n");
