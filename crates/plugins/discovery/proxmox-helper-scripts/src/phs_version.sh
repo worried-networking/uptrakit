@@ -46,4 +46,17 @@ case "$slug" in
         ;;
 esac
 
-cat -- "/root/.${slug}"
+# Exit 1 means that there is no version. Exit 3 means that this helper cannot
+# tell, because it does not run as root or because the read fails.
+if [ "$(id -u)" -ne 0 ]; then
+    printf 'uptrakit-phs-version: must run as root\n' >&2
+    exit 3
+fi
+
+file="/root/.${slug}"
+if [ ! -e "$file" ]; then
+    printf 'uptrakit-phs-version: no version file: %s\n' "$file" >&2
+    exit 1
+fi
+
+cat -- "$file" || exit 3

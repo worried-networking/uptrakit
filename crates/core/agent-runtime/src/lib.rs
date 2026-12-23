@@ -1234,16 +1234,33 @@ mod tests {
         assert!(logs_contain("`sudo -n -l` failed to run"));
     }
 
+    #[tracing_test::traced_test]
     #[tokio::test]
     async fn drift_check_is_false_when_grants_match_and_true_when_they_diverge() {
         let resolver = non_root_resolver("/usr/bin/apt-get\n");
         let matching = FakeSudoList::answering(MATCHING_GRANTS, 0);
         assert!(!drift(&matching, &resolver, apt_update_entries()).await);
+        assert!(!logs_contain("sudoers drift"));
 
         // The declared entries reach the comparison: with only an unrelated grant listed,
         // the declared `apt-get update *` is missing.
         let diverging = FakeSudoList::answering("    (root) NOPASSWD: /usr/bin/other\n", 0);
         assert!(drift(&diverging, &resolver, apt_update_entries()).await);
+        assert!(logs_contain(
+            "missing_commands=[\"/usr/bin/apt-get update *\"] missing_timeouts=[]"
+        ));
+
+        // A grant without its root time limit is named in the other field.
+        let limited = apt_update_entries()
+            .into_iter()
+            .map(|entry| {
+                entry.with_root_backstop(uptrakit_plugin_infrastructure_core::SUDO_REFRESH_BACKSTOP)
+            })
+            .collect();
+        assert!(drift(&matching, &resolver, limited).await);
+        assert!(logs_contain(
+            "missing_commands=[] missing_timeouts=[\"/usr/bin/apt-get update *\"]"
+        ));
 
         // With nothing declared there is nothing to diverge from.
         assert!(!drift(&diverging, &resolver, Vec::new()).await);

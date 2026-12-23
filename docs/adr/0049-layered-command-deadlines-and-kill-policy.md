@@ -82,9 +82,11 @@ extends that reaper in two ways.
   update at that budget. So the reaper's `started_at + timeout + grace` rule
   describes real agent behaviour.
 - **`Pending` rows.** A `Pending` row older than `PENDING_DISPATCH_GRACE`
-  (600 s) is reaped to `Interrupted`, because its dispatch never started. The
-  reaper does this only when no live service linked to the host is connected or
-  was seen within that grace.
+  (600 s) is reaped to `Interrupted`, because nothing shows that its dispatch
+  started. The reaper does this only when no live service linked to the host is
+  connected or was seen within that grace. This does not prove that the agent
+  never got the dispatch. The remaining overlap is stated in
+  [Update History](../architecture/update-history-entity.md).
 
 ADR-0024 forbids a reaper that keys on connectivity, because an `InProgress` row
 can have a live session behind a network partition. That rule stays in force for

@@ -33,8 +33,10 @@ const PHS_VERSION_HELPER_PATH: &str = "/usr/local/bin/uptrakit-phs-version";
 const PHS_VERSION_HELPER_CONTENT: &str = include_str!("phs_version.sh");
 
 /// Whether a stderr line comes from the PHS version helper that ran as root:
-/// from its own argument checks, or from its `cat` of a file that does not
-/// exist. A `cat` without permission did not run as root.
+/// from its own checks, or from its `cat` of a file that does not exist. A
+/// `cat` without permission did not run as root. Only a helper from an earlier
+/// release exits 1 with a message of `cat`; the current one exits 3 for each
+/// failure that says nothing about the version file.
 fn is_helper_message(line: &str) -> bool {
     line.starts_with("uptrakit-phs-version: ")
         || (line.starts_with("cat: ") && !line.contains("Permission denied"))
@@ -1794,11 +1796,63 @@ check_for_gh_release "uptrakit-controller-standalone" "worried-networking/uptrak
             "cat: /root/.sonarr: Datei oder Verzeichnis nicht gefunden",
             "sudo: unable to resolve host ct: Name or service not known\ncat: /root/.sonarr: No such file or directory",
             "uptrakit-phs-version: invalid PHS slug (forbidden characters): a_b",
+            "uptrakit-phs-version: no version file: /root/.sonarr",
         ] {
             assert_eq!(
                 version(absent, true).await.expect("the helper ran"),
                 None,
                 "{absent}"
+            );
+        }
+    }
+
+    /// The helper script itself, with `/root` moved to a temporary directory and
+    /// `id -u` answered by a stub. Exit 1 is only for an absent version.
+    #[test]
+    fn phs_version_helper_exits_1_only_without_a_version_file() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().display().to_string();
+        let script = PHS_VERSION_HELPER_CONTENT.replace("/root/", &format!("{dir}/"));
+        std::fs::write(root.path().join(".sonarr"), "4.0.1\n").expect("version file");
+        // A read of a directory fails for every user, also for root.
+        std::fs::create_dir(root.path().join(".broken")).expect("unreadable entry");
+        let run = |uid: &str, slug: &str| {
+            let output = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    &format!("id() {{ echo {uid}; }}\n{script}"),
+                    "sh",
+                    slug,
+                ])
+                .output()
+                .expect("sh runs");
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+        assert_eq!(
+            run("0", "sonarr"),
+            (Some(0), "4.0.1\n".to_string(), String::new())
+        );
+        assert_eq!(
+            run("0", "radarr"),
+            (
+                Some(1),
+                String::new(),
+                format!("uptrakit-phs-version: no version file: {dir}/.radarr\n")
+            )
+        );
+        assert_eq!(run("0", "broken").0, Some(3));
+        for slug in ["sonarr", "radarr"] {
+            assert_eq!(
+                run("1000", slug),
+                (
+                    Some(3),
+                    String::new(),
+                    "uptrakit-phs-version: must run as root\n".to_string()
+                )
             );
         }
     }

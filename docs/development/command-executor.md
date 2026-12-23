@@ -205,10 +205,10 @@ in `client.rs`) run `outer_wrap_duration(budget)`. This is the budget plus
 command's own deadline therefore fires first. Its escalation completes before an
 outer wrap could drop the pipeline future. `HOOK_TIMEOUT` (300 s) bounds
 lifecycle hooks separately. It fires before a hook command's own 600 s default
-deadline. The cancelled hook is a `CloseOnAbandon` command. So on the local agent
-`GroupKillGuard` SIGKILLs its process group. The unprivileged agent cannot signal
-the root-owned members of that group (the `sudo` child of a privileged hook). On
-an SSH host the agent sends no such signal. See [Per-hook plugin
+deadline. The cancelled hook is a `CloseOnAbandon` command. So on the local
+agent `GroupKillGuard` SIGKILLs its process group. The unprivileged agent cannot
+signal the root-owned members of that group (the `sudo` child of a privileged
+hook). On an SSH host the agent sends no such signal. See [Per-hook plugin
 timeout](../security/secure-development.md#per-hook-plugin-timeout).
 
 #### The `privileged` flag

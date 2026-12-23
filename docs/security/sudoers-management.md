@@ -273,10 +273,15 @@ declares `SETENV:` and the grant lacks it. A blanket `ALL` grant implies
 `SETENV:`. Only a grant for root counts: its runas part is `(root)`, `(ALL)` or
 `(ALL : ALL)`.
 
-Some forms report drift although sudo permits the command: another path to the
-same binary, several grants that cover the arguments only together, a regular
-expression, a character class name such as `[:alpha:]`, and a digest. The check
-does not see a denial that names another path to the same binary.
+Some forms report drift although sudo permits the command:
+
+- another path to the same binary
+- several grants that cover the arguments only together
+- a regular expression
+- a character class name such as `[:alpha:]`
+- a digest
+
+The check does not see a denial that names another path to the same binary.
 
 ## Helper scripts
 
@@ -298,6 +303,9 @@ sudoers line is:
 ```text
 uptrakit ALL=(root) NOPASSWD: /usr/local/bin/uptrakit-phs-version
 ```
+
+The script exits 1 when there is no version file. It exits 3 when it does not
+run as root or when the read fails.
 
 The line has no `TIMEOUT=` backstop. The Shell plugin runs the same helper as a
 version command, and its `timeout_seconds` can be longer than the backstop.
