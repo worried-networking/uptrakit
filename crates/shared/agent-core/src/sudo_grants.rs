@@ -292,7 +292,7 @@ type Positions = BTreeSet<usize>;
 
 /// Upper limit of the comparison of two patterns. The patterns of real sudoers
 /// files stay far below it.
-const MAX_COMPARED_STATES: usize = 10_000;
+const MAX_COMPARED_STATES: usize = 1_000;
 
 impl Glob {
     /// The pattern `*`.
@@ -425,5 +425,20 @@ impl Glob {
                 _ => self.positions_at(position + 1),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No text matches both patterns, but the comparison has to track each
+    /// position of the last 21 characters. It stops at the limit and gives the
+    /// answer that counts against a grant.
+    #[test]
+    fn a_comparison_over_the_limit_counts_against_the_grant() {
+        let ends = |c: char| Glob::parse(&format!("*{c}{}", "?".repeat(20))).expect("valid");
+        assert!(ends('a').overlaps(&ends('b')));
+        assert!(!ends('a').contains(&ends('a')));
     }
 }

@@ -1299,6 +1299,10 @@ mod tests {
             (list("/usr/bin/apt-get *"), No),
             (list("/usr/bin/apt-get up*"), No),
             (list("/usr/bin/apt-get [tu]pdate *"), No),
+            (list("/usr/bin/apt-get [t-v]pdate *"), No),
+            (list("/usr/bin/apt-get []u-]pdate *"), No),
+            (list("/usr/bin/apt-get [!a-t]pdate *"), No),
+            (list("/usr/bin/apt-get ?pdate *"), No),
             (list("/usr/bin/apt-ge?"), No),
             (list("/usr/bin/"), No),
             (list("/usr/bin/apt-get update"), Command),
@@ -1306,6 +1310,8 @@ mod tests {
             (list("/usr/bin/apt-get \"\""), Command),
             (list("/usr/bin/apt-get install *"), Command),
             (list("/usr/bin/apt-get [!u]pdate *"), Command),
+            (list("/usr/bin/apt-get [a-t]pdate *"), Command),
+            (list("/usr/bin/apt-get \\*"), Command),
             (list("/usr/"), Command),
             (list("/usr/*"), Command),
             // The last match wins.
@@ -1337,6 +1343,7 @@ mod tests {
             (after("!/usr/bin/apt-get update -q"), Command),
             (after("/usr/bin/apt-get update -q"), Command),
             (after(&format!("{GOOD} /usr/bin/apt-get update -q")), No),
+            (after("SETENV: NOPASSWD: /usr/bin/apt-get update -q"), Timeout),
             (
                 after(&format!(
                     "!/usr/bin/apt-get update -q\n    (root) {GOOD} /usr/bin/apt-get update -q"
@@ -1368,6 +1375,9 @@ mod tests {
             (list("/usr/bin/apt-get ^update .*$"), Command),
             (after(&format!("{GOOD} /usr/bin/apt-get ^update .*$")), No),
             (after("!/usr/bin/apt-get ^update .*$"), Command),
+            (after("/usr/bin/apt-get ^update .*$"), Command),
+            (after("SETENV: NOPASSWD: /usr/bin/apt-get ^update .*$"), Timeout),
+            (after("!^/usr/bin/apt.*$"), Command),
             (after("!/usr/bin/apt-get [[\\:alpha\\:]]*"), Command),
             (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 !/usr/bin/apt-get"), Command),
             (after("sha224:118187da8364d490b4a7debbf483004e8f3e053ec954309de2c41a25 !/usr/bin/true"), No),
