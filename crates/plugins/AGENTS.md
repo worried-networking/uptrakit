@@ -74,9 +74,9 @@ All are re-exported from the `uptrakit-plugin-infrastructure-core` crate root:
   `execute_quiet` directly in that case and map its error with
   `command_error(context, error)`. Use
   `output_unless_absent(context, result)` for a query of one item that exits 1
-  when the item is not installed, and `output_unless_missing(context, result)`
-  for a query that names no item. All of them keep
-  `PluginError::TimedOutUnkillable` typed.
+  when the item is absent. Use `output_unless_missing(context, result)` for a
+  query that names no item. All of them keep `PluginError::TimedOutUnkillable`
+  typed.
 - Update helpers in `src/helpers.rs`:
   - `require_package_identifier(value, predicate)` -- one-line identifier validation wrapper.
   - `execute_command_update` / `CommandUpdateParams` -- single-package update execution.

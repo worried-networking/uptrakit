@@ -118,9 +118,10 @@ escalation lives in `crates/shared/command/src/signals.rs`
    reported as failed.
 
 A leader can exit before the deadline while a member of its group keeps the
-output open. The deadline path then reaps the leader and
-`terminate_leaderless_group` does the same steps without it. If the group has no live member, a process outside the group holds the
-output. No signal is sent and the kill is reported as failed.
+output open. The deadline path then reaps the leader.
+`terminate_leaderless_group` does the same steps without it. If the group has no
+live member, a process outside the group holds the output. No signal is sent and
+the kill is reported as failed.
 
 The group-empty check is a signal-0 probe plus a procfs scan (`GroupProbe`:
 `Empty`, `Present`, `OnlyZombies`). On Linux, zombie members count as killed.
