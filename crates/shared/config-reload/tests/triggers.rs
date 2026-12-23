@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 use tokio::sync::mpsc;
 use uptrakit_config_reload::ReloadRequest;
 use uptrakit_config_reload::triggers::file_watch::spawn_file_watch_task;
@@ -26,7 +26,10 @@ async fn sighup_task_forwards_signal_to_channel() {
 
 #[tokio::test]
 async fn file_watch_emits_request_after_atomic_rename() {
-    let mut f = NamedTempFile::new().unwrap();
+    // The task watches the whole directory of the file. A private directory keeps
+    // out the temporary files of other tests, which slow the event delivery.
+    let dir = TempDir::new().unwrap();
+    let mut f = NamedTempFile::new_in(dir.path()).unwrap();
     writeln!(f, "initial").unwrap();
     let path = f.path().to_path_buf();
     let (tx, mut rx) = mpsc::channel::<ReloadRequest>(8);
@@ -39,11 +42,13 @@ async fn file_watch_emits_request_after_atomic_rename() {
     }
 
     // Atomic rename — simulate editor save.
-    let mut other = NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    let mut other = NamedTempFile::new_in(dir.path()).unwrap();
     writeln!(other, "updated").unwrap();
     std::fs::rename(other.path(), &path).unwrap();
 
-    let req = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+    // The OS delivers the event in real time, and a loaded host can take
+    // seconds. The limit only ends a test whose event never arrives.
+    let req = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv())
         .await
         .expect("timeout waiting for file-watch event")
         .expect("channel closed");
