@@ -917,10 +917,12 @@ instead of inline `.execute_quiet()` + `.map_err()` boilerplate.
 **Do not use it** for commands where a non-zero exit code has a meaningful non-error interpretation (e.g. `rpm -q` exit 1 = package not installed,
 `dnf check-update` exit 100 = updates available). In those cases, call
 `execute_quiet` directly, inspect `exit_code`, and map the error with
-`command_error(context, error)`, which keeps `TimedOutUnkillable` too. When
-every non-zero exit means "not installed", use
-`output_unless_absent(context, result)`. It returns `None` for a non-zero exit
-or a missing program. A command that did not finish stays an error.
+`command_error(context, error)`, which keeps `TimedOutUnkillable` too. For a
+query of one item that exits 1 when the item is not installed, use
+`output_unless_absent(context, result)`. It returns `None` for exit 1 or a
+missing program. For a query that names no item, use
+`output_unless_missing(context, result)`. It returns `None` only for a missing
+program. Every other failure stays an error.
 
 ### Declaring privileged commands with `required_sudo_commands()`
 
