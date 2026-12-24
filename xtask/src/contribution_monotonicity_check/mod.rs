@@ -33,7 +33,7 @@ struct SurfaceDump {
 /// Baseline = registry's effective feature set inside the lean
 /// `uptrakit-controller` resolution. Derived 2026-07-27 via the ONLY
 /// permitted source (package-scoped resolve):
-///   cargo tree -p uptrakit-controller -e features --no-default-features --features lean
+///   cargo tree -p uptrakit-controller -e features --no-default-features --features lean -i uptrakit-plugin-infrastructure-registry
 /// Unscoped `cargo metadata` is FORBIDDEN here — it reports the
 /// workspace-unified resolve (agent-infra ON = the union shape), which would
 /// make this diff vacuous (ADR-0032). Re-derive with the same command when

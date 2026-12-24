@@ -144,9 +144,9 @@ jobs:
       # dead-code / unfulfilled-lint drift on the zero-embedded path.
       - run: cargo check -p uptrakit-controller-runtime --no-default-features --features db-sqlite
       # Lean controller flavor in package isolation: the `lean` meta-feature only,
-      # no embedded services. This is the shipped lean feature set; the workspace
-      # minimal gate does not compile it once no bin crate forces the lean
-      # features through its dependency spec.
+      # no embedded services. The shipped lean builds add `db-all` and `nats` to it.
+      # The workspace minimal gate does not compile it once no bin crate forces the
+      # lean features through its dependency spec.
       - run: cargo clippy --all-targets -p uptrakit-controller --no-default-features --features lean -- -D warnings
       # Bare per-crate clippy sweep over every plugin crate. Workspace-level
       # gates unify features across all members (including dev-dep feature
