@@ -36,22 +36,35 @@ This separation means adding a new notification plugin never requires changes to
 
 ## Feature flags
 
-| Feature                  | Crate                            | Default | Description                                                                                   |
-| ------------------------ | -------------------------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `notifications-webhook`  | `plugin-infrastructure-registry` | no      | Webhook plugin                                                                                |
-| `notifications-telegram` | `plugin-infrastructure-registry` | no      | Telegram plugin with inline keyboard                                                          |
-| `notifications-email`    | `plugin-infrastructure-registry` | no      | Email plugin (SMTP via mail-send, async TLS)                                                  |
-| `notifications-telegram` | `web-api`, `controller`          | no      | Propagated feature flag enabling Telegram                                                     |
-| `notifications-email`    | `web-api`, `controller`          | no      | Propagated feature flag enabling email                                                        |
-| `notifications-all`      | `web-api`                        | no      | Enables all optional notification plugins                                                     |
-| `notifications-all`      | `controller`                     | **yes** | Enables all optional notification plugins (default since `notifications-all` is in `default`) |
+| Feature                  | Crate                              | Default | Description                                                                                |
+| ------------------------ | ---------------------------------- | ------- | ------------------------------------------------------------------------------------------ |
+| `notifications-webhook`  | `plugin-infrastructure-registry`   | no      | Webhook plugin                                                                             |
+| `notifications-telegram` | `plugin-infrastructure-registry`   | no      | Telegram plugin with inline keyboard                                                       |
+| `notifications-email`    | `plugin-infrastructure-registry`   | no      | Email plugin (SMTP via mail-send, async TLS)                                               |
+| `notifications-telegram` | `web-api`                          | no      | Propagated feature flag enabling Telegram                                                  |
+| `notifications-telegram` | `controller-runtime`, `controller` | **yes** | Propagated feature flag enabling Telegram (on through `notifications-all`)                 |
+| `notifications-email`    | `web-api`                          | no      | Propagated feature flag enabling email                                                     |
+| `notifications-email`    | `controller-runtime`, `controller` | **yes** | Propagated feature flag enabling email (on through `notifications-all`)                    |
+| `notifications-all`      | `web-api`                          | no      | Enables all optional notification plugins                                                  |
+| `notifications-all`      | `controller-runtime`               | **yes** | Enables all optional notification plugins (the `lean` feature of `controller` turns it on) |
 
 Feature flags are additive and chain through the dependency graph:
 
 ```text
-crates/core/controller/Cargo.toml   crates/ui/web-api/Cargo.toml       crates/plugins/infrastructure/registry/Cargo.toml
-  notifications-telegram       --->   notifications-telegram       --->   notifications-telegram
-  notifications-email          --->   notifications-email          --->   notifications-email
+crates/core/controller/Cargo.toml
+  lean                    -> controller-runtime: notifications-all
+  notifications-telegram  -> controller-runtime: notifications-telegram
+  notifications-email     -> controller-runtime: notifications-email
+crates/core/controller-runtime/Cargo.toml
+  notifications-all       -> notifications-telegram, notifications-email
+  notifications-telegram  -> web-api and registry: notifications-telegram
+  notifications-email     -> web-api and registry: notifications-email
+crates/ui/web-api/Cargo.toml
+  notifications-telegram  -> surface-proxy: notifications-telegram
+  notifications-email     -> surface-proxy: notifications-email
+crates/ui/surface-proxy/Cargo.toml
+  notifications-telegram  -> registry: notifications-telegram
+  notifications-email     -> registry: notifications-email
 ```
 
 The `web-api` always depends on `plugin-infrastructure-registry` with the `notifications-webhook` feature enabled,
@@ -373,19 +386,17 @@ plugin's `DESCRIPTOR` to the catalog registration list:
 
 ```toml
 [features]
-default = ["webhook"]
-webhook = ["uptrakit-notification-plugin-webhook"]
-telegram = ["uptrakit-notification-plugin-telegram"]
-email = ["uptrakit-notification-plugin-email"]
-slack = ["uptrakit-notification-plugin-slack"]       # <-- new
-all = ["webhook", "telegram", "email", "slack"]      # <-- update
+notifications-webhook = ["notifications", "dep:uptrakit-notification-plugin-webhook"]
+notifications-telegram = ["notifications", "dep:uptrakit-notification-plugin-telegram"]
+notifications-email = ["notifications", "dep:uptrakit-notification-plugin-email"]
+notifications-slack = ["notifications", "dep:uptrakit-notification-plugin-slack"]  # <-- new
 ```
 
 In the `all_descriptors()` function (`crates/plugins/infrastructure/registry/src/registry.rs`), add the
 descriptor behind its feature gate:
 
 ```rust
-#[cfg(feature = "slack")]
+#[cfg(feature = "notifications-slack")]
 descriptors.push(&uptrakit_notification_plugin_slack::DESCRIPTOR);
 ```
 
@@ -439,17 +450,36 @@ controller boundary via its `controller` field -- use its accessors (`ctx.tenant
 
 ### 6. Propagate the feature flag
 
+In `crates/ui/surface-proxy/Cargo.toml`:
+
+```toml
+notifications-slack = ["uptrakit-plugin-infrastructure-registry/notifications-slack"]
+```
+
 In `crates/ui/web-api/Cargo.toml`:
 
 ```toml
-notifications-slack = ["uptrakit-plugin-infrastructure-registry/slack"]
+notifications-slack = ["uptrakit-surface-proxy/notifications-slack"]
+```
+
+In `crates/core/controller-runtime/Cargo.toml`:
+
+```toml
+notifications-slack = [
+  "uptrakit-web-api/notifications-slack",
+  "uptrakit-plugin-infrastructure-registry/notifications-slack",
+]
 ```
 
 In `crates/core/controller/Cargo.toml`:
 
 ```toml
-notifications-slack = ["uptrakit-web-api/notifications-slack"]
+notifications-slack = ["uptrakit-controller-runtime/notifications-slack"]
 ```
+
+Also add `notifications-slack` to the `notifications-all` rollup of these three
+library crates. The `lean` feature of `uptrakit-controller` enables the rollup,
+so the default build then includes the plugin.
 
 ### 7. Global shared settings (if applicable)
 

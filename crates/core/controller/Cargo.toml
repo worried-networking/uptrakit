@@ -25,8 +25,9 @@ lean = [
   "uptrakit-controller-runtime/plugin-ops",
 ]
 embedded-all = ["embedded-scheduler", "embedded-mqtt", "embedded-agent", "embedded-ssh-agent"]
-# Forwarding features — allow `cargo build -p uptrakit-controller --features nats`
-# without silently building without the feature (Cargo ignores unknown --features).
+# Forwarding features. They let `cargo build -p uptrakit-controller` select an
+# optional runtime feature, for example with `--features nats`. Cargo rejects a
+# feature that this package does not declare.
 embedded-scheduler = ["uptrakit-controller-runtime/embedded-scheduler"]
 embedded-mqtt = ["uptrakit-controller-runtime/embedded-mqtt"]
 embedded-agent = ["uptrakit-controller-runtime/embedded-agent"]

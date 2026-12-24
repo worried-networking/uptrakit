@@ -24,7 +24,8 @@ update support out of the box. Library crates keep it opt-in.
 | `uptrakit-web-api`            | `interactive`           | Interactive WS endpoint, `InteractiveSessionRegistry`                                                  |
 | `uptrakit-controller-runtime` | `interactive`           | Propagates to `web-api/interactive`, `agent-runtime?/interactive` and `agent-ssh-runtime?/interactive` |
 
-`uptrakit-controller` has no `interactive` feature of its own: its `lean` flavor feature enables it on `uptrakit-controller-runtime`.
+`uptrakit-controller` has no `interactive` feature of its own. Its `lean` flavor
+feature enables it on `uptrakit-controller-runtime`.
 
 ### Wire Types Are Unconditional
 

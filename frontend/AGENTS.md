@@ -143,8 +143,8 @@ src/routes/
    `BatchResultDialog`, `CheckboxList`, `ConfirmDialog`, `ContextMenu`, `EditHostAssignmentModal`,
    `Modal`, `ModalBackdrop`, `Pagination`, `TagBadge`, `TerminalOutput`, `ToastNotifications`.
 3. **Preserve the static adapter.** The frontend compiles to static files embedded into
-   `uptrakit-controller` via `rust-embed` (`embedded-frontend` Cargo feature). Do not add SvelteKit
-   server routes, API routes, or non-static adapters.
+   `uptrakit-controller` via `rust-embed` (`embedded-frontend` Cargo feature).
+   Do not add SvelteKit server routes, API routes, or non-static adapters.
 4. **TypeScript is required.** All new files must be `.ts` or `.svelte` with
    `<script lang="ts">`. Avoid `any` casts.
 5. **SSE subscriptions use the centralized store.** For admin events (software state changes,

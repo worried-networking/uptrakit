@@ -5,7 +5,8 @@ their defaults, and what each one enables.
 
 ## Controller Feature Flags
 
-`uptrakit-controller` has two flavor meta-features. The default is the full flavor.
+`uptrakit-controller` has two flavor meta-features. The default is the full
+flavor.
 
 ### Controller flavors
 
@@ -26,8 +27,10 @@ cargo build -p uptrakit-controller --no-default-features --features lean,db-all,
 
 ### Controller features
 
-The ten features that `lean` enables are declared on `uptrakit-controller-runtime`, not on `uptrakit-controller`. Select `lean` to enable them;
-`db-all` also enables `db-sqlite`. You cannot pass them by name: `cargo build -p uptrakit-controller --features oidc` fails.
+The ten features that `lean` enables are declared on
+`uptrakit-controller-runtime`, not on `uptrakit-controller`. Select `lean` to
+enable them. `db-all` also enables `db-sqlite`. You cannot pass them by name:
+`cargo build -p uptrakit-controller --features oidc` fails.
 `uptrakit-controller` declares the other features in the table below.
 
 | Feature                  | Default | Part of                              |

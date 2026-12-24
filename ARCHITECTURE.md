@@ -114,8 +114,10 @@ code change.
 ## Project layout
 
 - Rust workspace (`resolver = "3"`) under `crates/*/*` for controller, agent, SSH agent, MQTT service, plugins, shared libraries, and CLI/web API.
-- Frontend is a SvelteKit SPA in `frontend/` built with Tailwind CSS and Skeleton UI. It can be served from the filesystem (`--static-dir` /
-  auto-detection) or embedded into the controller binary at compile time via the `embedded-frontend` Cargo feature for single-binary deployment.
+- Frontend is a SvelteKit SPA in `frontend/` built with Tailwind CSS and
+  Skeleton UI. It can be served from the filesystem (`--static-dir` /
+  auto-detection). For single-binary deployment, the `embedded-frontend` Cargo
+  feature embeds it into the controller binary at compile time.
 
 ## Plugins
 
@@ -352,7 +354,9 @@ Each notification crate exports a `static DESCRIPTOR: PluginDescriptor` generate
    in `declare_plugin!` and use the shared `list_channels` helper from `notification-plugin-core`.
 4. Add the plugin descriptor to `all_descriptors()` in `uptrakit-plugin-infrastructure-registry` behind `#[cfg(feature = "...")]`.
 5. Add the feature in `crates/plugins/infrastructure/registry/Cargo.toml`.
-6. Propagate the feature: `crates/ui/web-api/Cargo.toml` -> `crates/core/controller/Cargo.toml`.
+6. Propagate the feature through the manifests that
+   [Notifications](docs/development/notifications.md#6-propagate-the-feature-flag)
+   lists.
 
 Supported event types: `update_available`, `update_completed`, `update_failed`, `new_software_discovered`, `new_service_enrolled`, `ca_rotated`,
 `batch_update_completed`, `batch_update_partially_completed`,
@@ -547,13 +551,18 @@ exclusively for all API communication. See [OpenAPI Client](docs/development/ope
 
 ## Optional OIDC support
 
-OpenID Connect (OIDC) authentication is gated behind the `oidc` Cargo feature on `uptrakit-web-api`, which propagates to `uptrakit-web-api-auth/oidc`
-(enabled by default on `uptrakit-web-api`; the controller enables it through the `oidc` feature of `uptrakit-controller-runtime`, which the
-`lean` feature of `uptrakit-controller` turns on). When disabled, the `openidconnect` crate and its heavy transitive tree
-(`oauth2`, `reqwest` 0.12, RSA/EC crypto, `rand` 0.8, `thiserror` v1, `base64` 0.21) are excluded from the build. OIDC DB entities (`oidc_provider`,
-`user_oidc_link`), `AuthMethod::Oidc`, and the `require_token_for_oidc` setting field remain unconditional — they carry no `openidconnect` types.
-Without the feature, OIDC API routes, OpenAPI schemas, and rate-limit entries are omitted, and disabling password authentication returns an error
-stating OIDC support is not available.
+OpenID Connect (OIDC) authentication is gated behind the `oidc` Cargo feature on
+`uptrakit-web-api`, which propagates to `uptrakit-web-api-auth/oidc`.
+`uptrakit-web-api` enables the feature by default. The controller enables it
+through the `oidc` feature of `uptrakit-controller-runtime`, which the `lean`
+feature of `uptrakit-controller` turns on. Without the feature, the build
+excludes the `openidconnect` crate and its transitive tree: `oauth2`, `reqwest`
+0.12, RSA/EC crypto, `rand` 0.8, `thiserror` v1 and `base64` 0.21.
+OIDC DB entities (`oidc_provider`, `user_oidc_link`), `AuthMethod::Oidc`, and
+the `require_token_for_oidc` setting field remain unconditional — they carry no
+`openidconnect` types. Without the feature, OIDC API routes, OpenAPI schemas,
+and rate-limit entries are omitted. Disabling password authentication then
+returns an error stating OIDC support is not available.
 
 Key design decisions:
 

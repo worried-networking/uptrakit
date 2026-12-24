@@ -118,10 +118,13 @@ crates/ui/web-api/src/
 
 NATS support on the controller is gated behind the `nats` Cargo feature:
 
-- **`uptrakit-controller`**: `nats = ["uptrakit-controller-runtime/nats"]` — forwards the feature to the controller runtime.
-- **`uptrakit-controller-runtime`**: `nats = ["uptrakit-web-api/nats", "dep:async-nats"]` — forwards the feature to the web API crate.
-- **`uptrakit-web-api`**: `nats = ["dep:async-nats", "dep:uptrakit-nats", "uptrakit-controller-core/nats"]` — enables the `nats_transport` module
-  and, through `uptrakit-controller-core`, the NATS publish paths in `NotificationService`.
+- **`uptrakit-controller`** forwards the feature to the controller runtime:
+  `nats = ["uptrakit-controller-runtime/nats"]`.
+- **`uptrakit-controller-runtime`** forwards it to the web API crate:
+  `nats = ["uptrakit-web-api/nats", "dep:async-nats"]`.
+- **`uptrakit-web-api`** enables `dep:async-nats` and `dep:uptrakit-nats` for
+  the `nats_transport` module. It also enables `uptrakit-controller-core/nats`,
+  which turns on the NATS publish paths in `NotificationService`.
 
 This pattern matches the existing `oidc` feature flag approach. When the `nats` feature is disabled, all
 NATS-related code is compiled out via `#[cfg(feature = "nats")]` and the controller operates in single-instance

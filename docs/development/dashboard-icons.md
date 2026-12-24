@@ -114,7 +114,8 @@ Uses `rootcause::Report<DashboardIconsError>` with a local `Result<T>` alias.
 
 ## Feature flag
 
-The `dashboard-icons` feature is declared on three crates and propagates between them:
+The `dashboard-icons` feature is declared on three crates and propagates between
+them:
 
 ```text
 uptrakit-controller-runtime                         dashboard-icons
@@ -124,7 +125,8 @@ uptrakit-controller-runtime                         dashboard-icons
        -> dep:uptrakit-plugin-enhancement-dashboard-icons, dep:tokio-util, dep:reqwest
 ```
 
-`uptrakit-controller` has no `dashboard-icons` feature of its own. Its `lean` flavor feature, part of its default features, enables the feature on
+`uptrakit-controller` has no `dashboard-icons` feature of its own. Its `lean`
+flavor feature, part of its default features, enables the feature on
 `uptrakit-controller-runtime`.
 
 ## Per-tenant type settings

@@ -671,7 +671,8 @@ router = router.route("/api/openapi.json", get(json_handler));
 }
 ```
 
-See also: [Embedded Frontend](embedded-frontend.md) for the `embedded-frontend` feature pattern.
+See also: [Embedded Frontend](embedded-frontend.md) for the `embedded-frontend`
+feature pattern.
 
 ### Feature-gated external APIs
 

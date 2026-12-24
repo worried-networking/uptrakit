@@ -1237,10 +1237,11 @@ The `db-sqlite` and `db-postgres` features of `uptrakit-shared-db` propagate to
 `sea-orm-migration` only when the `migration` feature is also enabled (weak dependency). The
 controller activates the correct backend via its own feature flags:
 
-| Controller feature    | Shared-db features enabled |
-| --------------------- | -------------------------- |
-| `db-sqlite` (default) | `db-sqlite`, `migration`   |
-| `db-postgres`         | `db-postgres`, `migration` |
+| Controller feature | Shared-db features enabled              |
+| ------------------ | --------------------------------------- |
+| `lean` (default)   | `db-sqlite`, `migration`                |
+| `db-postgres`      | `db-postgres`, `migration`              |
+| `db-all`           | `db-sqlite`, `db-postgres`, `migration` |
 
 In-memory SQLite tests in web-api use `features = ["migration", "db-sqlite"]` as a
 dev-dependency.

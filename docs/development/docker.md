@@ -206,7 +206,8 @@ See `crates/plugins/releases/docker/src/credentials.rs` for implementation detai
 
 - [Docker deployment (end-user)](../end-user/deployment/docker.md)
 - [Docker plugin (end-user)](../end-user/plugins/docker.md)
-- [Embedded frontend](embedded-frontend.md) — the `embedded-frontend` feature used by Docker images
+- [Embedded frontend](embedded-frontend.md) — the `embedded-frontend` feature
+  used by Docker images
 - [Setup](setup.md) — local development prerequisites
 - [Quality gates](quality-gates.md) — CI checks that run alongside Docker builds
 - [System integration tests](system-integration-tests.md) — Docker-based end-to-end tests

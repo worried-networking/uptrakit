@@ -142,6 +142,12 @@ Services but marked "embedded." Embedded Services share the controller's `Databa
 rather than opening their own — no per-service DB files are created in embedded mode.
 _Avoid_: standalone (ambiguous), monolith
 
+**Flavor**:
+A named feature set of the Controller build. The **full** flavor includes all
+four embedded Services and is the default. The **lean** flavor includes none of
+them.
+_Avoid_: edition, variant, standalone (ambiguous)
+
 **Plugin**:
 An alternative implementation of a common extension point in the Controller, Agent, or
 Agent-SSH (discovery, release fetching, package management, notifications, etc.).
