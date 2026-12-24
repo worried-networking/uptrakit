@@ -103,8 +103,8 @@ path already starts its own session with `setsid()` in `pre_exec`. The
 escalation lives in `crates/shared/command/src/signals.rs`
 (`terminate_group_with_escalation`):
 
-1. SIGTERM to the group. `EPERM` normally means that every remaining member is
-   owned by another user (for example the root child of `sudo`). macOS also
+1. SIGTERM to the group. On Linux, `EPERM` means that every remaining member is
+   owned by another user. The root child of `sudo` is an example. macOS also
    answers `EPERM` while the group holds only exited members that nobody has
    reaped yet. So the escalation waits one poll interval (50 ms), and the leader
    must exit in that time. Then it probes the group once. An empty group is
@@ -128,10 +128,10 @@ output open. The deadline path then reaps the leader.
 `terminate_leaderless_group` does the same steps without it. If the group has no
 live member, no signal is sent and the command ends with `TimedOut`.
 
-The kill scope is the leader and its process group. A process that left the group
-(for example a daemon that called `setsid`) is outside it. Such a process gets no
-signal. It can still hold the output of the command after the deadline, but it
-does not change the result.
+The kill scope is the leader and its process group. A process that left the
+group is outside it, for example a daemon that called `setsid`. Such a process
+gets no signal. It can still hold the output of the command after the deadline,
+but it does not change the result.
 
 The group-empty check is a signal-0 probe plus a procfs scan (`GroupProbe`:
 `Empty`, `Present`, `OnlyZombies`). On Linux, zombie members count as killed.
@@ -143,7 +143,8 @@ mount hides root-owned members from the scan. Signal-0 can succeed only because
 agent-owned zombies remain in the group. Then a hidden root-owned survivor is
 not seen and the group counts as killed. Once no agent-owned member is left,
 signal-0 fails with `EPERM` and the survivor is reported. On macOS there is no
-procfs and the check relies on signal-0 alone.
+procfs and the check relies on signal-0 alone. So a member that exited and is
+never reaped counts there as a survivor.
 
 `GroupKillGuard` (`signals.rs`) is held from spawn to completion. The guard is
 armed at spawn for `CloseOnAbandon` specs. It is armed for every spec once the

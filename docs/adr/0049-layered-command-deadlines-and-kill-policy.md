@@ -65,16 +65,16 @@ substitute their own budget.
 `CommandError::KilledBySignal(n)` means a signal the executor did not send ended
 the command (`0` = signal unknown). `CommandError::TimedOutUnkillable` means the
 deadline fired and the leader or a member of its process group survived the
-escalation, or the group could not be signalled. Only the third is not retryable
-(`PluginError::is_retryable()`), because a retry would stack a second run on a
-process that may still hold a lock. `CommandError` is `#[non_exhaustive]` and the
-plugin layer maps the new variants explicitly.
+escalation, or the group could not be signalled. Only the third is not
+retryable (`PluginError::is_retryable()`), because a retry would stack a second
+run on a process that may still hold a lock. `CommandError` is
+`#[non_exhaustive]` and the plugin layer maps the new variants explicitly.
 
-The kill scope is the leader and its process group. A process that left the group
-is outside the kill scope and does not change the result, also when it still
-holds the output of the command. The executor does not infer a survivor from open
-output pipes. A reader that has not seen the end of a pipe yet looks the same as
-a reader that waits for such a process.
+The kill scope is the leader and its process group. A process that left the
+group is outside the kill scope and does not change the result. This is
+also true when it still holds the output of the command. The executor does not
+infer a survivor from open output pipes. A reader that has not seen the end of a
+pipe yet looks the same as a reader that waits for such a process.
 
 ### ADR-0024's reaper extends to per-row budgets and `Pending` rows
 
