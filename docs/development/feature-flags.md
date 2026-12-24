@@ -26,9 +26,9 @@ cargo build -p uptrakit-controller --no-default-features --features lean,db-all,
 
 ### Controller features
 
-The ten features that `lean` enables are declared on `uptrakit-controller-runtime`, not on `uptrakit-controller`. You cannot pass them by name:
-`cargo build -p uptrakit-controller --features oidc` fails. Select `lean` to enable them. `db-all` also enables `db-sqlite`. `uptrakit-controller`
-declares the other features in the table below.
+The ten features that `lean` enables are declared on `uptrakit-controller-runtime`, not on `uptrakit-controller`. Select `lean` to enable them;
+`db-all` also enables `db-sqlite`. You cannot pass them by name: `cargo build -p uptrakit-controller --features oidc` fails.
+`uptrakit-controller` declares the other features in the table below.
 
 | Feature                  | Default | Part of                              |
 | ------------------------ | ------- | ------------------------------------ |
