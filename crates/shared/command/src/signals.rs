@@ -347,12 +347,14 @@ impl Drop for GroupKillGuard {
 /// go out while the `Child` handle is alive, before `kill_on_drop` runs.
 ///
 /// Returns `true` when the leader was reaped and the group is empty or holds
-/// only zombies. This includes a SIGTERM that hit EPERM when the leader has
-/// exited and the probe finds the group empty (the macOS zombie-only group).
+/// only zombies. This includes a SIGTERM that hit EPERM for a group that is
+/// dead (see [`group_is_dead_after_eperm`]). A process that left the group is
+/// outside the kill scope and does not change the result.
 ///
 /// Returns `false` in two cases, and the caller then reports an unkillable
 /// timeout:
-/// - At once, when the SIGTERM hit EPERM and the group still has members.
+/// - Within one [`GROUP_POLL_INTERVAL`], when the SIGTERM hit EPERM and the
+///   leader or a member is still there.
 /// - After `bounds.reap`, when the leader or a member survived the SIGKILL.
 ///   Such a member belongs to another user, and the sudoers `TIMEOUT=`
 ///   backstop owns it.
@@ -391,19 +393,7 @@ async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
         "terminating process group"
     );
     if signal(pid, Signal::TERM) == GroupSignal::PermissionDenied {
-        // macOS answers EPERM, not ESRCH, for a group whose only member is an
-        // exited but unreaped leader (a zombie). Reap the leader if it has
-        // exited, then probe once: an empty group is dead, not unkillable.
-        // No wait on this path: a real EPERM still returns at once.
-        // `OnlyZombies` here reads as not reaped at once (the safe direction).
-        if matches!(child.try_wait(), Ok(Some(_))) && probe(pid).await == GroupProbe::Empty {
-            return true;
-        }
-        tracing::warn!(
-            pid,
-            "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
-        );
-        return false;
+        return group_is_dead_after_eperm(Some(child), pid, probe).await;
     }
     // Ok(_) covers Ok(Err(_)) too: a wait() error means the handle is spent
     // and the child is gone as far as this process can observe.
@@ -426,22 +416,53 @@ async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
     group_empty_by(pid, &mut probe, reap_deadline).await
 }
 
+/// Decide whether the group is dead after its SIGTERM hit EPERM.
+///
+/// EPERM normally means that every remaining member belongs to another user.
+/// But macOS also answers EPERM, not ESRCH, while the group holds only exited
+/// members that nobody has reaped yet. So this waits one
+/// [`GROUP_POLL_INTERVAL`]. In that time it reaps the `leader`, if the caller
+/// has not done so, and init reaps the other members. Then one probe decides,
+/// and only an empty group is dead. A leader that still runs needs no probe.
+async fn group_is_dead_after_eperm<F: Future<Output = GroupProbe>>(
+    leader: Option<&mut tokio::process::Child>,
+    pid: i32,
+    mut probe: impl FnMut(i32) -> F,
+) -> bool {
+    let settled = tokio::time::Instant::now() + GROUP_POLL_INTERVAL;
+    let leader_exited = match leader {
+        Some(leader) => tokio::time::timeout_at(settled, leader.wait())
+            .await
+            .is_ok(),
+        None => true,
+    };
+    if leader_exited {
+        tokio::time::sleep_until(settled).await;
+        if probe(pid).await == GroupProbe::Empty {
+            return true;
+        }
+    }
+    tracing::warn!(
+        pid,
+        "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
+    );
+    false
+}
+
 /// Terminate the members of a process group that outlived its leader, with the
 /// steps and the result of [`terminate_group_with_escalation`]. The leader is
 /// already reaped, so only the members keep `pgid` in use.
 ///
 /// Sends no signal when no live member is left, because the id of an empty group
-/// can belong to another process by now. `output_held` says whether a process
-/// still holds the output of the command. That process is outside the group and
-/// this kill cannot reach it, so the result is then `false`. Without such a
-/// process there is no sign of a survivor, and the result is `true`.
+/// can belong to another process by now. The command is then dead, and the
+/// result is `true`. A process that left the group can still hold the output of
+/// the command. It is outside the kill scope and does not change the result.
 pub(crate) async fn terminate_leaderless_group<F: Future<Output = GroupProbe>>(
     pgid: i32,
     probe: impl FnMut(i32) -> F,
     bounds: KillBounds,
-    output_held: bool,
 ) -> bool {
-    escalate_leaderless_with_probe(pgid, probe, signal_group, bounds, output_held).await
+    escalate_leaderless_with_probe(pgid, probe, signal_group, bounds).await
 }
 
 /// The leaderless escalation with an injectable group signaller, as in
@@ -451,10 +472,9 @@ async fn escalate_leaderless_with_probe<F: Future<Output = GroupProbe>>(
     mut probe: impl FnMut(i32) -> F,
     mut signal: impl FnMut(i32, Signal) -> GroupSignal,
     bounds: KillBounds,
-    output_held: bool,
 ) -> bool {
     if probe(pgid).await != GroupProbe::Present {
-        return !output_held;
+        return true;
     }
     tracing::debug!(
         pid = pgid,
@@ -463,11 +483,7 @@ async fn escalate_leaderless_with_probe<F: Future<Output = GroupProbe>>(
         "terminating leaderless process group"
     );
     if signal(pgid, Signal::TERM) == GroupSignal::PermissionDenied {
-        tracing::warn!(
-            pid = pgid,
-            "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
-        );
-        return false;
+        return group_is_dead_after_eperm(None, pgid, probe).await;
     }
     let grace_deadline = tokio::time::Instant::now() + bounds.grace;
     wait_no_live_member(|| probe(pgid), grace_deadline).await;
@@ -477,11 +493,11 @@ async fn escalate_leaderless_with_probe<F: Future<Output = GroupProbe>>(
 
 /// Map the result of a deadline kill to its error. `reaped` is true when the
 /// leader was reaped and the process group is empty (or holds only zombies)
-/// within the reap bound, on both the non-interactive and the interactive arm
-/// → `TimedOut`; otherwise (the leader or a group member survived the kill,
-/// or the group could not be signalled) → `TimedOutUnkillable`. Shared by the
-/// non-interactive expiry arm and the interactive deadline arm so both report
-/// the three outcomes the same way.
+/// within the reap bound → `TimedOut`. It is false when the leader or a member
+/// of its group survived the kill, or when the group could not be signalled →
+/// `TimedOutUnkillable`. A process that left the group is outside the kill
+/// scope and changes neither result. The non-interactive and the interactive
+/// deadline arm share this mapping, so both report a deadline the same way.
 pub(crate) fn deadline_error(reaped: bool) -> crate::CommandError {
     if reaped {
         crate::CommandError::TimedOut
@@ -972,7 +988,8 @@ mod tests {
 
     /// Real child + real time: documented kill-path exception (testing.md).
     /// EPERM on the group SIGTERM (every remaining member owned by another
-    /// user) gives "not reaped" at once: no grace wait and no SIGKILL.
+    /// user) gives "not reaped" after one poll interval at most: no grace wait
+    /// and no SIGKILL.
     #[tracing_test::traced_test]
     #[tokio::test]
     async fn eperm_on_sigterm_returns_not_reaped_at_once_without_sigkill() {
@@ -1006,8 +1023,8 @@ mod tests {
     }
 
     /// EPERM on the group SIGTERM of a group without a leader gives "not
-    /// reaped" at once: no grace wait and no SIGKILL. Both seams are injected,
-    /// so no process gets a signal.
+    /// reaped" after one poll interval: no grace wait and no SIGKILL. Both seams
+    /// are injected, so no process gets a signal.
     #[tracing_test::traced_test]
     #[tokio::test(start_paused = true)]
     async fn leaderless_eperm_on_sigterm_returns_not_reaped_at_once_without_sigkill() {
@@ -1022,11 +1039,10 @@ mod tests {
                 GroupSignal::PermissionDenied
             },
             KillBounds::PRODUCTION,
-            false,
         )
         .await;
         assert!(!reaped);
-        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(started.elapsed(), GROUP_POLL_INTERVAL);
         assert_eq!(calls, vec![(pgid, Signal::TERM)]);
         assert!(logs_contain(
             "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
@@ -1034,27 +1050,56 @@ mod tests {
         assert!(logs_contain("WARN"));
     }
 
-    /// A group without a live member gets no signal. Whether the command is dead
-    /// depends on a holder of its output, which is outside the group then.
+    /// macOS answers EPERM while the last member has exited and init has not
+    /// reaped it yet. The group is empty one poll interval later, so it is dead:
+    /// one SIGTERM, no SIGKILL, no warning, and one probe after the EPERM.
+    #[tracing_test::traced_test]
+    #[tokio::test(start_paused = true)]
+    async fn leaderless_eperm_for_a_member_that_init_reaps_late_counts_as_killed() {
+        let pgid = 4242;
+        let mut calls = Vec::new();
+        let mut probes = 0;
+        let started = tokio::time::Instant::now();
+        let reaped = escalate_leaderless_with_probe(
+            pgid,
+            |_| {
+                probes += 1;
+                std::future::ready(if started.elapsed() < GROUP_POLL_INTERVAL {
+                    GroupProbe::Present
+                } else {
+                    GroupProbe::Empty
+                })
+            },
+            |p, sig| {
+                calls.push((p, sig));
+                GroupSignal::PermissionDenied
+            },
+            KillBounds::PRODUCTION,
+        )
+        .await;
+        assert!(reaped);
+        assert_eq!(calls, vec![(pgid, Signal::TERM)]);
+        assert_eq!(probes, 2);
+        assert!(!logs_contain("the agent cannot signal"));
+    }
+
+    /// A group without a live member is dead, and it gets no signal.
     #[tokio::test]
     async fn leaderless_group_without_a_live_member_gets_no_signal() {
         for answer in [GroupProbe::Empty, GroupProbe::OnlyZombies] {
-            for output_held in [false, true] {
-                let mut calls = Vec::new();
-                let reaped = escalate_leaderless_with_probe(
-                    4242,
-                    |_| std::future::ready(answer),
-                    |p, sig| {
-                        calls.push((p, sig));
-                        GroupSignal::Delivered
-                    },
-                    KillBounds::PRODUCTION,
-                    output_held,
-                )
-                .await;
-                assert_eq!(reaped, !output_held, "{answer:?}");
-                assert_eq!(calls, vec![], "{answer:?}");
-            }
+            let mut calls = Vec::new();
+            let reaped = escalate_leaderless_with_probe(
+                4242,
+                |_| std::future::ready(answer),
+                |p, sig| {
+                    calls.push((p, sig));
+                    GroupSignal::Delivered
+                },
+                KillBounds::PRODUCTION,
+            )
+            .await;
+            assert!(reaped, "{answer:?}");
+            assert_eq!(calls, vec![], "{answer:?}");
         }
     }
 
@@ -1082,7 +1127,6 @@ mod tests {
                     }
                 },
                 KillBounds::PRODUCTION,
-                false,
             )
             .await;
             let total = started.elapsed();
@@ -1177,15 +1221,20 @@ mod tests {
         let mut child = group_spawn("exit 0");
         let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
         wait_until_zombie(pid).await;
+        let mut calls = Vec::new();
         let started = std::time::Instant::now();
         let reaped = escalate_with_probe(
             &mut child,
             |_| std::future::ready(GroupProbe::Present),
-            |_, _| GroupSignal::PermissionDenied,
+            |p, sig| {
+                calls.push((p, sig));
+                GroupSignal::PermissionDenied
+            },
             KillBounds::PRODUCTION,
         )
         .await;
         assert!(!reaped);
+        assert_eq!(calls, vec![(pid, Signal::TERM)]);
         assert!(started.elapsed() < Duration::from_secs(1));
         // The escalation itself polled the leader to completion: tokio clears
         // id() only then, and this test has not called try_wait or wait.
@@ -1212,6 +1261,36 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         // The escalation itself reaped the leader (tokio clears id() then).
         assert!(child.id().is_none());
+    }
+
+    /// A leader that still runs when the SIGTERM answers EPERM, and exits within
+    /// the wait, leaves an empty group: killed, with one SIGTERM and no SIGKILL.
+    ///
+    /// The paused clock makes the short wait safe on a loaded host. Tokio does
+    /// not advance it while a blocking task runs, and that task ends only after
+    /// the leader has exited.
+    #[tokio::test(start_paused = true)]
+    async fn eperm_with_a_leader_that_exits_within_the_wait_counts_as_killed() {
+        let mut child = group_spawn("exec sleep 30");
+        let pid = i32::try_from(child.id().expect("child pid")).expect("pid fits i32");
+        let mut calls = Vec::new();
+        let reaped = escalate_with_probe(
+            &mut child,
+            probe_group,
+            |p, sig| {
+                calls.push((p, sig));
+                drop(tokio::task::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    kill_process_group(p);
+                    std::thread::sleep(Duration::from_millis(400));
+                }));
+                GroupSignal::PermissionDenied
+            },
+            KillBounds::PRODUCTION,
+        )
+        .await;
+        assert_eq!(calls, vec![(pid, Signal::TERM)]);
+        assert!(reaped);
     }
 
     /// Real child + real time: documented kill-path exception (testing.md).

@@ -11,8 +11,6 @@
 //!   returned as a `String`.
 
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rootcause::prelude::*;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -281,11 +279,7 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
     let stdout_reader = BufReader::new(stdout);
     let stderr_reader = BufReader::new(stderr);
 
-    // How many readers wait for the consumer of the output, not for the pipe.
-    let sending = Arc::new(AtomicUsize::new(0));
-
     let stdout_tx = output_tx.cloned();
-    let stdout_sending = Arc::clone(&sending);
     let stdout_handle = tokio::spawn(async move {
         let mut lines = stdout_reader.lines();
         let mut output = String::new();
@@ -293,14 +287,12 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         while let Ok(Some(line)) = lines.next_line().await {
             tracing::trace!(line = %line, stream = "stdout", "command output");
             if let Some(ref tx) = stdout_tx {
-                stdout_sending.fetch_add(1, Ordering::Relaxed);
                 let _ = tx
                     .send(UpdateOutputLine {
                         text: format!("{line}\n"),
                         stream: OutputStreamType::Stdout,
                     })
                     .await;
-                stdout_sending.fetch_sub(1, Ordering::Relaxed);
             }
             if output.len() < MAX_OUTPUT_BYTES {
                 output.push_str(&line);
@@ -317,7 +309,6 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
     });
 
     let stderr_tx = output_tx.cloned();
-    let stderr_sending = Arc::clone(&sending);
     let stderr_handle = tokio::spawn(async move {
         let mut lines = stderr_reader.lines();
         let mut output = String::new();
@@ -325,14 +316,12 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         while let Ok(Some(line)) = lines.next_line().await {
             tracing::trace!(line = %line, stream = "stderr", "command output");
             if let Some(ref tx) = stderr_tx {
-                stderr_sending.fetch_add(1, Ordering::Relaxed);
                 let _ = tx
                     .send(UpdateOutputLine {
                         text: format!("{line}\n"),
                         stream: OutputStreamType::Stderr,
                     })
                     .await;
-                stderr_sending.fetch_sub(1, Ordering::Relaxed);
             }
             if output.len() < MAX_OUTPUT_BYTES {
                 output.push_str(&line);
@@ -415,17 +404,12 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         // while the pgid is still anchored by the leader, or by the members
         // that outlived it. The readers are not touched here: `guard` decides
         // them when it drops at the `bail!`, exactly as on outer cancellation.
-        // The group probe behind `reaped` cannot prove that nobody holds the
-        // pipes.
+        // `reaped` covers the leader and its group only. A process that left
+        // the group can still hold the pipes.
         group_guard.arm();
         let leader_exited = matches!(child.try_wait(), Ok(Some(_)));
         let reaped = if leader_exited {
-            // A process holds the output while a reader waits for the pipe.
-            let output_held = guard.handles.as_ref().is_some_and(|(stdout, stderr)| {
-                let open = [stdout, stderr].iter().filter(|h| !h.is_finished()).count();
-                open > sending.load(Ordering::Relaxed)
-            });
-            crate::signals::terminate_leaderless_group(pgid, probe, bounds, output_held).await
+            crate::signals::terminate_leaderless_group(pgid, probe, bounds).await
         } else {
             crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await
         };
@@ -1300,10 +1284,7 @@ mod tests {
             .expect_err("the deadline must fire");
         assert_eq!(*answers.lock(), vec![crate::signals::GroupProbe::Empty]);
         assert!(
-            matches!(
-                err.current_context(),
-                crate::CommandError::TimedOutUnkillable
-            ),
+            matches!(err.current_context(), crate::CommandError::TimedOut),
             "got {err:?}"
         );
     }
@@ -1320,10 +1301,11 @@ mod tests {
 
     /// Real process + real time: documented kill-path exception (testing.md).
     /// The leader has exited and its group is empty, so a process outside the
-    /// group holds the output. The kill cannot reach it. The injected probe
-    /// stands in for a holder that left the group.
+    /// group holds the output. That process is outside the kill scope: it gets
+    /// no signal and does not change the result. The injected probe stands in
+    /// for a holder that left the group.
     #[tokio::test]
-    async fn deadline_with_an_output_holder_outside_the_group_reports_unkillable() {
+    async fn deadline_with_an_output_holder_outside_the_group_reports_timed_out() {
         let (tx, mut rx) = mpsc::channel(16);
         // Several lines on both streams: a reader that has sent its lines waits
         // for the pipe again.
@@ -1356,10 +1338,7 @@ mod tests {
         crate::signals::kill_process_group(pgid);
         let err = result.expect_err("the deadline must fire");
         assert!(
-            matches!(
-                err.current_context(),
-                crate::CommandError::TimedOutUnkillable
-            ),
+            matches!(err.current_context(), crate::CommandError::TimedOut),
             "got {err:?}"
         );
         assert_eq!(
@@ -1367,6 +1346,36 @@ mod tests {
             crate::signals::GroupProbe::Present,
             "a group that the probe reports as empty must get no signal"
         );
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The leader still runs at the deadline, and a process that left its group
+    /// holds the output. The kill ends the group, so the command timed out. The
+    /// holder is outside the kill scope and keeps running.
+    #[tokio::test]
+    async fn deadline_with_a_live_leader_ignores_an_output_holder_outside_the_group() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let holder = r#"perl -e 'setpgrp(0,0); $| = 1; print "$$\n"; sleep 30'"#;
+        let result = run_command_exec_impl(
+            "sh",
+            &["-c".to_owned(), format!("{holder} & exec sleep 30")],
+            None,
+            &[],
+            Some(&tx),
+            Duration::from_secs(2),
+            AbandonmentPolicy::CloseOnAbandon,
+        )
+        .await;
+        let line = rx.recv().await.expect("the pid line of the holder");
+        let holder: i32 = line.text.trim().parse().expect("pid parses");
+        let holder_state = crate::signals::probe_group(holder).await;
+        crate::signals::kill_process_group(holder);
+        let err = result.expect_err("the deadline must fire");
+        assert!(
+            matches!(err.current_context(), crate::CommandError::TimedOut),
+            "got {err:?}"
+        );
+        assert_eq!(holder_state, crate::signals::GroupProbe::Present);
     }
 
     #[tracing_test::traced_test]
