@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/worried-networking/uptrakit/compare/uptrakit-cli-v0.0.7...uptrakit-cli-v0.0.8) - 2026-12-24
+
+### Added
+
+- *(cli)* scope auth ca trust and forget to the server with locked re-branching
+- *(cli)* report auth ca status per server with shared CA target resolution
+- *(cli)* add auth remove with trust-preserving degradation
+- *(cli)* add auth switch and auth list
+
+### Fixed
+
+- *(cli)* name the remedies of the spec in the --server conflict error
+- *(cli)* print the displaced-token notice before the login write
+- *(cli)* list the stored profiles when auth remove gets an unknown name
+- *(cli)* type the CA pin and CA target errors
+- *(cli)* type the profile selection error and close trust test gaps
+- *(cli)* delete the pin-only entry when a login to its Controller succeeds
+- *(cli)* compare the server when auth login checks who owns an identity
+- *(cli)* mark token-less profiles in auth list and name the server in CA remedies
+- *(cli)* release the stderr lock across ca trust and forget awaits and pin the remaining ca paths
+- *(cli)* let auth ca trust replace an unreadable stored ca pin
+
+### Other
+
+- *(cli)* place resolve_login_server after login
+- *(cli)* resolve the login server in a function with injected discovery
+- *(cli)* drive auth login through a failed write and a denied grant
+- *(cli)* pin the token and CA pin selection of login and token commands
+- *(cli)* pin the full server URL match of the auth commands
+- *(cli)* pin the server match and the default check of the store writes
+- *(cli)* pin two storage rules of the pin-only creation
+- *(cli)* pin the fingerprint check of a CA rotation
+- *(cli)* pin the refusal of a declined CA confirmation
+- *(cli)* document the two selector error variants
+- *(cli)* cover auth switch racing the removal of its target
+- *(cli)* say when an interrupted login leaves a token without a warning
+- *(cli)* correct auth profile, ca trust and discovery documentation against the code
+- *(cli)* document auth profiles, per-profile ca trust and discovery seeding
+- *(cli)* pin ca trust on a server url with a path and drop a redundant forget assertion
+- *(cli)* pin ca trust match, rotation message and fetch failure paths
+- *(cli)* assert only the first-party part of the invalid server url error
+- *(cli)* pin ca target normalization and error texts, name server in pin remedy
+- *(cli)* pin the auth ca status dispatch arm at binary level
+- *(cli)* pin auth remove notice bytes and keep the clap-id note out of help
+- *(cli)* pin orphan message, compact json, and write-error exits
+- *(cli)* pin auth switch and auth list dispatch and output streams
+
 ## [0.0.7](https://github.com/worried-networking/uptrakit/compare/uptrakit-cli-v0.0.6...uptrakit-cli-v0.0.7) - 2026-12-13
 
 ### Added

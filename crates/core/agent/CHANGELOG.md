@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/worried-networking/uptrakit/compare/uptrakit-agent-v0.0.7...uptrakit-agent-v0.0.8) - 2026-12-24
+
+### Added
+
+- version-gated sudoers TIMEOUT= backstop and connect-time drift self-verification
+
+### Fixed
+
+- *(proxmox-helper-scripts)* exit 3 when the version helper cannot tell
+- *(command,ssh,agent)* give the whole group the kill grace
+- *(command,ssh,agent)* close kill-path and sudoers drift gaps
+- close verify gaps in the M2 kill layer and reflow its docs
+- *(agent-core)* read the output of a batch update while it runs
+- *(agent-core)* decide sudo grants as sudo does and report a refused helper
+- *(agent-core)* let the last sudoers line decide in the drift check
+- *(agent-core)* match only whole commands in the sudoers drift check
+- *(command)* bound the whole command by its deadline
+- *(plugins)* keep an unkillable command typed and check the runas user
+- *(agent-core)* budget every interactive-path update command and pin the refusal warning
+- update commands hit their own deadline before the outer pipeline wrap
+- *(agent-core)* forward stdio tunnel and interactive methods through update executors
+
+### Other
+
+- *(agent-runtime)* pin sudoers drift sources, warn level and grant lines
+- *(agent-runtime)* drive connect-time sudoers drift through an injectable source seam
+- *(agent-runtime)* tighten drift fakes and reuse ResolvedSudoCommand::from_entry
+- *(agent-runtime)* cover sudoers drift check, backstop threading and sudoers matching
+- *(agent-core)* cover escaped characters in sudoers patterns
+- *(agent-core)* parse sudoers wildcard patterns through FromStr
+- *(agent-core)* cover a digest before another command and a negated set with a bracket
+- *(agent-core)* cover set ranges, partial timeouts and the comparison limit
+- *(agent-core)* cover a sudoers list whose last command has its own tags
+- *(command)* pin the normal exit of a provisioning command
+- *(agent-core)* share the sleeping executor stub and pin the boundary with a literal
+- *(agent-core)* pin outer-wrap padding, deadline base and budget refusal at every call site
+- *(agent-core)* pin sudoers grant paths, verify matching and stdin handling
+- *(command)* drop the tracker id and the update-timeout alias from decorator docs
+
 ## [0.0.7](https://github.com/worried-networking/uptrakit/compare/uptrakit-agent-v0.0.6...uptrakit-agent-v0.0.7) - 2026-12-13
 
 ### Added

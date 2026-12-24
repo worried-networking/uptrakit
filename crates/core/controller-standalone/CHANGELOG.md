@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/worried-networking/uptrakit/compare/uptrakit-controller-standalone-v0.0.8...uptrakit-controller-standalone-v0.0.9) - 2026-12-24
+
+### Added
+
+- version-gated sudoers TIMEOUT= backstop and connect-time drift self-verification
+- *(ssh)* interrupt-drain-kill ladder on interactive session deadline
+- probed remote timeout(1) wrapper for non-privileged commands
+- signal-aware exit taxonomy with unkillable-timeout variant
+
+### Fixed
+
+- *(proxmox-helper-scripts)* exit 3 when the version helper cannot tell
+- *(command,ssh,agent)* give the whole group the kill grace
+- *(command,ssh,agent)* close kill-path and sudoers drift gaps
+- close verify gaps in the M2 kill layer and reflow its docs
+- *(command)* bound the whole command by its deadline
+- *(plugins)* keep an unkillable command typed and check the runas user
+- *(ssh)* bound the deadline interrupt and test the termination ladder
+- *(command)* report surviving interactive group members as unkillable; pin signal mappings
+- *(agent-core)* read the output of a batch update while it runs
+- *(agent-core)* decide sudo grants as sudo does and report a refused helper
+- *(agent-core)* let the last sudoers line decide in the drift check
+- *(agent-core)* match only whole commands in the sudoers drift check
+- *(agent-core)* budget every interactive-path update command and pin the refusal warning
+- update commands hit their own deadline before the outer pipeline wrap
+- *(agent-core)* forward stdio tunnel and interactive methods through update executors
+- *(plugins)* report a failed npm or dpkg-query as an error in detection
+- keep the engine-generated update entrypoint
+- load the helper-script engine from community-scripts/core
+
+### Other
+
+- *(agent-runtime)* pin sudoers drift sources, warn level and grant lines
+- *(agent-runtime)* drive connect-time sudoers drift through an injectable source seam
+- *(agent-runtime)* tighten drift fakes and reuse ResolvedSudoCommand::from_entry
+- *(agent-runtime)* cover sudoers drift check, backstop threading and sudoers matching
+- *(ssh)* cover a command that ends without a channel close
+- *(ssh)* prove the interrupt write blocked in the bounded-write test
+- *(ssh)* pin the deadline drain bound and the bounded interrupt write
+- *(agent-core)* pin sudoers grant paths, verify matching and stdin handling
+- *(agent-ssh-runtime)* pin exit-1 failure and the forwarded spawn error text
+- *(agent-ssh-runtime)* pin output channel forwarding in the generic run function
+- *(agent-ssh-runtime)* pin remote output assembly and exec-error mapping
+- *(agent-ssh-runtime)* pin timeout wrapper wiring and probe behind test seams
+- *(agent-core)* cover escaped characters in sudoers patterns
+- *(agent-core)* parse sudoers wildcard patterns through FromStr
+- *(agent-core)* cover a digest before another command and a negated set with a bracket
+- *(agent-core)* cover set ranges, partial timeouts and the comparison limit
+- *(agent-core)* cover a sudoers list whose last command has its own tags
+- *(command)* pin the normal exit of a provisioning command
+- *(agent-core)* share the sleeping executor stub and pin the boundary with a literal
+- *(agent-core)* pin outer-wrap padding, deadline base and budget refusal at every call site
+- *(command)* drop the tracker id and the update-timeout alias from decorator docs
+
 ## [0.0.8](https://github.com/worried-networking/uptrakit/compare/uptrakit-controller-standalone-v0.0.7...uptrakit-controller-standalone-v0.0.8) - 2026-12-13
 
 ### Added
