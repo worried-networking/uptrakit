@@ -15,14 +15,16 @@ update support out of the box. Library crates keep it opt-in.
 
 ### Feature Propagation Chain
 
-| Crate                 | Feature                 | Enables                                                                       |
-| --------------------- | ----------------------- | ----------------------------------------------------------------------------- |
-| `uptrakit-command`    | `interactive`           | PTY support via `rustix`, `InteractiveHandle`, `execute_interactive()`        |
-| `uptrakit-agent-core` | `interactive`           | Interactive update execution path, stdin forwarding                           |
-| `uptrakit-agent`      | `interactive` (default) | `UpdateStdinData` handler, attention polling, `InteractiveUpdates` capability |
-| `uptrakit-agent-ssh`  | `interactive` (default) | SSH PTY request, `UpdateStdinData` handler, `InteractiveUpdates` capability   |
-| `uptrakit-web-api`    | `interactive`           | Interactive WS endpoint, `InteractiveSessionRegistry`                         |
-| `uptrakit-controller` | `interactive` (default) | Propagates to `web-api/interactive`                                           |
+| Crate                         | Feature                 | Enables                                                                                                |
+| ----------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `uptrakit-command`            | `interactive`           | PTY support via `rustix`, `InteractiveHandle`, `execute_interactive()`                                 |
+| `uptrakit-agent-core`         | `interactive`           | Interactive update execution path, stdin forwarding                                                    |
+| `uptrakit-agent`              | `interactive` (default) | `UpdateStdinData` handler, attention polling, `InteractiveUpdates` capability                          |
+| `uptrakit-agent-ssh`          | `interactive` (default) | SSH PTY request, `UpdateStdinData` handler, `InteractiveUpdates` capability                            |
+| `uptrakit-web-api`            | `interactive`           | Interactive WS endpoint, `InteractiveSessionRegistry`                                                  |
+| `uptrakit-controller-runtime` | `interactive`           | Propagates to `web-api/interactive`, `agent-runtime?/interactive` and `agent-ssh-runtime?/interactive` |
+
+`uptrakit-controller` has no `interactive` feature of its own: its `lean` flavor feature enables it on `uptrakit-controller-runtime`.
 
 ### Wire Types Are Unconditional
 

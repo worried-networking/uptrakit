@@ -548,7 +548,8 @@ exclusively for all API communication. See [OpenAPI Client](docs/development/ope
 ## Optional OIDC support
 
 OpenID Connect (OIDC) authentication is gated behind the `oidc` Cargo feature on `uptrakit-web-api`, which propagates to `uptrakit-web-api-auth/oidc`
-(enabled by default, propagated via the controller's `oidc` feature). When disabled, the `openidconnect` crate and its heavy transitive tree
+(enabled by default on `uptrakit-web-api`; the controller enables it through the `oidc` feature of `uptrakit-controller-runtime`, which the
+`lean` feature of `uptrakit-controller` turns on). When disabled, the `openidconnect` crate and its heavy transitive tree
 (`oauth2`, `reqwest` 0.12, RSA/EC crypto, `rand` 0.8, `thiserror` v1, `base64` 0.21) are excluded from the build. OIDC DB entities (`oidc_provider`,
 `user_oidc_link`), `AuthMethod::Oidc`, and the `require_token_for_oidc` setting field remain unconditional — they carry no `openidconnect` types.
 Without the feature, OIDC API routes, OpenAPI schemas, and rate-limit entries are omitted, and disabling password authentication returns an error

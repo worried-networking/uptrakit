@@ -24,6 +24,11 @@ cargo build -p uptrakit-controller --no-default-features --features lean,db-all,
 
 `lean` is a flavor selector, not a `<category>-all` rollup.
 
+### Controller features
+
+The ten features in the `lean` row above are features of `uptrakit-controller-runtime`. `uptrakit-controller` does not declare them, so they come
+only through `lean`, and `cargo build -p uptrakit-controller --features oidc` fails. `uptrakit-controller` declares the other features in this table.
+
 | Feature                  | Default | Part of                              |
 | ------------------------ | ------- | ------------------------------------ |
 | `db-sqlite`              | Yes     | `lean`                               |

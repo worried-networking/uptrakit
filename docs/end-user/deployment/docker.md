@@ -144,14 +144,15 @@ Each service uses named volumes for persistent data:
 
 ## Available Images
 
-| Image                         | Description                                     |
-| ----------------------------- | ----------------------------------------------- |
-| `uptrakit-controller`         | Controller with embedded frontend and scheduler |
-| `uptrakit-controller-swagger` | Controller with Swagger UI enabled              |
-| `uptrakit-scheduler`          | External scheduler                              |
-| `uptrakit-mqtt`               | MQTT/Home Assistant bridge                      |
-| `uptrakit-agent-ssh`          | SSH agent                                       |
-| `uptrakit-cli`                | CLI tool                                        |
+| Image                            | Description                                                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `uptrakit-controller`            | Controller with embedded frontend and no embedded services; scheduled checks need the `uptrakit-scheduler` image |
+| `uptrakit-controller-standalone` | Controller with embedded frontend and all embedded services (scheduler, MQTT, agent, SSH agent)                  |
+| `uptrakit-controller-swagger`    | Controller with Swagger UI enabled                                                                               |
+| `uptrakit-scheduler`             | External scheduler                                                                                               |
+| `uptrakit-mqtt`                  | MQTT/Home Assistant bridge                                                                                       |
+| `uptrakit-agent-ssh`             | SSH agent                                                                                                        |
+| `uptrakit-cli`                   | CLI tool                                                                                                         |
 
 All images are published for `linux/amd64` and `linux/arm64`.
 

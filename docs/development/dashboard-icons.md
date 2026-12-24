@@ -114,17 +114,18 @@ Uses `rootcause::Report<DashboardIconsError>` with a local `Result<T>` alias.
 
 ## Feature flag
 
-The `dashboard-icons` feature flag propagates through three crates:
+The `dashboard-icons` feature is declared on three crates and propagates between them:
 
 ```text
-controller/Cargo.toml              web-api/Cargo.toml                         plugin-infrastructure-registry/Cargo.toml
-  dashboard-icons  ---------->       dashboard-icons  ---------------------->   dashboard-icons
-  (also: dep:uptrakit-plugin-                                                   (dep:uptrakit-plugin-enhancement-dashboard-icons)
-   enhancement-dashboard-icons)
+uptrakit-controller-runtime                         dashboard-icons
+  -> uptrakit-web-api                               dashboard-icons
+       -> uptrakit-plugin-infrastructure-registry   dashboard-icons
+  -> uptrakit-plugin-infrastructure-registry        dashboard-icons
+       -> dep:uptrakit-plugin-enhancement-dashboard-icons, dep:tokio-util, dep:reqwest
 ```
 
-The feature is **enabled by default** in the controller's `default` feature set, alongside
-`db-sqlite`, `oidc`, `zeroconf`, `interactive`, `notifications-all`, and others.
+`uptrakit-controller` has no `dashboard-icons` feature of its own. Its `lean` flavor feature, part of its default features, enables the feature on
+`uptrakit-controller-runtime`.
 
 ## Per-tenant type settings
 
