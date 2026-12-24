@@ -26,8 +26,9 @@ cargo build -p uptrakit-controller --no-default-features --features lean,db-all,
 
 ### Controller features
 
-The ten features in the `lean` row above are features of `uptrakit-controller-runtime`. `uptrakit-controller` does not declare them, so they come
-only through `lean`, and `cargo build -p uptrakit-controller --features oidc` fails. `uptrakit-controller` declares the other features in this table.
+The ten features that `lean` enables are declared on `uptrakit-controller-runtime`, not on `uptrakit-controller`. You cannot pass them by name:
+`cargo build -p uptrakit-controller --features oidc` fails. Select `lean` to enable them. `db-all` also enables `db-sqlite`. `uptrakit-controller`
+declares the other features in the table below.
 
 | Feature                  | Default | Part of                              |
 | ------------------------ | ------- | ------------------------------------ |
@@ -87,7 +88,7 @@ deployments. Manages the controller host (software discovery, version checks, up
 `CoexistencePolicy::YieldAlways` with a custom `yield_check` that yields only when an external
 agent reports the same `machine_id`. Provisioned as a tenant service (not system) under
 `AppState.default_tenant_id`. Reuses all business logic from `uptrakit-agent-core`. Propagates the
-`interactive` feature as `uptrakit-agent-core?/interactive`. Freeze file at
+`interactive` feature as `uptrakit-agent-runtime?/interactive`. Freeze file at
 `<state_dir>/embedded-agent/update-freeze`. Rate limits updates to a 5-second cooldown.
 
 ### `embedded-ssh-agent`

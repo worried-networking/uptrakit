@@ -149,7 +149,7 @@ execution) and defers to the external agent.
 
 When the controller is compiled with both `embedded-agent` and `interactive`, the embedded agent
 supports PTY-based interactive update sessions. The `interactive` feature propagates to
-`uptrakit-agent-core` via `uptrakit-agent-core?/interactive`.
+`uptrakit-agent-core` through `uptrakit-agent-runtime?/interactive`.
 
 ### Module location
 

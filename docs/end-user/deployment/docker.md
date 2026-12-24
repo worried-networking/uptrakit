@@ -148,7 +148,7 @@ Each service uses named volumes for persistent data:
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `uptrakit-controller`            | Controller with embedded frontend and no embedded services; scheduled checks need the `uptrakit-scheduler` image |
 | `uptrakit-controller-standalone` | Controller with embedded frontend and all embedded services (scheduler, MQTT, agent, SSH agent)                  |
-| `uptrakit-controller-swagger`    | Controller with Swagger UI enabled                                                                               |
+| `uptrakit-controller-swagger`    | Same as `uptrakit-controller-standalone`, with Swagger UI enabled                                                |
 | `uptrakit-scheduler`             | External scheduler                                                                                               |
 | `uptrakit-mqtt`                  | MQTT/Home Assistant bridge                                                                                       |
 | `uptrakit-agent-ssh`             | SSH agent                                                                                                        |
