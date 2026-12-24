@@ -68,7 +68,7 @@ COPY --from=frontend-builder /app/frontend/build /app/frontend/build
 RUN cargo build --release \
     -p uptrakit-controller-standalone --features nats,test-utils && \
     cargo build --release \
-    -p uptrakit-controller --features nats && \
+    -p uptrakit-controller --no-default-features --features lean,nats && \
     cargo build --release \
     -p uptrakit-agent \
     -p uptrakit-agent-ssh \

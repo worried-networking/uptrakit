@@ -138,11 +138,16 @@ jobs:
       # Zero-embedded controller-runtime check in package isolation. The workspace
       # minimal gate above unifies features across members and enables ALL embedded-*
       # features on controller-runtime, so it never exercises the zero-embedded state
-      # that the release image build (`cargo build -p uptrakit-controller`, no embedded
+      # that the release image build (`cargo build -p uptrakit-controller --no-default-features --features lean,db-all,nats`, no embedded
       # readers) actually compiles. This `-p` check reproduces that isolation and guards
       # the shutdown-token cfg gating in controller-runtime/src/embedded/mod.rs against
       # dead-code / unfulfilled-lint drift on the zero-embedded path.
       - run: cargo check -p uptrakit-controller-runtime --no-default-features --features db-sqlite
+      # Lean controller flavor in package isolation: the `lean` meta-feature only,
+      # no embedded services. This is the shipped lean feature set; the workspace
+      # minimal gate does not compile it once no bin crate forces the lean
+      # features through its dependency spec.
+      - run: cargo clippy --all-targets -p uptrakit-controller --no-default-features --features lean -- -D warnings
       # Bare per-crate clippy sweep over every plugin crate. Workspace-level
       # gates unify features across all members (including dev-dep feature
       # unification), so they never compile a plugin crate's own bare feature

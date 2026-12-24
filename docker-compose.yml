@@ -28,7 +28,7 @@ services:
       args:
         PACKAGE: uptrakit-controller
         BINARY: uptrakit-controller
-        FEATURES: embed-frontend,db-all,oidc,embedded-scheduler,nats,notifications-all
+        FEATURES: lean,embedded-scheduler,db-all,nats
     ports:
       - "8443:8443"
     volumes:

@@ -1,6 +1,6 @@
 [package]
 name = "uptrakit-controller"
-description = "Uptrakit controller — self-hosted update management server (lean)"
+description = "Uptrakit controller — self-hosted update management server"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -8,6 +8,23 @@ repository.workspace = true
 version = "0.0.8"
 
 [features]
+# Flavor meta-features. The default is the full flavor (lean + all embedded
+# services). The lean flavor is `--no-default-features --features lean`.
+# See docs/development/feature-flags.md#controller-flavors.
+default = ["lean", "embedded-all"]
+lean = [
+  "uptrakit-controller-runtime/embedded-frontend",
+  "uptrakit-controller-runtime/db-sqlite",
+  "uptrakit-controller-runtime/oidc",
+  "uptrakit-controller-runtime/zeroconf",
+  "uptrakit-controller-runtime/interactive",
+  "uptrakit-controller-runtime/notifications-all",
+  "uptrakit-controller-runtime/reset-data",
+  "uptrakit-controller-runtime/dashboard-icons",
+  "uptrakit-controller-runtime/mcp",
+  "uptrakit-controller-runtime/plugin-ops",
+]
+embedded-all = ["embedded-scheduler", "embedded-mqtt", "embedded-agent", "embedded-ssh-agent"]
 # Forwarding features — allow `cargo build -p uptrakit-controller --features nats`
 # without silently building without the feature (Cargo ignores unknown --features).
 embedded-scheduler = ["uptrakit-controller-runtime/embedded-scheduler"]
@@ -21,29 +38,14 @@ db-postgres = ["uptrakit-controller-runtime/db-postgres"]
 db-all = ["uptrakit-controller-runtime/db-all"]
 notifications-telegram = ["uptrakit-controller-runtime/notifications-telegram"]
 notifications-email = ["uptrakit-controller-runtime/notifications-email"]
+test-utils = ["uptrakit-controller-runtime/test-utils"]
 
 [dependencies]
 uptrakit-build-info = { workspace = true }
-uptrakit-controller-runtime = { workspace = true, features = [
-  "embedded-frontend",
-  "db-sqlite",
-  "oidc",
-  "zeroconf",
-  "interactive",
-  "notifications-all",
-  "reset-data",
-  "dashboard-icons",
-  "mcp",
-  "plugin-ops",
-] }
+uptrakit-controller-runtime = { workspace = true }
 
 [build-dependencies]
 uptrakit-build-info = { workspace = true }
 
 [lints]
 workspace = true
-
-[package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/uptrakit-controller-v{ version }/uptrakit-controller-{ version }-{ target }.tar.gz"
-bin-dir = "{ bin }{ binary-ext }"
-pkg-fmt = "tgz"

@@ -345,7 +345,8 @@ jobs:
           ${{ steps.cargo-cmd.outputs.cmd }} build --release \
             --target ${{ matrix.target }} \
             -p uptrakit-controller \
-            --features db-all,nats
+            --no-default-features \
+            --features lean,db-all,nats
           cp target/${{ matrix.target }}/release/uptrakit-controller \
             uptrakit-controller-${{ matrix.target }}
 
@@ -689,7 +690,8 @@ jobs:
           ${{ steps.cargo-cmd.outputs.cmd }} build --release \
             --target ${{ matrix.target }} \
             -p uptrakit-controller \
-            --features db-all,nats
+            --no-default-features \
+            --features lean,db-all,nats
           cp target/${{ matrix.target }}/release/uptrakit-controller \
             uptrakit-controller-${{ matrix.target }}
 

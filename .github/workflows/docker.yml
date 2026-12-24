@@ -62,13 +62,13 @@ jobs:
             platform: linux/amd64
             package: uptrakit-controller
             binary: uptrakit-controller
-            features: db-all,nats
+            features: lean,db-all,nats
           - name: controller
             runner: ubuntu-24.04-arm
             platform: linux/arm64
             package: uptrakit-controller
             binary: uptrakit-controller
-            features: db-all,nats
+            features: lean,db-all,nats
           # controller-standalone (all-in-one: embedded scheduler + mqtt + frontend)
           - name: controller-standalone
             runner: ubuntu-latest
