@@ -23,10 +23,10 @@ Key properties:
 
 The scheduler engine (`uptrakit-scheduler-engine`) is a shared library crate used in two modes:
 
-| Mode     | Binary                | Feature                            | How it runs                                           |
-| -------- | --------------------- | ---------------------------------- | ----------------------------------------------------- |
-| Embedded | `uptrakit-controller` | `embedded-scheduler` (not default) | Spawned inside the controller process                 |
-| External | `uptrakit-scheduler`  | Always                             | Standalone binary, enrolls as a service via WebSocket |
+| Mode     | Binary                | Feature                                                                   | How it runs                                           |
+| -------- | --------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Embedded | `uptrakit-controller` | `embedded-scheduler` (part of `embedded-all`; in the default full flavor) | Spawned inside the controller process                 |
+| External | `uptrakit-scheduler`  | Always                                                                    | Standalone binary, enrolls as a service via WebSocket |
 
 ### Embedded scheduler
 

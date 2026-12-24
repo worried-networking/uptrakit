@@ -2,9 +2,9 @@
 
 The `embedded-frontend` Cargo feature (declared on `uptrakit-controller-runtime`)
 compiles the SvelteKit build output into the controller binary, producing a single
-self-contained executable. This feature is **enabled by default** — and both
-`uptrakit-controller` and `uptrakit-controller-standalone` enable it unconditionally
-via their dependency spec, so it cannot be turned off from those crates.
+self-contained executable. This feature is **enabled by default**: the `lean` flavor feature of
+`uptrakit-controller`, part of its default features, enables it, and `uptrakit-controller-standalone` enables it through its dependency spec.
+A build of `uptrakit-controller` with `--no-default-features` and without `lean` leaves it off.
 
 ## How it works
 

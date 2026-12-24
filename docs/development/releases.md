@@ -40,7 +40,7 @@ Each release includes pre-built binaries for 4 targets:
 
 | Artifact name                    | Package                        | Features                                                                                                                         |
 | -------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `uptrakit-controller`            | uptrakit-controller            | embedded-frontend,db-all,nats,oidc,zeroconf,notifications-all (no embedded services)                                             |
+| `uptrakit-controller`            | uptrakit-controller            | lean,db-all,nats (no embedded services)                                                                                          |
 | `uptrakit-controller-standalone` | uptrakit-controller-standalone | embedded-frontend,db-all,nats,oidc,zeroconf,notifications-all,embedded-scheduler,embedded-mqtt,embedded-agent,embedded-ssh-agent |
 | `uptrakit-agent`                 | uptrakit-agent                 | (default)                                                                                                                        |
 | `uptrakit-agent-ssh`             | uptrakit-agent-ssh             | (default)                                                                                                                        |
@@ -131,11 +131,13 @@ All binary crates support `cargo install --git`, except the controller, which ne
 
 ```sh
 # Controller — requires the built frontend, so install from a local clone
-# (oidc, notifications-all, and the embedded frontend are always on):
+# The default build is the full flavor (all embedded services):
 git clone https://github.com/worried-networking/uptrakit
 cd uptrakit/frontend && npm ci && npm run build && cd ..
-cargo install --path crates/core/controller \
-  --features db-all,embedded-scheduler,nats
+cargo install --path crates/core/controller --features db-all,nats
+
+# Or the lean flavor with the embedded scheduler:
+# cargo install --path crates/core/controller --no-default-features --features lean,db-all,embedded-scheduler,nats
 
 # All-in-one (embedded scheduler/mqtt/agent/ssh-agent are already on):
 # cargo install --path crates/core/controller-standalone --features db-all,nats

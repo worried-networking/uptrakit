@@ -6,11 +6,11 @@ This document covers building, testing, and publishing Docker images for Uptraki
 
 The project uses a single multi-stage `docker/Dockerfile` parameterized via build args:
 
-| Arg        | Description                    | Example                      |
-| ---------- | ------------------------------ | ---------------------------- |
-| `PACKAGE`  | Cargo package name             | `uptrakit-controller`        |
-| `BINARY`   | Output binary name             | `uptrakit-controller`        |
-| `FEATURES` | Comma-separated Cargo features | `embed-frontend,db-all,oidc` |
+| Arg        | Description                    | Example               |
+| ---------- | ------------------------------ | --------------------- |
+| `PACKAGE`  | Cargo package name             | `uptrakit-controller` |
+| `BINARY`   | Output binary name             | `uptrakit-controller` |
+| `FEATURES` | Comma-separated Cargo features | `lean,db-all,nats`    |
 
 ### Build Stages
 
@@ -34,7 +34,7 @@ docker compose build controller
 docker build -f docker/Dockerfile \
   --build-arg PACKAGE=uptrakit-controller \
   --build-arg BINARY=uptrakit-controller \
-  --build-arg FEATURES=embed-frontend,db-all,oidc,embedded-scheduler,nats,notifications-all \
+  --build-arg FEATURES=lean,embedded-scheduler,db-all,nats \
   -t uptrakit-controller .
 ```
 
@@ -42,14 +42,15 @@ docker build -f docker/Dockerfile \
 
 These are the standard image configurations built by CI:
 
-| Image suffix         | Package               | Binary                | Features                                                                          |
-| -------------------- | --------------------- | --------------------- | --------------------------------------------------------------------------------- |
-| `controller`         | `uptrakit-controller` | `uptrakit-controller` | `embed-frontend,db-all,oidc,embedded-scheduler,nats,notifications-all`            |
-| `controller-swagger` | `uptrakit-controller` | `uptrakit-controller` | `embed-frontend,db-all,oidc,embedded-scheduler,nats,notifications-all,swagger-ui` |
-| `scheduler`          | `uptrakit-scheduler`  | `uptrakit-scheduler`  | `db-all,oidc`                                                                     |
-| `mqtt`               | `uptrakit-mqtt`       | `uptrakit-mqtt`       | _(none)_                                                                          |
-| `agent-ssh`          | `uptrakit-agent-ssh`  | `uptrakit-agent-ssh`  | _(none)_                                                                          |
-| `cli`                | `uptrakit-cli`        | `uptrakit`            | _(none)_                                                                          |
+| Image suffix            | Package                          | Binary                           | Features                 |
+| ----------------------- | -------------------------------- | -------------------------------- | ------------------------ |
+| `controller`            | `uptrakit-controller`            | `uptrakit-controller`            | `lean,db-all,nats`       |
+| `controller-standalone` | `uptrakit-controller-standalone` | `uptrakit-controller-standalone` | `db-all,nats`            |
+| `controller-swagger`    | `uptrakit-controller-standalone` | `uptrakit-controller-standalone` | `db-all,nats,swagger-ui` |
+| `scheduler`             | `uptrakit-scheduler`             | `uptrakit-scheduler`             | `db-all,oidc`            |
+| `mqtt`                  | `uptrakit-mqtt`                  | `uptrakit-mqtt`                  | _(none)_                 |
+| `agent-ssh`             | `uptrakit-agent-ssh`             | `uptrakit-agent-ssh`             | _(none)_                 |
+| `cli`                   | `uptrakit-cli`                   | `uptrakit`                       | _(none)_                 |
 
 ## Docker Compose
 
@@ -205,7 +206,7 @@ See `crates/plugins/releases/docker/src/credentials.rs` for implementation detai
 
 - [Docker deployment (end-user)](../end-user/deployment/docker.md)
 - [Docker plugin (end-user)](../end-user/plugins/docker.md)
-- [Embedded frontend](embedded-frontend.md) — the `embed-frontend` feature used by Docker images
+- [Embedded frontend](embedded-frontend.md) — the `embedded-frontend` feature used by Docker images
 - [Setup](setup.md) — local development prerequisites
 - [Quality gates](quality-gates.md) — CI checks that run alongside Docker builds
 - [System integration tests](system-integration-tests.md) — Docker-based end-to-end tests

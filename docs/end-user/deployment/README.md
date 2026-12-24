@@ -23,8 +23,8 @@ This folder contains end-user deployment documentation for running Uptrakit behi
 
 ## Single-binary Deployment
 
-The controller can be built with the `embed-frontend` Cargo feature to embed
-the SvelteKit frontend directly into the binary. This eliminates the need to
+The default controller build embeds the SvelteKit frontend directly into the binary (runtime feature
+`embedded-frontend`, part of the `lean` flavor feature). This eliminates the need to
 deploy the `frontend/build/` directory alongside the binary.
 
 See [Embedded Frontend](https://github.com/worried-networking/uptrakit/tree/main/docs/development/) for build

@@ -625,13 +625,13 @@ Instead, use the `cfg!()` macro in expression position:
 
 ```rust
 // ✓ Correct — expression form; compiles the same code path in all builds
-if !cfg!(feature = "embed-frontend") {
+if !cfg!(feature = "embedded-frontend") {
     let dir = resolve_static_dir(args.static_dir.clone())?;
     // ...
 }
 
 // ✗ Wrong — attribute conditionally excludes a function from the compilation unit
-#[cfg(not(feature = "embed-frontend"))]
+#[cfg(not(feature = "embedded-frontend"))]
 fn resolve_static_dir(...) -> Result<Option<PathBuf>> { ... }
 ```
 
@@ -671,7 +671,7 @@ router = router.route("/api/openapi.json", get(json_handler));
 }
 ```
 
-See also: [Embedded Frontend](embedded-frontend.md) for the `embed-frontend` feature pattern.
+See also: [Embedded Frontend](embedded-frontend.md) for the `embedded-frontend` feature pattern.
 
 ### Feature-gated external APIs
 

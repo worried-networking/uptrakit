@@ -5,25 +5,49 @@ their defaults, and what each one enables.
 
 ## Controller Feature Flags
 
-| Feature                  | Default |
-| ------------------------ | ------- |
-| `db-sqlite`              | Yes     |
-| `db-postgres`            | No      |
-| `db-all`                 | No      |
-| `oidc`                   | Yes     |
-| `embedded-scheduler`     | Yes     |
-| `embedded-agent`         | No      |
-| `embedded-ssh-agent`     | No      |
-| `nats`                   | No      |
-| `swagger-ui`             | No      |
-| `embed-frontend`         | Yes     |
-| `notifications-all`      | Yes     |
-| `notifications-telegram` | No      |
-| `notifications-email`    | No      |
-| `interactive`            | Yes     |
-| `zeroconf`               | Yes     |
-| `dashboard-icons`        | Yes     |
-| `reset-data`             | Yes     |
+`uptrakit-controller` has two flavor meta-features. The default is the full flavor.
+
+### Controller flavors
+
+| Meta-feature   | Enables                                                                                                                                        |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lean`         | `embedded-frontend`, `db-sqlite`, `oidc`, `zeroconf`, `interactive`, `notifications-all`, `reset-data`, `dashboard-icons`, `mcp`, `plugin-ops` |
+| `embedded-all` | `embedded-scheduler`, `embedded-mqtt`, `embedded-agent`, `embedded-ssh-agent`                                                                  |
+| `default`      | `lean` and `embedded-all`                                                                                                                      |
+
+The two build forms are:
+
+```sh
+cargo build -p uptrakit-controller --features db-all,nats                                 # full
+cargo build -p uptrakit-controller --no-default-features --features lean,db-all,nats      # lean
+```
+
+`lean` is a flavor selector, not a `<category>-all` rollup.
+
+| Feature                  | Default | Part of                              |
+| ------------------------ | ------- | ------------------------------------ |
+| `db-sqlite`              | Yes     | `lean`                               |
+| `db-postgres`            | No      | —                                    |
+| `db-all`                 | No      | —                                    |
+| `oidc`                   | Yes     | `lean`                               |
+| `embedded-scheduler`     | Yes     | `embedded-all`                       |
+| `embedded-mqtt`          | Yes     | `embedded-all`                       |
+| `embedded-agent`         | Yes     | `embedded-all`                       |
+| `embedded-ssh-agent`     | Yes     | `embedded-all`                       |
+| `nats`                   | No      | —                                    |
+| `journald`               | No      | —                                    |
+| `swagger-ui`             | No      | —                                    |
+| `embedded-frontend`      | Yes     | `lean`                               |
+| `notifications-all`      | Yes     | `lean`                               |
+| `notifications-telegram` | Yes     | `lean` (through `notifications-all`) |
+| `notifications-email`    | Yes     | `lean` (through `notifications-all`) |
+| `interactive`            | Yes     | `lean`                               |
+| `zeroconf`               | Yes     | `lean`                               |
+| `dashboard-icons`        | Yes     | `lean`                               |
+| `reset-data`             | Yes     | `lean`                               |
+| `mcp`                    | Yes     | `lean`                               |
+| `plugin-ops`             | Yes     | `lean`                               |
+| `test-utils`             | No      | —                                    |
 
 ### `db-sqlite`
 
@@ -85,7 +109,7 @@ Enables NATS JetStream transport for cross-controller messaging. Propagates to
 
 Swagger UI at `/swagger-ui`.
 
-### `embed-frontend`
+### `embedded-frontend`
 
 Embeds the SvelteKit frontend build into the binary via `rust-embed`. Requires `frontend/build/`
 to exist at compile time. Removes the `--static-dir` CLI argument. See

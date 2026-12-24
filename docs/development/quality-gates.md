@@ -52,6 +52,7 @@ cargo check --no-default-features --features db-sqlite               # Lint with
 cargo check --all-features                                           # Lint
 cargo clippy --all-targets --no-default-features --features db-sqlite # Lint with Clippy over minimal features-set
 cargo clippy --all-targets --all-features                            # Lint with Clippy
+cargo clippy --all-targets -p uptrakit-controller --no-default-features --features lean # Lean controller flavor in package isolation
 cargo test --all-features                                            # Tests
 cargo deny check                                                     # Validate new dependencies
 python3 ci/check_plugin_semantic_boundary.py                         # Production code must not depend on plugin semantics directly
@@ -92,24 +93,23 @@ for any file that has not imported `middleware::action`.
 
 ### OIDC feature toggle
 
-The `oidc` feature (default-enabled on `uptrakit-web-api` and `uptrakit-controller`) gates
+The `oidc` feature (default-enabled on `uptrakit-web-api`, and part of the controller's `lean` flavor feature) gates
 `openidconnect` and its transitive dependencies. It propagates from `uptrakit-web-api` to
-`uptrakit-web-api-auth/oidc`. The workspace minimal checks already provide the baseline
-verification with OIDC disabled. When working in OIDC-gated code, `AppState` fields, or
+`uptrakit-web-api-auth/oidc`. When working in OIDC-gated code, `AppState` fields, or
 authentication routes, the crate-specific `--no-default-features` commands below provide targeted
 verification and faster iteration:
 
 ```sh
 cargo check -p uptrakit-web-api-auth --no-default-features                           # auth crate without OIDC
 cargo check -p uptrakit-web-api --no-default-features                                # web-api without OIDC
-cargo check -p uptrakit-controller --no-default-features --features db-sqlite        # controller without OIDC
+cargo check -p uptrakit-controller-runtime --no-default-features --features db-sqlite        # controller runtime without OIDC
 cargo clippy -p uptrakit-web-api --no-default-features -- -D warnings                # clippy without OIDC
-cargo clippy -p uptrakit-controller --no-default-features --features db-sqlite -- -D warnings
+cargo clippy -p uptrakit-controller-runtime --no-default-features --features db-sqlite -- -D warnings
 cargo test -p uptrakit-web-api --no-default-features                                 # tests without OIDC
 ```
 
-The workspace-level `--no-default-features` commands already cover the baseline OIDC-disabled
-state (the controller's default features include both `db-sqlite` and `oidc`).
+The workspace-level `cargo clippy --all-targets --no-default-features` command does not turn OIDC off:
+`crates/core/integration-tests` enables `uptrakit-web-api/oidc` through a dev-dependency (see the zero-embedded check below).
 
 ### Embedded-service zero-embedded check
 
@@ -118,8 +118,8 @@ to exactly their readers across the `embedded-*` features (see `service_host/bui
 workspace-level minimal gate (`cargo check --no-default-features --features db-sqlite`) does **not**
 verify the gating: Cargo unifies features across workspace members, which enables **all** `embedded-*`
 features on controller-runtime, so every field is present and read. The release image build
-(`cargo build -p uptrakit-controller`, no embedded readers) instead compiles controller-runtime in
-**package isolation** with **zero** embedded features — the only state where a mis-gated field becomes
+(`cargo build -p uptrakit-controller --no-default-features --features lean,db-all,nats`, no embedded readers)
+instead compiles controller-runtime in **package isolation** with **zero** embedded features — the only state where a mis-gated field becomes
 dead code. This check, enforced in CI (`backend-lint`) and in the `pre-push` hook, reproduces that isolation:
 
 ```sh
@@ -132,6 +132,16 @@ a dev-dependency, so the workspace-wide `--no-default-features --features db-sql
 compiles with `oidc` enabled and cannot catch an `oidc`-gated symbol leaking into ungated production code
 (this is how the `settings_oauth.rs` / `oidc_state` incident reached `main`). This package-isolated check
 is the only one that compiles `uptrakit-controller-runtime` with `oidc` genuinely off.
+
+### Lean controller flavor check
+
+```sh
+cargo clippy --all-targets -p uptrakit-controller --no-default-features --features lean -- -D warnings
+```
+
+CI `backend-lint` runs this command. The `pre-push` hook does not run it, because of the hook's time budget.
+The gate compiles the `lean` flavor feature in package isolation; the shipped lean builds add `db-all` and `nats` to it.
+The workspace minimal gate stops compiling the lean features once no bin crate forces them.
 
 ### Bare-crate plugin clippy sweep
 

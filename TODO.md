@@ -191,7 +191,7 @@ concurrent version check handling.
 
 Completed: reverse proxy support (Traefik, Caddy, Nginx, NPM, Envoy, HAProxy), SIGHUP agent/MQTT
 exit, graceful restart (`SO_REUSEPORT`, `--takeover-from`, `ServerRestarting` message), embedded
-frontend (`embed-frontend`).
+frontend (`embedded-frontend`).
 
 - [ ] CA certificate fallback handling
   - **Category**: Security / Reliability | **Impact**: Medium | **Effort**: Medium

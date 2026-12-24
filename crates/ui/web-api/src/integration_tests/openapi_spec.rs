@@ -2,7 +2,7 @@
 //! document the server assembles. Regenerate with `UPDATE_OPENAPI=1`.
 //!
 //! In-crate integration test (reaches `crate::test_harness`). Run package-scoped
-//! so the controller's `embed-frontend` feature is NOT pulled (no frontend build):
+//! so the controller's `embedded-frontend` feature is NOT pulled (no frontend build):
 //!   cargo test -p uptrakit-web-api --all-features openapi_
 //!   UPDATE_OPENAPI=1 cargo test -p uptrakit-web-api --all-features openapi_
 
