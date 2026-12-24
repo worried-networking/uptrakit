@@ -35,6 +35,39 @@ impl CommandExecutor for SleepingExecutor {
     }
 }
 
+/// `CommandExecutor` stub that sends `lines` lines of output, then succeeds.
+/// Like a real reader, it waits while the channel is full.
+pub(crate) struct PrintingExecutor {
+    pub(crate) lines: usize,
+}
+
+#[async_trait::async_trait]
+impl CommandExecutor for PrintingExecutor {
+    async fn execute(
+        &self,
+        spec: &CommandSpec,
+        output_tx: &mpsc::Sender<UpdateOutputLine>,
+    ) -> uptrakit_command::Result<CommandOutput> {
+        for _ in 0..self.lines {
+            output_tx
+                .send(UpdateOutputLine {
+                    text: "line\n".to_string(),
+                    stream: uptrakit_shared_types::OutputStreamType::Stdout,
+                })
+                .await
+                .expect("the output has a reader");
+        }
+        self.execute_quiet(spec).await
+    }
+
+    async fn execute_quiet(&self, _spec: &CommandSpec) -> uptrakit_command::Result<CommandOutput> {
+        Ok(CommandOutput {
+            output: String::new(),
+            exit_code: 0,
+        })
+    }
+}
+
 /// `CommandExecutor` stub that records every spec it gets and succeeds.
 #[derive(Default)]
 pub(crate) struct SpecRecorder {

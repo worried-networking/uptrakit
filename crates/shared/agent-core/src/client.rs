@@ -723,9 +723,15 @@ async fn batch_update_inner(
     let mut effective_config = payload.plugin_config.clone();
     ctx.apply_to_config(&payload.plugin_type, &mut effective_config);
 
-    // Create output channel for streaming
-    let (output_tx, _output_rx) =
+    // The results carry the output, so nothing uses these lines. They are read
+    // all the same: a full channel stops the readers of a running command. The
+    // task ends with the last sender, and a drained command can hold one after
+    // this function has returned.
+    let (output_tx, mut output_rx) =
         tokio::sync::mpsc::channel::<uptrakit_command::UpdateOutputLine>(100);
+    drop(tokio::spawn(async move {
+        while output_rx.recv().await.is_some() {}
+    }));
 
     // Execute with timeout
     let timeout_duration = payload.timeout;
@@ -1288,6 +1294,16 @@ mod tests {
         ExecuteBatchUpdatePayload,
         Vec<uptrakit_wire::BatchUpdateItemResult>,
     ) {
+        run_batch_on(Arc::new(crate::test_support::SleepingExecutor { delay })).await
+    }
+
+    /// Runs a one-item `generic.shell` batch on `executor` with a 60 s budget.
+    async fn run_batch_on(
+        executor: Arc<dyn uptrakit_command::CommandExecutor>,
+    ) -> (
+        ExecuteBatchUpdatePayload,
+        Vec<uptrakit_wire::BatchUpdateItemResult>,
+    ) {
         use uptrakit_plugin_infrastructure_core::{HostCapabilities, StandardHostRuntime};
 
         let mut payload = make_batch_payload(
@@ -1296,11 +1312,24 @@ mod tests {
         );
         payload.plugin_config = serde_json::json!({ "update_command": "true" });
         let runtime: Arc<dyn super::HostRuntime> = Arc::new(StandardHostRuntime::new(
-            Arc::new(crate::test_support::SleepingExecutor { delay }),
+            executor,
             HostCapabilities::default(),
         ));
         let results = super::batch_update_inner(&payload, runtime, &ctx()).await;
         (payload, results)
+    }
+
+    /// A batch update can print more lines than its output channel holds.
+    #[tokio::test(start_paused = true)]
+    async fn batch_update_with_more_output_than_the_channel_holds_completes() {
+        let (payload, results) = run_batch_on(Arc::new(crate::test_support::PrintingExecutor {
+            lines: 1_000,
+        }))
+        .await;
+        assert_eq!(results.len(), payload.updates.len());
+        for r in &results {
+            assert_eq!(r.status, UpdateFinalStatus::Completed, "{:?}", r.error);
+        }
     }
 
     /// The batch outer wrap is the budget plus `UPDATE_KILL_ALLOWANCE`: an
