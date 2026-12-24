@@ -11,6 +11,8 @@
 //!   returned as a `String`.
 
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rootcause::prelude::*;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -279,7 +281,11 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
     let stdout_reader = BufReader::new(stdout);
     let stderr_reader = BufReader::new(stderr);
 
+    // How many readers wait for the consumer of the output, not for the pipe.
+    let sending = Arc::new(AtomicUsize::new(0));
+
     let stdout_tx = output_tx.cloned();
+    let stdout_sending = Arc::clone(&sending);
     let stdout_handle = tokio::spawn(async move {
         let mut lines = stdout_reader.lines();
         let mut output = String::new();
@@ -287,12 +293,14 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         while let Ok(Some(line)) = lines.next_line().await {
             tracing::trace!(line = %line, stream = "stdout", "command output");
             if let Some(ref tx) = stdout_tx {
+                stdout_sending.fetch_add(1, Ordering::Relaxed);
                 let _ = tx
                     .send(UpdateOutputLine {
                         text: format!("{line}\n"),
                         stream: OutputStreamType::Stdout,
                     })
                     .await;
+                stdout_sending.fetch_sub(1, Ordering::Relaxed);
             }
             if output.len() < MAX_OUTPUT_BYTES {
                 output.push_str(&line);
@@ -309,6 +317,7 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
     });
 
     let stderr_tx = output_tx.cloned();
+    let stderr_sending = Arc::clone(&sending);
     let stderr_handle = tokio::spawn(async move {
         let mut lines = stderr_reader.lines();
         let mut output = String::new();
@@ -316,12 +325,14 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         while let Ok(Some(line)) = lines.next_line().await {
             tracing::trace!(line = %line, stream = "stderr", "command output");
             if let Some(ref tx) = stderr_tx {
+                stderr_sending.fetch_add(1, Ordering::Relaxed);
                 let _ = tx
                     .send(UpdateOutputLine {
                         text: format!("{line}\n"),
                         stream: OutputStreamType::Stderr,
                     })
                     .await;
+                stderr_sending.fetch_sub(1, Ordering::Relaxed);
             }
             if output.len() < MAX_OUTPUT_BYTES {
                 output.push_str(&line);
@@ -394,8 +405,6 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         tracing::warn!(
             program,
             timeout_secs = timeout.as_secs(),
-            kill_grace_secs = bounds.grace.as_secs(),
-            kill_reap_secs = bounds.reap.as_secs(),
             "command timed out"
         );
         // The budget is the hard bound for both abandonment policies: arm the
@@ -411,7 +420,12 @@ async fn run_command_exec_probed<F: Future<Output = crate::signals::GroupProbe>>
         group_guard.arm();
         let leader_exited = matches!(child.try_wait(), Ok(Some(_)));
         let reaped = if leader_exited {
-            crate::signals::terminate_leaderless_group(pgid, probe, bounds).await
+            // A process holds the output while a reader waits for the pipe.
+            let output_held = guard.handles.as_ref().is_some_and(|(stdout, stderr)| {
+                let open = [stdout, stderr].iter().filter(|h| !h.is_finished()).count();
+                open > sending.load(Ordering::Relaxed)
+            });
+            crate::signals::terminate_leaderless_group(pgid, probe, bounds, output_held).await
         } else {
             crate::signals::terminate_group_with_escalation(&mut child, probe, bounds).await
         };
@@ -1038,38 +1052,68 @@ mod tests {
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).
-    /// A command that runs into its deadline is killed with the production
-    /// bounds. The literals are the design's values. The escalation tests in
-    /// `signals.rs` show that the kill waits for the bounds it gets.
+    /// Both kill paths get the production bounds. Each escalation logs the
+    /// bounds that it waits for, and the literals are the design's values. The
+    /// tests in `signals.rs` measure the waits.
     #[tracing_test::traced_test]
     #[tokio::test]
     async fn deadline_expiry_uses_the_production_kill_bounds() {
-        run_command_exec_impl(
-            "sleep",
-            &["30".to_owned()],
-            None,
-            &[],
-            None,
-            Duration::from_millis(300),
-            AbandonmentPolicy::CloseOnAbandon,
-        )
-        .await
-        .expect_err("the budget ends the command");
-        logs_assert(|lines: &[&str]| {
-            match lines
-                .iter()
-                .filter(|line| line.contains("command timed out"))
-                .collect::<Vec<_>>()
-                .as_slice()
-            {
-                [line]
-                    if line.contains("kill_grace_secs=10") && line.contains("kill_reap_secs=5") =>
+        for (script, message) in [
+            ("exec sleep 30", "terminating process group"),
+            ("sleep 30 &", "terminating leaderless process group"),
+        ] {
+            run_command_exec_impl(
+                "sh",
+                &["-c".to_owned(), script.to_owned()],
+                None,
+                &[],
+                None,
+                Duration::from_millis(500),
+                AbandonmentPolicy::CloseOnAbandon,
+            )
+            .await
+            .expect_err("the budget ends the command");
+            logs_assert(|lines: &[&str]| {
+                match lines
+                    .iter()
+                    .filter(|line| line.contains(message))
+                    .collect::<Vec<_>>()
+                    .as_slice()
                 {
-                    Ok(())
+                    [line] if line.contains("grace_secs=10") && line.contains("reap_secs=5") => {
+                        Ok(())
+                    }
+                    other => Err(format!(
+                        "{script}: want one line with both bounds: {other:?}"
+                    )),
                 }
-                other => Err(format!("expected one line with both bounds: {other:?}")),
-            }
-        });
+            });
+        }
+    }
+
+    /// Real process + real time: documented kill-path exception (testing.md).
+    /// The command has exited, but nobody reads its output, so the readers wait
+    /// for the full channel. No process survived.
+    #[tokio::test]
+    async fn deadline_with_a_stalled_output_consumer_reports_timed_out() {
+        let (tx, _unread) = mpsc::channel(4);
+        for script in ["seq 1 50", "seq 1 50 >&2", "seq 1 50; seq 1 50 >&2"] {
+            let err = run_command_exec_impl(
+                "sh",
+                &["-c".to_owned(), script.to_owned()],
+                None,
+                &[],
+                Some(&tx),
+                Duration::from_millis(500),
+                AbandonmentPolicy::CloseOnAbandon,
+            )
+            .await
+            .expect_err("the full channel holds the readers");
+            assert!(
+                matches!(err.current_context(), crate::CommandError::TimedOut),
+                "{script}: {err:?}"
+            );
+        }
     }
 
     /// Real process + real time: documented kill-path exception (testing.md).
@@ -1280,8 +1324,13 @@ mod tests {
     /// stands in for a holder that left the group.
     #[tokio::test]
     async fn deadline_with_an_output_holder_outside_the_group_reports_unkillable() {
-        let (tx, mut rx) = mpsc::channel(4);
-        let args = ["-c".to_owned(), "sleep 30 & echo $$".to_owned()];
+        let (tx, mut rx) = mpsc::channel(16);
+        // Several lines on both streams: a reader that has sent its lines waits
+        // for the pipe again.
+        let args = [
+            "-c".to_owned(),
+            "sleep 30 & echo $$; for n in x y z; do echo $n; echo $n >&2; done".to_owned(),
+        ];
         let request = ExecRequest {
             program: "sh",
             args: &args,
@@ -1297,8 +1346,12 @@ mod tests {
             crate::signals::KillBounds::PRODUCTION,
         )
         .await;
-        let line = rx.recv().await.expect("the pgid line");
-        let pgid: i32 = line.text.trim().parse().expect("pgid parses");
+        let pgid: i32 = loop {
+            let line = rx.recv().await.expect("the pgid line");
+            if let Ok(pgid) = line.text.trim().parse() {
+                break pgid;
+            }
+        };
         let holder = crate::signals::probe_group(pgid).await;
         crate::signals::kill_process_group(pgid);
         let err = result.expect_err("the deadline must fire");

@@ -384,6 +384,12 @@ async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
         // id() is None once the child has been reaped — nothing left to kill.
         return true;
     };
+    tracing::debug!(
+        pid,
+        grace_secs = bounds.grace.as_secs(),
+        reap_secs = bounds.reap.as_secs(),
+        "terminating process group"
+    );
     if signal(pid, Signal::TERM) == GroupSignal::PermissionDenied {
         // macOS answers EPERM, not ESRCH, for a group whose only member is an
         // exited but unreaped leader (a zombie). Reap the leader if it has
@@ -424,15 +430,18 @@ async fn escalate_with_probe<F: Future<Output = GroupProbe>>(
 /// steps and the result of [`terminate_group_with_escalation`]. The leader is
 /// already reaped, so only the members keep `pgid` in use.
 ///
-/// Returns `false` without a signal when no live member is left. Then a process
-/// outside the group keeps the command open and this kill cannot reach it.
-/// Also, the id of an empty group can belong to another process by now.
+/// Sends no signal when no live member is left, because the id of an empty group
+/// can belong to another process by now. `output_held` says whether a process
+/// still holds the output of the command. That process is outside the group and
+/// this kill cannot reach it, so the result is then `false`. Without such a
+/// process there is no sign of a survivor, and the result is `true`.
 pub(crate) async fn terminate_leaderless_group<F: Future<Output = GroupProbe>>(
     pgid: i32,
     probe: impl FnMut(i32) -> F,
     bounds: KillBounds,
+    output_held: bool,
 ) -> bool {
-    escalate_leaderless_with_probe(pgid, probe, signal_group, bounds).await
+    escalate_leaderless_with_probe(pgid, probe, signal_group, bounds, output_held).await
 }
 
 /// The leaderless escalation with an injectable group signaller, as in
@@ -442,10 +451,17 @@ async fn escalate_leaderless_with_probe<F: Future<Output = GroupProbe>>(
     mut probe: impl FnMut(i32) -> F,
     mut signal: impl FnMut(i32, Signal) -> GroupSignal,
     bounds: KillBounds,
+    output_held: bool,
 ) -> bool {
     if probe(pgid).await != GroupProbe::Present {
-        return false;
+        return !output_held;
     }
+    tracing::debug!(
+        pid = pgid,
+        grace_secs = bounds.grace.as_secs(),
+        reap_secs = bounds.reap.as_secs(),
+        "terminating leaderless process group"
+    );
     if signal(pgid, Signal::TERM) == GroupSignal::PermissionDenied {
         tracing::warn!(
             pid = pgid,
@@ -1006,6 +1022,7 @@ mod tests {
                 GroupSignal::PermissionDenied
             },
             KillBounds::PRODUCTION,
+            false,
         )
         .await;
         assert!(!reaped);
@@ -1015,6 +1032,30 @@ mod tests {
             "process group has members the agent cannot signal; abandoning it to the sudoers backstop"
         ));
         assert!(logs_contain("WARN"));
+    }
+
+    /// A group without a live member gets no signal. Whether the command is dead
+    /// depends on a holder of its output, which is outside the group then.
+    #[tokio::test]
+    async fn leaderless_group_without_a_live_member_gets_no_signal() {
+        for answer in [GroupProbe::Empty, GroupProbe::OnlyZombies] {
+            for output_held in [false, true] {
+                let mut calls = Vec::new();
+                let reaped = escalate_leaderless_with_probe(
+                    4242,
+                    |_| std::future::ready(answer),
+                    |p, sig| {
+                        calls.push((p, sig));
+                        GroupSignal::Delivered
+                    },
+                    KillBounds::PRODUCTION,
+                    output_held,
+                )
+                .await;
+                assert_eq!(reaped, !output_held, "{answer:?}");
+                assert_eq!(calls, vec![], "{answer:?}");
+            }
+        }
     }
 
     /// A member that outlives the leader and never goes away gets SIGKILL
@@ -1041,6 +1082,7 @@ mod tests {
                     }
                 },
                 KillBounds::PRODUCTION,
+                false,
             )
             .await;
             let total = started.elapsed();

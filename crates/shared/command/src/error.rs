@@ -38,8 +38,9 @@ pub enum CommandError {
     KilledBySignal(i32),
 
     /// The deadline fired and the process group survived the SIGTERM→SIGKILL
-    /// escalation (or could not be signalled at all). The command may still
-    /// be running; callers must not retry while it might hold resources.
+    /// escalation, could not be signalled at all, or was empty while a process
+    /// outside it held the output. The command may still be running; callers
+    /// must not retry while it might hold resources.
     #[error("command timed out and could not be killed")]
     TimedOutUnkillable,
 }

@@ -122,8 +122,10 @@ escalation lives in `crates/shared/command/src/signals.rs`
 A leader can exit before the deadline while a member of its group keeps the
 output open. The deadline path then reaps the leader.
 `terminate_leaderless_group` does the same steps without it. If the group has no
-live member, a process outside the group holds the output. No signal is sent and
-the kill is reported as failed.
+live member, no signal is sent. A reader can still wait for the pipe then. In
+that case a process outside the group holds the output, and the kill is reported
+as failed. If each open reader waits for the consumer of the output, there is no
+sign of a survivor. The command then ends with `TimedOut`.
 
 The group-empty check is a signal-0 probe plus a procfs scan (`GroupProbe`:
 `Empty`, `Present`, `OnlyZombies`). On Linux, zombie members count as killed.
@@ -168,11 +170,11 @@ A command that does not finish normally ends in one of these `CommandError`
 variants. The enum is `#[non_exhaustive]` and lives in
 `crates/shared/command/src/error.rs`.
 
-| Variant              | Meaning                                                                                                                                                                                              |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TimedOut`           | The deadline fired and the command is dead: leader reaped and group empty (or zombies only), or, remotely, the wrapper ended it. Interactive SSH always reports this variant (see below). Retryable. |
-| `KilledBySignal(n)`  | The command died from a signal the executor did not send (an OOM kill, an external SIGTERM). `n` is the raw signal number; `0` means the signal is unknown. Retryable.                               |
-| `TimedOutUnkillable` | The deadline fired and the leader or a group member survived the escalation, or the group could not be signalled. The process may still hold resources: not retryable.                               |
+| Variant              | Meaning                                                                                                                                                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TimedOut`           | The deadline fired and the command is dead: leader reaped and group empty (or zombies only), or, remotely, the wrapper ended it. Interactive SSH always reports this variant (see below). Retryable.                 |
+| `KilledBySignal(n)`  | The command died from a signal the executor did not send (an OOM kill, an external SIGTERM). `n` is the raw signal number; `0` means the signal is unknown. Retryable.                                               |
+| `TimedOutUnkillable` | The deadline fired and the leader or a group member survived the escalation, the group could not be signalled, or a process outside the group holds the output. The process may still hold resources: not retryable. |
 
 `deadline_error(reaped)` in `signals.rs` maps the escalation result to the first
 or third variant on both the non-interactive and the interactive local arm.
