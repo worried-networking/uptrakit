@@ -448,6 +448,17 @@ pub(crate) fn synthetic_instance_catalog(
     )
 }
 
+/// Start a `rustls::ServerConfig` with the aws-lc-rs provider and the safe
+/// default protocol versions.
+pub(crate) fn server_config_builder()
+-> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier> {
+    rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("safe default protocol versions")
+}
+
 pub(crate) async fn build_test_state_with_plugin_ops(
     db: DatabaseConnection,
     tenant_id: uuid::Uuid,
@@ -496,7 +507,7 @@ pub(crate) async fn build_test_state_with_plugin_ops(
             .expect("cert params")
             .self_signed(&key_pair)
             .expect("self-sign");
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = server_config_builder()
             .with_no_client_auth()
             .with_single_cert(
                 vec![rustls::pki_types::CertificateDer::from(cert.der().to_vec())],

@@ -305,12 +305,16 @@ fn build_server_tls_config(
             .map_err(|e| report!(TlsConfigError::RootStore(e.to_string())))?;
     }
 
-    let verifier = WebPkiClientVerifier::builder(Arc::new(root_store))
-        .allow_unauthenticated()
-        .build()
-        .map_err(|e| report!(TlsConfigError::Verifier(e.to_string())))?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(root_store), Arc::clone(&provider))
+            .allow_unauthenticated()
+            .build()
+            .map_err(|e| report!(TlsConfigError::Verifier(e.to_string())))?;
 
-    let mut config = rustls::ServerConfig::builder()
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| report!(TlsConfigError::ServerConfig(e.to_string())))?
         .with_client_cert_verifier(verifier)
         .with_single_cert(certs, key)
         .map_err(|e| report!(TlsConfigError::ServerConfig(e.to_string())))?;

@@ -37,9 +37,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "x509-cert"
         update-types: ["version-update:semver-major"]
-      # Hold: testcontainers 0.28 requires bollard 0.21. Ends when the used testcontainers release
-      # accepts a newer bollard.
+      # Hold (bollard, testcontainers): testcontainers 0.29 requires bollard 0.22, which sends the API
+      # version in each request. An older Docker engine rejects a version it does not know. Ends when
+      # the docker plugin negotiates the version (uptrakit-h4v75).
       - dependency-name: "bollard"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "testcontainers"
         update-types: ["version-update:semver-major"]
       # Hold: axum 0.8.9 requires the tokio-tungstenite 0.29 line. Ends when an axum release accepts 0.30.
       - dependency-name: "tokio-tungstenite"
@@ -50,6 +53,10 @@ updates:
       # Hold: russh-cryptovec 0.62 (from russh 0.65) requires the nix 0.31 line. Ends when the used
       # russh release accepts 0.32.
       - dependency-name: "nix"
+        update-types: ["version-update:semver-major"]
+      # Hold: notify 9, notify-debouncer-full 0.8 and rust-embed 8 require walkdir 2. Ends when the used
+      # releases of all three accept walkdir 3.
+      - dependency-name: "walkdir"
         update-types: ["version-update:semver-major"]
     groups:
       # Lane 1: TLS, certificates, hashes, password and token crypto, sign-in.

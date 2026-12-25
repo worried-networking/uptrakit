@@ -112,10 +112,13 @@ mod tests {
         for cert in roots {
             root_store.add(cert.clone()).expect("add root");
         }
-        WebPkiClientVerifier::builder(Arc::new(root_store))
-            .allow_unauthenticated()
-            .build()
-            .expect("verifier builds")
+        WebPkiClientVerifier::builder_with_provider(
+            Arc::new(root_store),
+            crate::pki::crypto_provider(),
+        )
+        .allow_unauthenticated()
+        .build()
+        .expect("verifier builds")
     }
 
     /// Returns (ca_a_der, ca_b_der, leaf_signed_by_b_der).

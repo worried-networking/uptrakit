@@ -224,7 +224,8 @@ not the domain terms **Action**, **Release** and **Service**.
 - At each monthly run, check the end condition of each hold.
   `futures-intrusive` (through `sqlx`) and `dashmap` (through `russh-sftp`)
   are not direct dependencies, and no PR names them. Only this check shows
-  when they accept the newer `parking_lot` line.
+  when they accept the newer `parking_lot` line. The same applies to `notify`
+  (through `notify-debouncer-full`) and the `walkdir` hold.
 - Limit: a hold does not block a security update. In the Dependabot source,
   a security update applies only the `versions` list of an ignore rule. The
   code is `ignored_versions` in

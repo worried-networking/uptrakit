@@ -93,9 +93,10 @@ tokio-util = "0.7"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 async-stream = "0.3"
 async-trait = "0.1"
-# bollard stays at 0.21 (latest: 0.22) because testcontainers 0.28 (dev stack) requires
-# bollard ^0.21.0. A newer bollard in the docker plugin would put two bollard versions in the
-# graph. Revisit when testcontainers accepts a newer bollard.
+# bollard stays at 0.21 (latest: 0.22) and testcontainers (dev stack) at 0.28 (latest: 0.29).
+# They move together: 0.28 requires bollard ^0.21, 0.29 requires ^0.22. bollard 0.22 sends the
+# API version in each request path, and an older Docker engine rejects a version it does not
+# know. The bump needs version negotiation in the docker plugin first (uptrakit-h4v75).
 bollard = { version = "0.21", default-features = false, features = ["http", "pipe"] }
 tempfile = "3"
 cargo_metadata = "0.23.1"
@@ -218,6 +219,9 @@ serde_urlencoded = "0.7"
 husky-rs = { version = "0.4", default-features = false }
 socket2 = "0.6"
 mdns-sd = { version = "0.22", default-features = false }
+# walkdir stays at 2 (latest: 3). notify 9.0.1, notify-debouncer-full 0.8.0 and rust-embed 8.14.0
+# (all latest) require walkdir ^2, as does the pinned jni 0.22.4. A bump puts two walkdir versions
+# in the graph.
 walkdir = "2"
 
 [workspace.lints.rust]

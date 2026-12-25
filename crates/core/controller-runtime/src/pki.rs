@@ -1097,6 +1097,12 @@ pub(crate) fn validate_ca_pki_addr(cert_pem: &str, pki_addr: Option<&str>) -> Re
 
 // --- TLS config builders ---
 
+/// The aws-lc-rs provider, the same one that `pki_init` installs as the
+/// process default.
+pub(crate) fn crypto_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 /// Carries both the server config and the hot-swap handles.
 pub(crate) struct BuiltTlsConfig {
     pub server_config: std::sync::Arc<rustls::ServerConfig>,
@@ -1146,22 +1152,21 @@ pub(crate) fn build_rustls_server_config(
         .map(|ta| rustls::DistinguishedName::in_sequence(ta.subject.as_ref()))
         .collect();
 
+    let provider = crypto_provider();
     let initial_verifier: std::sync::Arc<dyn ClientCertVerifier> =
-        WebPkiClientVerifier::builder(std::sync::Arc::new(root_store))
-            .with_crls(crls)
-            .allow_unauthenticated()
-            .build()
-            .map_err(|e| report!(PkiError::VerifierBuilder(e.to_string())))?;
+        WebPkiClientVerifier::builder_with_provider(
+            std::sync::Arc::new(root_store),
+            std::sync::Arc::clone(&provider),
+        )
+        .with_crls(crls)
+        .allow_unauthenticated()
+        .build()
+        .map_err(|e| report!(PkiError::VerifierBuilder(e.to_string())))?;
     let client_verifier = std::sync::Arc::new(crate::dynamic_verifier::DynamicClientVerifier::new(
         initial_verifier,
         hint_subjects,
     ));
 
-    let provider = rustls::crypto::CryptoProvider::get_default().ok_or_else(|| {
-        report!(PkiError::CaValidation(
-            "no crypto provider installed".into()
-        ))
-    })?;
     let signing_key = provider
         .key_provider
         .load_private_key(key)
@@ -1173,7 +1178,9 @@ pub(crate) fn build_rustls_server_config(
         )),
     );
 
-    let mut server_config = rustls::ServerConfig::builder()
+    let mut server_config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context_to::<PkiError>()?
         .with_client_cert_verifier(
             std::sync::Arc::clone(&client_verifier) as std::sync::Arc<dyn ClientCertVerifier>
         )
@@ -1234,7 +1241,9 @@ pub(crate) fn build_rustls_config(cert_pem: &str, key_pem: &str) -> Result<rustl
     let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
         .context_transform(|_| PkiError::PemParse)?;
 
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .context_to::<PkiError>()?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .context_to::<PkiError>()?;

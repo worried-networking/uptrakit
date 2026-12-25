@@ -263,14 +263,17 @@ deny = [
 #   - itertools 0.14.0: prost-derive 0.14.6 accepts 0.14. Without the pin it
 #     resolves to 0.15, a second copy next to the 0.14 that sea-orm,
 #     openidconnect and testcontainers use.
-#   - windows-sys 0.61.2: without the pin, dirs-sys 0.5.0 resolves to 0.101
-#     (and windows-link 0.101), a second copy next to the 0.61 that tokio and
-#     most of the ecosystem use.
+#   - jni 0.22.4: jni 0.22.5 requires windows-link 0.100, a third copy next to
+#     the 0.2 and 0.101 lines.
+#   - mac_address 1.2.1: mac_address 1.2.2 requires nix 0.32, a second copy in
+#     the lock next to the nix 0.31 that russh-cryptovec and zip use.
+#     cargo-deny does not see it: mac_address is an optional sea-orm
+#     dependency that the dependency graph does not enable.
 #   - ICU 2.3-era set (icu_normalizer 2.3.0, icu_provider 2.3.1,
 #     icu_locale_core 2.3.0, tinystr 0.8.4, zerovec 0.11.8, yoke 0.8.3,
-#     yoke-derive 0.8.2, zerofrom-derive 0.1.7): yoke-derive 0.8.4 and
-#     zerofrom-derive 0.1.8 depend on synstructure 0.14, a second copy next
-#     to the synstructure 0.13 that asn1-rs-derive uses.
+#     yoke-derive 0.8.2, zerofrom-derive 0.1.7): yoke-derive 0.8.3 and later
+#     and zerofrom-derive 0.1.8 depend on synstructure 0.14, a second copy
+#     next to the synstructure 0.13 that asn1-rs-derive uses.
 #   - zip 9.4.1: utoipa-swagger-ui 10 build-depends on zip 9. Later zip 9.x
 #     releases add second copies of nix (0.32) and constant_time_eq (0.6).
 #     cargo-deny does not see them: it runs with all-features=false, and
@@ -278,7 +281,8 @@ deny = [
 # A plain `cargo update` removes these pins. Apply them again after it, in this
 # order. Use `name@<current-version>` when the lock has more than one version:
 #   cargo update -p itertools@<0.15.x> --precise 0.14.0
-#   cargo update -p windows-sys@<0.101.x> --precise 0.61.2
+#   cargo update -p jni --precise 0.22.4
+#   cargo update -p mac_address --precise 1.2.1
 #   cargo update -p icu_normalizer --precise 2.3.0
 #   cargo update -p icu_provider --precise 2.3.1
 #   cargo update -p icu_locale_core --precise 2.3.0
@@ -297,16 +301,20 @@ skip = [
     # untrusted: 0.7.1 via aws-lc-rs, 0.9.0 via ring/rustls-webpki. Will resolve with dependency updates.
     { crate = "untrusted@0.7.1", reason = "pulled by aws-lc-rs; waiting for upstream convergence" },
 
-    # windows-sys 0.52.0 via ring 0.17; newer 0.61.x used by tokio and most of the ecosystem
-    { crate = "windows-sys@0.52.0", reason = "pulled by ring 0.17; newer 0.61.x used by tokio, mio, socket2, rustix" },
+    # windows-sys 0.52.0 via ring 0.17, rustix and errno; newer lines used by mio, socket2 and notify
+    { crate = "windows-sys@0.52.0", reason = "pulled by ring 0.17, rustix, errno, rustls-platform-verifier, winapi-util and tempfile (dev-dep); newer 0.61.x used by mio, 0.101 by notify 9" },
 
     # windows-sys 0.60.2 via file-id 0.2.3 (notify-debouncer-full → uptrakit-config-reload).
-    # Newer 0.61.x used by tokio and notify 9.
-    { crate = "windows-sys@0.60.2", reason = "pulled by file-id 0.2.3 (notify-debouncer-full 0.8 → uptrakit-config-reload); newer 0.61.x used by tokio and notify 9" },
-    { crate = "windows-targets@0.53.5", reason = "pulled by windows-sys@0.60.2 (file-id)" },
+    # socket2, dirs-sys, nu-ansi-term and anstyle use it too. Newer 0.61.x used by mio, 0.101 by notify 9.
+    { crate = "windows-sys@0.60.2", reason = "pulled by file-id 0.2.3 (notify-debouncer-full 0.8 → uptrakit-config-reload), socket2, dirs-sys, nu-ansi-term and anstyle; newer 0.61.x used by mio, 0.101 by notify 9" },
+    { crate = "windows-targets@0.53.5", reason = "pulled by windows-sys@0.60.2 (file-id, socket2 and others)" },
+
+    # windows-sys 0.61.2 and windows-link 0.2.1: the lines that most of the ecosystem still uses; tokio and notify 9 moved to 0.101
+    { crate = "windows-sys@0.61.2", reason = "pulled by mio, russh-cryptovec, etcetera, home, if-addrs, socket-pktinfo and zip (build-dep); newer 0.101 used by notify 9" },
+    { crate = "windows-link@0.2.1", reason = "pulled by windows-sys@0.61.2, windows-targets@0.53.5, the windows-core family, chrono, hostname, gethostname, jni and parking_lot_core; newer 0.101 used by tokio and windows-sys@0.101 (notify 9)" },
 
     # windows-targets 0.52.6 via windows-sys 0.52 (ring)
-    { crate = "windows-targets@0.52.6", reason = "pulled by windows-sys@0.52.0 (ring); newer 0.53.5 used by windows-sys 0.60 (file-id)" },
+    { crate = "windows-targets@0.52.6", reason = "pulled by windows-sys@0.52.0 (ring); newer 0.53.5 used by windows-sys 0.60 (file-id, socket2 and others)" },
 
     # windows arch crates 0.52.6 via windows-targets@0.52.6
     { crate = "windows_aarch64_gnullvm@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
@@ -375,8 +383,8 @@ skip = [
     # getrandom: 0.3 via rand_core 0.9 (rand 0.9) and tempfile, 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
     { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via tungstenite 0.29) and tempfile 3.27 (dev-dep); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
 
-    # r-efi: 5.3.0 via getrandom 0.3.4 (rand_core 0.9), 6.x via getrandom 0.4
-    { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (rand_core 0.9 / rand 0.9); newer 6.x used by getrandom 0.4" },
+    # r-efi: 5.3.0 via getrandom 0.3.4 (rand_core 0.9), 7.x via getrandom 0.4
+    { crate = "r-efi@5.3.0", reason = "pulled by getrandom 0.3.4 (rand_core 0.9 / rand 0.9); newer 7.x used by getrandom 0.4" },
 
     # rand_core: 0.9 via rand 0.9 (tungstenite), 0.10 via the workspace rand 0.10 pin
     { crate = "rand_core@0.9.5", reason = "pulled by rand 0.9 (tungstenite); the workspace rand 0.10 pin uses rand_core 0.10" },

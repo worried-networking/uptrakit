@@ -211,7 +211,7 @@ fn build_rustls_config(
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(pem_to_der(server_key_pem))
         .expect("OCSP server key DER");
 
-    let mut server_config = rustls::ServerConfig::builder()
+    let mut server_config = super::pki::server_config_builder()
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], key_der)
         .expect("rustls OCSP server config");

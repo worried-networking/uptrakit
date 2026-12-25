@@ -103,7 +103,7 @@ async fn test_state(db: DatabaseConnection, tenant_id: uuid::Uuid) -> Arc<AppSta
             .unwrap()
             .self_signed(&key_pair)
             .unwrap();
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = crate::test_harness::server_config_builder()
             .with_no_client_auth()
             .with_single_cert(
                 vec![rustls::pki_types::CertificateDer::from(cert.der().to_vec())],

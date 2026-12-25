@@ -148,7 +148,7 @@ async fn build_state(
             .expect("cert params")
             .self_signed(&key_pair)
             .expect("self-sign");
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = super::pki::server_config_builder()
             .with_no_client_auth()
             .with_single_cert(
                 vec![rustls::pki_types::CertificateDer::from(cert.der().to_vec())],
@@ -290,7 +290,7 @@ fn build_rustls_config(pki: &TestPki) -> axum_server::tls_rustls::RustlsConfig {
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(pem_to_der(&pki.server_key_pem))
         .expect("server key DER");
 
-    let mut server_config = rustls::ServerConfig::builder()
+    let mut server_config = super::pki::server_config_builder()
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], key_der)
         .expect("rustls server config");

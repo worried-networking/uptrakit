@@ -178,7 +178,7 @@ pub(super) async fn build_handler_test_state(
             .expect("test cert params should be valid")
             .self_signed(&key_pair)
             .expect("test certificate should self-sign");
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = crate::test_harness::server_config_builder()
             .with_no_client_auth()
             .with_single_cert(
                 vec![rustls::pki_types::CertificateDer::from(cert.der().to_vec())],

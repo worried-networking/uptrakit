@@ -12,6 +12,17 @@ use rcgen::{
 };
 use std::net::Ipv4Addr;
 
+/// Start a `rustls::ServerConfig` with the aws-lc-rs provider and the safe
+/// default protocol versions.
+pub(crate) fn server_config_builder()
+-> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier> {
+    rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("safe default protocol versions")
+}
+
 /// A complete test PKI: CA, server certificate, and agent client certificate.
 pub(crate) struct TestPki {
     /// PEM-encoded CA certificate.

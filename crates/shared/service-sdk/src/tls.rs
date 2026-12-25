@@ -66,7 +66,7 @@ pub fn build_system_trust_tls_connector() -> Result<TlsConnector> {
 pub fn build_pinned_ca_client_config(ca_pem: &[u8]) -> Result<rustls::ClientConfig> {
     let root_store = build_controller_ca_root_store(ca_pem)?;
 
-    let config = rustls::ClientConfig::builder()
+    let config = client_config_builder()?
         .with_root_certificates(root_store)
         .with_no_client_auth();
 
@@ -95,7 +95,7 @@ pub fn build_mtls_client_config(
     let client_key =
         PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).context_to::<EnrollmentError>()?;
 
-    let config = rustls::ClientConfig::builder()
+    let config = client_config_builder()?
         .with_root_certificates(root_store)
         .with_client_auth_cert(client_certs, client_key)
         .context_to::<EnrollmentError>()?;
@@ -111,7 +111,7 @@ pub fn build_mtls_client_config(
 pub fn build_system_roots_client_config() -> Result<rustls::ClientConfig> {
     let root_store = build_webpki_root_store();
 
-    let config = rustls::ClientConfig::builder()
+    let config = client_config_builder()?
         .with_root_certificates(root_store)
         .with_no_client_auth();
 
@@ -121,15 +121,16 @@ pub fn build_system_roots_client_config() -> Result<rustls::ClientConfig> {
 /// Build a `ClientConfig` for TOFU CA fetch.
 ///
 /// Accepts any server certificate (the CA is not known yet) but still
-/// delegates TLS signature verification to the installed crypto provider,
+/// delegates TLS signature verification to the aws-lc-rs crypto provider,
 /// preventing trivial MITM attacks that forge invalid signatures.
 ///
 /// # Errors
 ///
-/// Returns an error if no crypto provider is installed.
+/// Returns an error if the provider does not support the safe default
+/// protocol versions.
 pub fn build_tofu_client_config() -> Result<rustls::ClientConfig> {
     #[derive(Debug)]
-    struct TofuVerifier;
+    struct TofuVerifier(rustls::crypto::WebPkiSupportedAlgorithms);
 
     impl rustls::client::danger::ServerCertVerifier for TofuVerifier {
         fn verify_server_cert(
@@ -153,15 +154,7 @@ pub fn build_tofu_client_config() -> Result<rustls::ClientConfig> {
             dss: &rustls::DigitallySignedStruct,
         ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error>
         {
-            let provider = rustls::crypto::CryptoProvider::get_default().ok_or(
-                rustls::Error::General("no crypto provider installed".into()),
-            )?;
-            rustls::crypto::verify_tls12_signature(
-                message,
-                cert,
-                dss,
-                &provider.signature_verification_algorithms,
-            )
+            rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0)
         }
 
         fn verify_tls13_signature(
@@ -171,27 +164,19 @@ pub fn build_tofu_client_config() -> Result<rustls::ClientConfig> {
             dss: &rustls::DigitallySignedStruct,
         ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error>
         {
-            let provider = rustls::crypto::CryptoProvider::get_default().ok_or(
-                rustls::Error::General("no crypto provider installed".into()),
-            )?;
-            rustls::crypto::verify_tls13_signature(
-                message,
-                cert,
-                dss,
-                &provider.signature_verification_algorithms,
-            )
+            rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0)
         }
 
         fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-            rustls::crypto::CryptoProvider::get_default()
-                .map(|p| p.signature_verification_algorithms.supported_schemes())
-                .unwrap_or_default()
+            self.0.supported_schemes()
         }
     }
 
-    let config = rustls::ClientConfig::builder()
+    let builder = client_config_builder()?;
+    let algorithms = builder.crypto_provider().signature_verification_algorithms;
+    let config = builder
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(TofuVerifier))
+        .with_custom_certificate_verifier(Arc::new(TofuVerifier(algorithms)))
         .with_no_client_auth();
 
     Ok(config)
@@ -219,13 +204,14 @@ pub fn build_tofu_client_config() -> Result<rustls::ClientConfig> {
 ///
 /// # Errors
 ///
-/// Returns an error if the crypto provider is not installed.
+/// Returns an error if the crypto provider does not support the safe default
+/// protocol versions.
 pub fn build_client_config_with_resolver(
     root_store: RootCertStore,
     resolver: Arc<crate::cert_resolver::AgentClientCertResolver>,
     session_store: Arc<crate::session_store::CertScopedClientSessionStore>,
 ) -> Result<Arc<rustls::ClientConfig>> {
-    let mut config = rustls::ClientConfig::builder()
+    let mut config = client_config_builder()?
         .with_root_certificates(root_store)
         .with_client_cert_resolver(resolver);
 
@@ -285,7 +271,7 @@ pub fn build_system_trust_client_config_with_resolver(
 ) -> Result<Arc<rustls::ClientConfig>> {
     let root_store = build_webpki_root_store();
 
-    let mut config = rustls::ClientConfig::builder()
+    let mut config = client_config_builder()?
         .with_root_certificates(root_store)
         .with_client_cert_resolver(resolver);
 
@@ -302,6 +288,17 @@ pub fn tls_connector(config: rustls::ClientConfig) -> TlsConnector {
 }
 
 // ── Internal helpers ─────────────────────────────────────────────────
+
+/// Start a `ClientConfig` with the aws-lc-rs provider and the safe default
+/// protocol versions.
+fn client_config_builder()
+-> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>> {
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .context_to::<EnrollmentError>()
+}
 
 fn build_controller_ca_root_store(ca_pem: &[u8]) -> Result<RootCertStore> {
     let certs = CertificateDer::pem_slice_iter(ca_pem)

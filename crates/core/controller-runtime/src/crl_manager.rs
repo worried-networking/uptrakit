@@ -425,11 +425,14 @@ impl CrlManager {
             root_store.add(ca_cert).context_to::<pki::PkiError>()?;
         }
         let new_verifier: std::sync::Arc<dyn ClientCertVerifier> =
-            WebPkiClientVerifier::builder(std::sync::Arc::new(root_store))
-                .with_crls(crls)
-                .allow_unauthenticated()
-                .build()
-                .map_err(|e| report!(pki::PkiError::VerifierBuilder(e.to_string())))?;
+            WebPkiClientVerifier::builder_with_provider(
+                std::sync::Arc::new(root_store),
+                pki::crypto_provider(),
+            )
+            .with_crls(crls)
+            .allow_unauthenticated()
+            .build()
+            .map_err(|e| report!(pki::PkiError::VerifierBuilder(e.to_string())))?;
 
         self.config.client_verifier.swap(new_verifier);
 
