@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.6](https://github.com/worried-networking/uptrakit/compare/uptrakit-service-sdk-v0.0.5...uptrakit-service-sdk-v0.0.6) - 2026-12-25
+
+### Added
+
+- version-gated sudoers TIMEOUT= backstop and connect-time drift self-verification
+
+### Fixed
+
+- close verify gaps in the M2 kill layer and reflow its docs
+
+### Other
+
+- *(deps)* update compatible Rust dependencies and migrate rustls builders
+- *(agent-core)* pin sudoers grant paths, verify matching and stdin handling
+- *(agent-runtime)* tighten drift fakes and reuse ResolvedSudoCommand::from_entry
+- *(agent-runtime)* cover sudoers drift check, backstop threading and sudoers matching
+- update Cargo.toml dependencies
+
 ## [0.0.5](https://github.com/worried-networking/uptrakit/compare/uptrakit-service-sdk-v0.0.4...uptrakit-service-sdk-v0.0.5) - 2026-12-13
 
 ### Added
