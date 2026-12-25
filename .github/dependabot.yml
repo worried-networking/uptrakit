@@ -189,11 +189,11 @@ updates:
       prefix: "chore"
       include: "scope"
     ignore:
-      # Hold: typescript-eslint 8.74.0 accepts TypeScript below 6.1.0 only, and @sveltejs/kit 3.4.1
-      # (^6.0.0) and svelte-check 4.7.9 (^5.0.0 || ^6.0.0) accept no TypeScript 7 (peer ranges in
-      # frontend/package-lock.json). The minor part ends when typescript-eslint accepts the newer
-      # minor line. The major part ends when typescript-eslint, @sveltejs/kit and svelte-check accept
-      # the newer major line.
+      # Hold: typescript-eslint 8.77.0 accepts TypeScript below 6.1.0 only (peer ranges in
+      # frontend/package-lock.json). @hey-api/openapi-ts 0.99.0 accepts TypeScript 7 in its peer range,
+      # but it uses compiler APIs (`ts.factory`) that the main export of TypeScript 7 does not have.
+      # The minor part ends when typescript-eslint accepts the newer minor line. The major part ends
+      # when typescript-eslint accepts the newer major line and `npm run gen:api` works with it.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:

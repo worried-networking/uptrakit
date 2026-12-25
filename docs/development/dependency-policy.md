@@ -326,6 +326,6 @@ The files of the commit decide the effect:
 - `taiki-e/install-action` moves on minor and major releases only. Its patch
   releases are ignored, because most of them only update the version lists
   of tools.
-- Dependabot does not retire the two `overrides` in `frontend/package.json`.
+- Dependabot does not retire the `overrides` in `frontend/package.json`.
   Remove an override by hand when the package that it patches no longer
   needs it.

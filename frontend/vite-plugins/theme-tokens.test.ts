@@ -16,7 +16,7 @@ function callLoad(id: string): string | undefined {
 	const plugin = themeTokensPlugin();
 	const load = plugin.load as VitePluginHook<'load'>;
 	if (typeof load !== 'function') return undefined;
-	const result = load.call({} as never, id, { rawId: id, attributes: {} });
+	const result = load.call({} as never, id, { rawId: id, attributes: {}, phase: 'evaluation' });
 	return typeof result === 'string' ? result : undefined;
 }
 
