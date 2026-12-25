@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/worried-networking/uptrakit/compare/uptrakit-controller-v0.0.8...uptrakit-controller-v0.0.9) - 2026-12-25
+
+### Added
+
+- add lean and embedded-all controller flavor features
+- version-gated sudoers TIMEOUT= backstop and connect-time drift self-verification
+- signal-aware exit taxonomy with unkillable-timeout variant
+
+### Fixed
+
+- *(proxmox-helper-scripts)* exit 3 when the version helper cannot tell
+- *(agent-core)* decide sudo grants as sudo does and report a refused helper
+- *(plugins)* report a failed npm or dpkg-query as an error in detection
+- *(command)* bound the whole command by its deadline
+- *(plugins)* keep an unkillable command typed and check the runas user
+- close verify gaps in the M2 kill layer and reflow its docs
+- keep the engine-generated update entrypoint
+- load the helper-script engine from community-scripts/core
+- *(command,ssh,agent)* close kill-path and sudoers drift gaps
+
+### Other
+
+- correct the controller feature chains and wrap the flavor prose
+- *(deps)* update compatible Rust dependencies and migrate rustls builders
+- *(frontend)* replace class and use directives
+- *(frontend)* replace const tags with declaration tags
+- document the lean and full controller flavors
+- *(agent-runtime)* cover sudoers drift check, backstop threading and sudoers matching
+
 ## [0.0.8](https://github.com/worried-networking/uptrakit/compare/uptrakit-controller-v0.0.7...uptrakit-controller-v0.0.8) - 2026-12-13
 
 ### Added

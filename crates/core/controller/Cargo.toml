@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-version = "0.0.8"
+version = "0.0.9"
 
 [features]
 # Flavor meta-features. The default is the full flavor (lean + all embedded
