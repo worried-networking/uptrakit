@@ -192,17 +192,17 @@ cargo build --release -p uptrakit-controller
 A release binary always serves the embedded copy — there is no runtime override.
 See [Embedded Frontend](embedded-frontend.md) for details.
 
-### Embedded SSH agent
+### Embedded Agent-SSH
 
-The default (full) controller build includes the SSH-backed agent. This command
-adds it to a lean build:
+The default (full) controller build includes Agent-SSH. This command adds it
+to a lean build:
 
 ```bash
 cargo build -p uptrakit-controller --no-default-features --features lean,embedded-ssh-agent
 ```
 
-The embedded SSH agent creates a local SQLite database at
-`<state_dir>/embedded-ssh-agent/agent-ssh.db` for
-SSH host credentials. The embedded SSH agent yields to an external `uptrakit-agent-ssh` if one
-connects. See [Embedded Services](../architecture/embedded-services.md#embedded-ssh-agent)
-for the full architecture.
+The embedded Agent-SSH stores its SSH host credentials in the controller's
+shared database. It yields to an external `uptrakit-agent-ssh` if one
+connects. See [Embedded
+Services](../architecture/embedded-services.md#embedded-ssh-agent) for the
+full architecture.

@@ -14,7 +14,8 @@ The project uses a single multi-stage `docker/Dockerfile` parameterized via buil
 
 A non-empty `FEATURES` list replaces the default features of the package. For
 `uptrakit-controller`, include `lean` in the list. Cargo gives no warning when
-`lean` is missing. The image then has no frontend, OIDC, notifications or MCP.
+`lean` is missing. The image then has no frontend, OIDC or MCP, and no Telegram
+or email notifications.
 
 ### Build Stages
 

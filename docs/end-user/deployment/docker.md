@@ -47,7 +47,7 @@ Docker Compose profiles control which services run alongside the controller.
 | _(default)_ | controller                  | Controller with SQLite and embedded scheduler |
 | `postgres`  | controller, postgres        | Controller with PostgreSQL                    |
 | `mqtt`      | controller, mqtt            | Controller + MQTT/HA bridge                   |
-| `ssh`       | controller, agent-ssh       | Controller + SSH agent                        |
+| `ssh`       | controller, agent-ssh       | Controller + Agent-SSH                        |
 | `scheduler` | controller, scheduler, nats | Controller + external scheduler + NATS        |
 | `full`      | all services                | Everything                                    |
 
@@ -147,11 +147,11 @@ Each service uses named volumes for persistent data:
 | Image                            | Description                                                                                                               |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `uptrakit-controller`            | Controller with embedded frontend and no embedded services; scheduled checks need the `uptrakit-scheduler` image and NATS |
-| `uptrakit-controller-standalone` | Controller with embedded frontend and all embedded services (scheduler, MQTT, agent, SSH agent)                           |
+| `uptrakit-controller-standalone` | Controller with embedded frontend and all embedded services (scheduler, MQTT, Agent, Agent-SSH)                           |
 | `uptrakit-controller-swagger`    | Same as `uptrakit-controller-standalone`, with Swagger UI enabled                                                         |
 | `uptrakit-scheduler`             | External scheduler                                                                                                        |
 | `uptrakit-mqtt`                  | MQTT/Home Assistant bridge                                                                                                |
-| `uptrakit-agent-ssh`             | SSH agent                                                                                                                 |
+| `uptrakit-agent-ssh`             | Agent-SSH                                                                                                                 |
 | `uptrakit-cli`                   | CLI tool                                                                                                                  |
 
 All images are published for `linux/amd64` and `linux/arm64`.
@@ -184,8 +184,8 @@ docker build -f docker/Dockerfile \
 ```
 
 A non-empty `FEATURES` list replaces the default features. For the controller,
-include `lean` in the list. Without `lean`, the image has no frontend, OIDC,
-notifications or MCP.
+include `lean` in the list. Without `lean`, the image has no frontend, OIDC or
+MCP, and no Telegram or email notifications.
 
 ## Upgrading
 

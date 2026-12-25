@@ -8,7 +8,8 @@
 #   FEATURES — Cargo feature flags (e.g. lean,db-all,nats)
 #              A non-empty list replaces the default features. For
 #              uptrakit-controller, include `lean`. Without it the image has
-#              no frontend, OIDC, notifications or MCP.
+#              no frontend, OIDC or MCP, and no Telegram or email
+#              notifications.
 #
 # Usage:
 #   docker build -f docker/Dockerfile \
