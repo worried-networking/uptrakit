@@ -286,8 +286,9 @@ The `confirm` field must be exactly `"RESET"` (case-sensitive). Any other value 
 }
 ```
 
-**Feature gate**: the endpoint is only compiled when the `reset-data` Cargo feature is enabled on
-`uptrakit-web-api` (propagated from `uptrakit-controller`). It is enabled by default.
+**Feature gate**: the endpoint is only compiled when the `reset-data` Cargo
+feature is enabled on `uptrakit-web-api`. The `lean` feature of
+`uptrakit-controller` turns it on, and the default build includes `lean`.
 
 | File                                                  | Purpose                                      |
 | ----------------------------------------------------- | -------------------------------------------- |

@@ -115,8 +115,8 @@ code change.
 
 - Rust workspace (`resolver = "3"`) under `crates/*/*` for controller, agent, SSH agent, MQTT service, plugins, shared libraries, and CLI/web API.
 - Frontend is a SvelteKit SPA in `frontend/` built with Tailwind CSS and
-  Skeleton UI. It can be served from the filesystem (`--static-dir` /
-  auto-detection). For single-binary deployment, the `embedded-frontend` Cargo
+  Skeleton UI. It can be served from the filesystem (auto-detection of
+  `frontend/build`). For single-binary deployment, the `embedded-frontend` Cargo
   feature embeds it into the controller binary at compile time.
 
 ## Plugins

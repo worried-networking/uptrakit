@@ -136,10 +136,12 @@ One Host may be tracked by more than one Agent-SSH instance.
 _Avoid_: SSH agent
 
 **Embedded Mode**:
-A deployment configuration (built via the `controller-standalone` crate) where some or all
-Services run inside the Controller binary. Embedded Services are still displayed as separate
-Services but marked "embedded." Embedded Services share the controller's `DatabaseConnection`
-rather than opening their own — no per-service DB files are created in embedded mode.
+A deployment configuration where some or all Services run inside the Controller
+binary. Two builds give it: the `controller-standalone` crate, and the
+`controller` crate with `embedded-*` features. Embedded Services are still
+displayed as separate Services but marked "embedded." Embedded Services share
+the controller's `DatabaseConnection` rather than opening their own. No
+per-service DB files are created in embedded mode.
 _Avoid_: standalone (ambiguous), monolith
 
 **Flavor**:

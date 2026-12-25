@@ -12,6 +12,10 @@ The project uses a single multi-stage `docker/Dockerfile` parameterized via buil
 | `BINARY`   | Output binary name             | `uptrakit-controller` |
 | `FEATURES` | Comma-separated Cargo features | `lean,db-all,nats`    |
 
+A non-empty `FEATURES` list replaces the default features of the package. For
+`uptrakit-controller`, include `lean` in the list. Cargo gives no warning when
+`lean` is missing. The image then has no frontend, OIDC, notifications or MCP.
+
 ### Build Stages
 
 | Stage              | Base Image                     | Purpose                                             |

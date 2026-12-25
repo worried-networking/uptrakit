@@ -183,6 +183,10 @@ docker build -f docker/Dockerfile \
   -t uptrakit-controller-with-agent .
 ```
 
+A non-empty `FEATURES` list replaces the default features. For the controller,
+include `lean` in the list. Without `lean`, the image has no frontend, OIDC,
+notifications or MCP.
+
 ## Upgrading
 
 ```bash

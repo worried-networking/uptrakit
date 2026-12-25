@@ -33,6 +33,11 @@ enable them. `db-all` also enables `db-sqlite`. You cannot pass them by name:
 `cargo build -p uptrakit-controller --features oidc` fails.
 `uptrakit-controller` declares the other features in the table below.
 
+**Yes** in the Default column means that the default build has the feature on.
+The Part of column names the flavor meta-feature that turns it on.
+
+The sections below give the `uptrakit-controller-runtime` feature chains.
+
 | Feature                  | Default | Part of                              |
 | ------------------------ | ------- | ------------------------------------ |
 | `db-sqlite`              | Yes     | `lean`                               |
@@ -72,17 +77,19 @@ All database backends (SQLite + PostgreSQL).
 
 ### `oidc`
 
-OpenID Connect authentication support. Disabling removes the `openidconnect` crate and all OIDC
-routes/stores, significantly reducing compile-time dependencies. Propagates to
-`uptrakit-web-api/oidc`.
+OpenID Connect authentication support. Disabling removes the `openidconnect`
+crate and all OIDC routes/stores, significantly reducing compile-time
+dependencies. Propagates to `uptrakit-web-api/oidc` and
+`uptrakit-scheduler-runtime?/oidc`.
 
 ### `embedded-scheduler`
 
-Embeds the scheduler engine in the controller process via `EmbeddedServiceHost::add()`. Uses
-`CoexistencePolicy::YieldAlways` to defer external tasks when an external scheduler connects;
-internal tasks (CRL renewal, CA rotation, service cert check) always run. The yield check queries
-`EmbeddedServiceNotifier::is_capability_yielded(Scheduler)`. Adds the `uptrakit-scheduler-engine`
-dependency.
+Embeds the scheduler engine in the controller process via
+`EmbeddedServiceHost::add()`. Uses `CoexistencePolicy::YieldAlways` to defer
+external tasks when an external scheduler connects. Internal tasks (CRL renewal,
+CA rotation, service cert check) always run. The yield check queries
+`EmbeddedServiceNotifier::is_capability_yielded(Scheduler)`. Adds the
+`uptrakit-scheduler-runtime` and `uptrakit-service-platform` dependencies.
 
 ### `embedded-agent`
 
@@ -120,30 +127,38 @@ Swagger UI at `/swagger-ui`.
 
 ### `embedded-frontend`
 
-Embeds the SvelteKit frontend build into the binary via `rust-embed`. Requires `frontend/build/`
-to exist at compile time. Removes the `--static-dir` CLI argument. See
-[Embedded Frontend](embedded-frontend.md).
+Embeds the SvelteKit frontend build into the binary via `rust-embed`. A release
+build requires `frontend/build/` at compile time. See [Embedded
+Frontend](embedded-frontend.md).
 
 ### `notifications-all`
 
-Enables all optional notification plugins (Telegram, email). Expands to `notifications-telegram`,
-`notifications-email`, and `uptrakit-web-api/notifications-all`.
+Enables all optional notification plugins. It expands to these features:
+
+- `notifications-telegram`
+- `notifications-email`
+- `uptrakit-web-api/notifications-all`
+- `uptrakit-plugin-infrastructure-registry/notifications-webhook`
 
 ### `notifications-telegram`
 
-Telegram notification plugin (enabled transitively via `notifications-all`). Propagates to
-`uptrakit-web-api/notifications-telegram`.
+Telegram notification plugin (enabled transitively via `notifications-all`).
+Propagates to `uptrakit-web-api/notifications-telegram` and
+`uptrakit-plugin-infrastructure-registry/notifications-telegram`.
 
 ### `notifications-email`
 
-Email notification plugin via SMTP (enabled transitively via `notifications-all`). Propagates to
-`uptrakit-web-api/notifications-email`.
+Email notification plugin via SMTP (enabled transitively via
+`notifications-all`). Propagates to `uptrakit-web-api/notifications-email` and
+`uptrakit-plugin-infrastructure-registry/notifications-email`.
 
 ### `interactive` (controller)
 
 Interactive (PTY-based) update sessions with stdin forwarding. Propagates to
-`uptrakit-web-api/interactive`. Adds the interactive WebSocket endpoint and
-`InteractiveSessionRegistry`. See [Interactive Updates](interactive-updates.md).
+`uptrakit-web-api/interactive`, `uptrakit-agent-runtime?/interactive` and
+`uptrakit-agent-ssh-runtime?/interactive`. Adds the interactive WebSocket
+endpoint and `InteractiveSessionRegistry`. See [Interactive
+Updates](interactive-updates.md).
 
 ### `zeroconf`
 
@@ -160,10 +175,11 @@ Uses tenant-scoped plugin type settings on `enhancement.dashboard-icons`; `enabl
 
 ### `reset-data` (controller)
 
-Destructive data reset endpoint (`POST /api/v1/settings/reset-data`). Propagates to
-`uptrakit-web-api/reset-data`. Requires the `system.settings:manage` action (`CanManageSystemSettings`)
-and `confirm: "RESET"`
-in the request body. Broadcasts `ResetData` to connected services after clearing tenant data.
+Destructive data reset endpoint (`POST /api/v1/settings/reset-data`). Propagates
+to `uptrakit-web-api/reset-data` and `uptrakit-agent-ssh-runtime?/reset-data`.
+Requires the `system.settings:manage` action (`CanManageSystemSettings`) and
+`confirm: "RESET"` in the request body. Broadcasts `ResetData` to connected
+services after clearing tenant data.
 
 ## Web-API Feature Flags
 
@@ -179,13 +195,16 @@ in the request body. Broadcasts `ResetData` to connected services after clearing
 
 ### `oidc` (web-api)
 
-OpenID Connect authentication. Propagates to `uptrakit-web-api-auth/oidc`. Gates the
-`openidconnect` dependency and all OIDC-specific modules (`oidc_auth`, `oidc_providers`,
-`oidc_state`), routes, OpenAPI schemas, rate limit entries, and `AppState` stores. Non-OIDC types
-(`AuthMethod::Oidc`, `require_token_for_oidc`, OIDC DB entities) remain unconditional. Bulk pending-flow
-purge (`uptrakit-web-api-queries::queries::oidc_providers::purge_all_pending_flows_in_tx`) is also
-unconditional: the ungated MCP-OAuth settings route (`routes/settings_oauth.rs`) calls it on a
-canonical-host change, regardless of whether `oidc` is enabled.
+OpenID Connect authentication. Propagates to `uptrakit-web-api-auth/oidc` and
+`uptrakit-web-api-queries/oidc`. Gates the `openidconnect` dependency and all
+OIDC-specific modules (`oidc_auth`, `oidc_providers`, `oidc_state`), routes,
+OpenAPI schemas, rate limit entries, and `AppState` stores. Non-OIDC types
+(`AuthMethod::Oidc`, `require_token_for_oidc`, OIDC DB entities) remain
+unconditional. Bulk pending-flow purge
+(`uptrakit-web-api-queries::queries::oidc_providers::purge_all_pending_flows_in_tx`)
+is also unconditional: the ungated MCP-OAuth settings route
+(`routes/settings_oauth.rs`) calls it on a canonical-host change, regardless of
+whether `oidc` is enabled.
 
 ### `swagger-ui` (web-api)
 
@@ -201,13 +220,14 @@ PostgreSQL backend. Propagates to `uptrakit-web-api-queries/db-postgres`.
 
 ### `db-all` (web-api)
 
-All database backends (SQLite + PostgreSQL). Propagates to `uptrakit-web-api-queries/db-all`.
+All database backends (SQLite + PostgreSQL). Expands to `db-sqlite` and
+`db-postgres`.
 
 ### `interactive` (web-api)
 
-Interactive update WebSocket endpoint (`/api/v1/update-history/{id}/interactive`),
-`InteractiveSessionRegistry`. Propagates to `uptrakit-command/interactive` via
-`uptrakit-agent-core`.
+Interactive update WebSocket endpoint
+(`/api/v1/update-history/{id}/interactive`), `InteractiveSessionRegistry`. No
+additional dependencies.
 
 ### `reset-data` (web-api)
 

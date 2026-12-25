@@ -94,9 +94,10 @@ The `POST /api/v1/settings/reset-data` endpoint irreversibly deletes all tenant-
 channels/rules/logs, discovery allowlists, and more). Multiple safeguards prevent accidental
 invocation:
 
-- **Compile-time feature gate**: the endpoint is only available when the `reset-data` Cargo
-  feature is enabled on `uptrakit-web-api` (propagated from `uptrakit-controller`). It is
-  enabled by default but can be excluded from production builds.
+- **Compile-time feature gate**: the endpoint is only available when the
+  `reset-data` Cargo feature is enabled on `uptrakit-web-api`. The `lean`
+  feature of `uptrakit-controller` turns it on, and the default build includes
+  `lean`. A build without `lean` leaves it out.
 - **Authorization check**: requires the `CanManageSystemSettings` extractor (`system.settings:manage`
   action), the most privileged settings-level action in the authorization model.
 - **Explicit confirmation**: the request body must contain `confirm: "RESET"` (case-sensitive).

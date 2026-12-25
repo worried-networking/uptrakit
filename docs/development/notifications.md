@@ -42,9 +42,9 @@ This separation means adding a new notification plugin never requires changes to
 | `notifications-telegram` | `plugin-infrastructure-registry`   | no      | Telegram plugin with inline keyboard                                                       |
 | `notifications-email`    | `plugin-infrastructure-registry`   | no      | Email plugin (SMTP via mail-send, async TLS)                                               |
 | `notifications-telegram` | `web-api`                          | no      | Propagated feature flag enabling Telegram                                                  |
-| `notifications-telegram` | `controller-runtime`, `controller` | **yes** | Propagated feature flag enabling Telegram (on through `notifications-all`)                 |
+| `notifications-telegram` | `controller-runtime`, `controller` | **yes** | Propagated feature flag enabling Telegram (default build: on through `lean`)               |
 | `notifications-email`    | `web-api`                          | no      | Propagated feature flag enabling email                                                     |
-| `notifications-email`    | `controller-runtime`, `controller` | **yes** | Propagated feature flag enabling email (on through `notifications-all`)                    |
+| `notifications-email`    | `controller-runtime`, `controller` | **yes** | Propagated feature flag enabling email (default build: on through `lean`)                  |
 | `notifications-all`      | `web-api`                          | no      | Enables all optional notification plugins                                                  |
 | `notifications-all`      | `controller-runtime`               | **yes** | Enables all optional notification plugins (the `lean` feature of `controller` turns it on) |
 

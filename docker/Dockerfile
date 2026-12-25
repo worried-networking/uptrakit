@@ -6,6 +6,9 @@
 #   PACKAGE  — Cargo package name  (e.g. uptrakit-controller)
 #   BINARY   — Output binary name  (e.g. uptrakit-controller)
 #   FEATURES — Cargo feature flags (e.g. lean,db-all,nats)
+#              A non-empty list replaces the default features. For
+#              uptrakit-controller, include `lean`. Without it the image has
+#              no frontend, OIDC, notifications or MCP.
 #
 # Usage:
 #   docker build -f docker/Dockerfile \
