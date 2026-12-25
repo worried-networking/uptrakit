@@ -50,7 +50,7 @@ updates:
       # Hold: reqwest 0.13.5 requires the tower-http 0.6 line. Ends when a reqwest release accepts 0.7.
       - dependency-name: "tower-http"
         update-types: ["version-update:semver-major"]
-      # Hold: russh-cryptovec 0.62 (from russh 0.65) requires the nix 0.31 line. Ends when the used
+      # Hold: russh-cryptovec 0.66 (from russh 0.67) requires the nix 0.31 line. Ends when the used
       # russh release accepts 0.32.
       - dependency-name: "nix"
         update-types: ["version-update:semver-major"]

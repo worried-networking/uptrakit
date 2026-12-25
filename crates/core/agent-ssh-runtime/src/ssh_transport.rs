@@ -110,11 +110,10 @@ fn redact_for_log(command: &str) -> std::borrow::Cow<'_, str> {
 /// Note: [`inactivity_timeout`](client::Config::inactivity_timeout) is left as
 /// `None` to allow graceful detection via keepalive instead of a hard timeout.
 fn build_ssh_client_config() -> client::Config {
-    client::Config {
-        keepalive_interval: Some(SSH_KEEPALIVE_INTERVAL),
-        keepalive_max: SSH_KEEPALIVE_MAX,
-        ..Default::default()
-    }
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(SSH_KEEPALIVE_INTERVAL);
+    config.keepalive_max = SSH_KEEPALIVE_MAX;
+    config
 }
 
 /// SSH connection configuration.
@@ -1175,6 +1174,13 @@ impl InteractiveSessionState {
     /// Size threshold for immediate flush: prevent unbounded buffer growth
     /// when output is continuous without any event-loop lull.
     const PTY_FLUSH_SIZE_THRESHOLD: usize = 64 * 1024;
+    /// Largest piece of remote output handled at once.
+    ///
+    /// russh joins data that waits in the channel queue, so one message can be
+    /// as large as the receive window (2 MiB). The controller closes a
+    /// connection that sends a WebSocket message over 1 MiB, so output must be
+    /// split before it reaches the pending buffers.
+    const MAX_DATA_PIECE: usize = 32 * 1024;
 
     fn new() -> Self {
         Self {
@@ -1197,10 +1203,8 @@ impl InteractiveSessionState {
 
     /// Handle incoming channel data (stdout or stderr).
     ///
-    /// Resets the attention timer, accumulates data (with truncation),
-    /// and appends to the coalesced pending buffer. If the pending buffer
-    /// exceeds [`Self::PTY_FLUSH_SIZE_THRESHOLD`], flushes it immediately
-    /// via a non-blocking send to prevent unbounded memory growth.
+    /// Resets the attention timer and processes the data in pieces of at most
+    /// [`Self::MAX_DATA_PIECE`] bytes.
     fn handle_channel_data(
         &mut self,
         data: &[u8],
@@ -1210,15 +1214,34 @@ impl InteractiveSessionState {
         self.last_output_time = tokio::time::Instant::now();
         self.attention_sent = false;
 
-        let text = String::from_utf8_lossy(data).to_string();
+        let text = String::from_utf8_lossy(data);
+        let mut rest: &str = &text;
+        while !rest.is_empty() {
+            let (piece, tail) = rest.split_at(rest.floor_char_boundary(Self::MAX_DATA_PIECE));
+            self.handle_text_piece(piece, stream, output_tx);
+            rest = tail;
+        }
+    }
 
+    /// Accumulate one piece of output (with truncation) and append it to the
+    /// coalesced pending buffer.
+    ///
+    /// If the pending buffer reaches [`Self::PTY_FLUSH_SIZE_THRESHOLD`],
+    /// flushes it immediately via a non-blocking send to prevent unbounded
+    /// memory growth.
+    fn handle_text_piece(
+        &mut self,
+        text: &str,
+        stream: OutputStreamType,
+        output_tx: &mpsc::Sender<uptrakit_command::UpdateOutputLine>,
+    ) {
         // Accumulate for total output (with truncation guard).
         if !self.truncated {
             if self.accumulated_output.len() + text.len() > Self::MAX_OUTPUT {
                 self.accumulated_output.push_str(Self::TRUNCATION_MARKER);
                 self.truncated = true;
             } else {
-                self.accumulated_output.push_str(&text);
+                self.accumulated_output.push_str(text);
             }
         }
 
@@ -1233,7 +1256,7 @@ impl InteractiveSessionState {
                 &mut self.pending_stdout
             }
         };
-        pending.push_str(&text);
+        pending.push_str(text);
 
         if pending.len() >= Self::PTY_FLUSH_SIZE_THRESHOLD
             && output_tx
@@ -2460,6 +2483,55 @@ mod interactive_timeout_tests {
         (Duration::ZERO, Some(msg))
     }
 
+    /// russh can deliver a whole receive window (2 MiB) as one message. The
+    /// controller drops a connection that sends more than 1 MiB at once, so
+    /// the output must leave in small pieces, complete and in order.
+    #[test]
+    fn a_full_window_of_output_is_forwarded_in_small_pieces() {
+        let (tx, mut rx) = mpsc::channel(100);
+        let mut state = InteractiveSessionState::new();
+        // Three-byte characters never line up with a power-of-two piece size.
+        let output = "€".repeat(2 * 1024 * 1024 / 3);
+
+        state.handle_channel_data(output.as_bytes(), OutputStreamType::Stdout, &tx);
+        state.flush_pending_output(&tx, "final ");
+
+        let mut forwarded = String::new();
+        while let Ok(line) = rx.try_recv() {
+            assert!(
+                line.text.len()
+                    < InteractiveSessionState::PTY_FLUSH_SIZE_THRESHOLD
+                        + InteractiveSessionState::MAX_DATA_PIECE,
+                "piece of {} bytes is too large",
+                line.text.len()
+            );
+            forwarded.push_str(&line.text);
+        }
+        assert!(
+            forwarded == output,
+            "output must arrive complete and in order"
+        );
+        assert!(state.accumulated_output == output);
+    }
+
+    /// Crossing the output limit must drop only the piece that crosses it, not
+    /// the whole message.
+    #[test]
+    fn output_is_cut_close_to_the_limit() {
+        let (tx, _rx) = mpsc::channel(1);
+        let mut state = InteractiveSessionState::new();
+        state.accumulated_output = "a".repeat(InteractiveSessionState::MAX_OUTPUT - 1024 * 1024);
+
+        state.handle_channel_data(&vec![b'b'; 2 * 1024 * 1024], OutputStreamType::Stdout, &tx);
+
+        assert!(state.truncated);
+        let kept = state
+            .accumulated_output
+            .strip_suffix(InteractiveSessionState::TRUNCATION_MARKER)
+            .map(str::len);
+        assert_eq!(kept, Some(InteractiveSessionState::MAX_OUTPUT));
+    }
+
     /// Run the ladder with the production grace and assert it reports
     /// `TimedOut`.
     async fn run_ladder(
@@ -2788,11 +2860,10 @@ mod interactive_timeout_tests {
         let addr = listener.local_addr()?;
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let host_key = keys::decode_secret_key(crate::ssh_key::FIXTURE_ED25519_PEM, None)?;
-        let server_config = Arc::new(russh::server::Config {
-            keys: vec![host_key],
-            auth_rejection_time: Duration::ZERO,
-            ..Default::default()
-        });
+        let mut server_config = russh::server::Config::default();
+        server_config.keys = vec![host_key];
+        server_config.auth_rejection_time = Duration::ZERO;
+        let server_config = Arc::new(server_config);
         tokio::spawn(async move {
             // A server-side failure surfaces as a failed client handshake or
             // missing events; the session otherwise ends when the client

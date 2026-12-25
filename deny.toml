@@ -372,13 +372,13 @@ skip = [
 
 
 # crypto stack duplicates: older 0.10.x/0.1.x series pulled by the openidconnect crypto crates;
-    # newer 0.11.x/0.2.x series pulled by russh 0.65 crypto stack. Will resolve when upstream converges.
+    # newer 0.11.x/0.2.x series pulled by russh 0.67 crypto stack. Will resolve when upstream converges.
     { crate = "block-buffer@0.10.4", reason = "pulled by digest 0.10 (openidconnect crypto); newer 0.12 used by digest 0.11" },
     { crate = "crypto-common@0.1.7", reason = "pulled by digest 0.10; newer 0.2 used by digest 0.11" },
     { crate = "digest@0.10.7", reason = "pulled by hmac 0.12, sha2 0.10, rsa 0.9 and signature 2 (openidconnect chain) and by sha1 0.10 (axum, tungstenite); newer 0.11 used by sha2, hmac, blake2 (argon2 0.6), russh" },
     { crate = "const-oid@0.9.6", reason = "pulled by der/digest 0.10/rsa 0.9 (openidconnect chain), x509-cert/x509-ocsp and the workspace const-oid 0.9 pin; newer 0.10 used by der 0.8, digest 0.11" },
-    { crate = "sha1@0.10.7", reason = "pulled by axum, headers and tungstenite (WebSocket handshake); newer 0.11 used by russh 0.65, ssh-key, totp-rs" },
-    { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect); newer 3.x used by jsonwebtoken 12, russh 0.65 crypto" },
+    { crate = "sha1@0.10.7", reason = "pulled by axum, headers and tungstenite (WebSocket handshake); newer 0.11 used by russh 0.67, ssh-key, totp-rs" },
+    { crate = "signature@2.2.0", reason = "pulled by rsa 0.9 (openidconnect); newer 3.x used by jsonwebtoken 12, russh 0.67 crypto" },
 
     # getrandom: 0.3 via rand_core 0.9 (rand 0.9) and tempfile, 0.4 via rand 0.10, jobserver/cc, uuid and the crypto crates
     { crate = "getrandom@0.3.4", reason = "pulled by rand_core 0.9 (rand 0.9 via tungstenite 0.29) and tempfile 3.27 (dev-dep); newer 0.4 used by rand 0.10, jobserver (cc build dep), uuid, openidconnect and the RustCrypto crates" },
@@ -390,17 +390,17 @@ skip = [
     { crate = "rand_core@0.9.5", reason = "pulled by rand 0.9 (tungstenite); the workspace rand 0.10 pin uses rand_core 0.10" },
 
     # RustCrypto stack duplicates: older stable versions pulled by the openidconnect rsa 0.9 chain, x509-cert/x509-ocsp and axum/tungstenite;
-    # newer stable/RC versions pulled by russh 0.65 crypto stack. Will resolve when upstream crates converge.
+    # newer stable/RC versions pulled by russh 0.67 crypto stack. Will resolve when upstream crates converge.
     { crate = "cpufeatures@0.2.17", reason = "pulled by sha1/sha2 0.10 (axum/tungstenite, openidconnect crypto); newer 0.3 used by sha1/sha2 0.11, aes 0.9, argon2 0.6" },
-    { crate = "der@0.7.10", reason = "pulled by spki/pkcs8 0.7/0.10 (openidconnect rsa chain) and x509-cert/x509-ocsp; newer 0.8 used by russh 0.65 crypto" },
+    { crate = "der@0.7.10", reason = "pulled by spki/pkcs8 0.7/0.10 (openidconnect rsa chain) and x509-cert/x509-ocsp; newer 0.8 used by russh 0.67 crypto" },
     { crate = "hmac@0.12.1", reason = "pulled by openidconnect; newer 0.13 is the workspace pin (hmac = \"0.13\") and is also used by totp-rs 6, sqlx-postgres, russh" },
-    { crate = "pem-rfc7468@0.7.0", reason = "pulled by der 0.7 (openidconnect rsa chain, x509-cert/x509-ocsp); newer 1.0 used by der 0.8, russh 0.65 crypto" },
-    { crate = "pkcs1@0.7.5", reason = "pulled by rsa 0.9 (openidconnect); newer 0.8 used by rsa 0.10 (russh 0.65)" },
-    { crate = "pkcs8@0.10.2", reason = "pulled by rsa 0.9 / pkcs1 0.7 (openidconnect); newer 0.11 used by russh 0.65 crypto" },
-    { crate = "rsa@0.9.10", reason = "pulled by openidconnect; newer 0.10 used by russh 0.65" },
+    { crate = "pem-rfc7468@0.7.0", reason = "pulled by der 0.7 (openidconnect rsa chain, x509-cert/x509-ocsp); newer 1.0 used by der 0.8, russh 0.67 crypto" },
+    { crate = "pkcs1@0.7.5", reason = "pulled by rsa 0.9 (openidconnect); newer 0.8 used by rsa 0.10 (russh 0.67)" },
+    { crate = "pkcs8@0.10.2", reason = "pulled by rsa 0.9 / pkcs1 0.7 (openidconnect); newer 0.11 used by russh 0.67 crypto" },
+    { crate = "rsa@0.9.10", reason = "pulled by openidconnect; newer 0.10 used by russh 0.67" },
 { crate = "rustls-webpki@0.102.8", reason = "pulled by rumqttc 0.25.1 TLS stack; newer 0.103.x used by rustls 0.23" },
     { crate = "sha2@0.10.9", reason = "pulled by the digest 0.10 chain (openidconnect); newer 0.11 is the workspace pin (sha2 = \"0.11\") and is also used by russh" },
-    { crate = "spki@0.7.3", reason = "pulled by pkcs8 0.10 / rsa 0.9 (openidconnect) and x509-cert/x509-ocsp; newer 0.8 used by russh 0.65 crypto" },
+    { crate = "spki@0.7.3", reason = "pulled by pkcs8 0.10 / rsa 0.9 (openidconnect) and x509-cert/x509-ocsp; newer 0.8 used by russh 0.67 crypto" },
 
     # syn: 2.x still used by most proc-macros (sea-orm/sqlx macros, tracing-attributes and others); 3.x by serde_derive, thiserror 2, tokio-macros, clap_derive
     { crate = "syn@3.0.10", reason = "pulled by serde_derive, thiserror-impl 2, tokio-macros, clap_derive, utoipa-gen and others; syn 2.x still used by most proc-macros (sea-orm/sqlx macros, tracing-attributes and others); build-time only" },
