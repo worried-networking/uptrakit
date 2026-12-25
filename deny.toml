@@ -334,8 +334,8 @@ skip = [
     { crate = "windows_x86_64_msvc@0.52.6", reason = "pulled by windows-targets@0.52.6 (windows-sys 0.52 via ring)" },
     { crate = "windows_x86_64_msvc@0.53.1", reason = "pulled by windows-targets@0.53.5 (windows-sys 0.60 via file-id)" },
 
-    # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.22 and sqlx-sqlite 0.9
-    { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.22 and sqlx-sqlite 0.9" },
+    # flume: 0.11.x via rumqttc 0.25.1; 0.12.x via mdns-sd 0.23 and sqlx-sqlite 0.9
+    { crate = "flume@0.11.1", reason = "pulled by rumqttc 0.25.1; newer 0.12 used by mdns-sd 0.23 and sqlx-sqlite 0.9" },
 
     # base64: 0.22.1 via axum/headers/async-nats/sqlx/openidconnect, 0.23.1 via reqwest 0.13/jsonwebtoken 12/rmcp and the workspace
     { crate = "base64@0.22.1", reason = "pulled by axum, headers, async-nats, sqlx, tonic, oauth2/openidconnect, bollard; newer 0.23.x used by reqwest 0.13, hyper-util, jsonwebtoken 12, rmcp and the workspace" },

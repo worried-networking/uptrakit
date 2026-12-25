@@ -218,7 +218,7 @@ tame-index = "0.28"
 serde_urlencoded = "0.7"
 husky-rs = { version = "0.4", default-features = false }
 socket2 = "0.6"
-mdns-sd = { version = "0.22", default-features = false }
+mdns-sd = { version = "0.23", default-features = false }
 # walkdir stays at 2 (latest: 3). notify 9.0.1, notify-debouncer-full 0.8.0 and rust-embed 8.14.0
 # (all latest) require walkdir ^2, as does the pinned jni 0.22.4. A bump puts two walkdir versions
 # in the graph.
