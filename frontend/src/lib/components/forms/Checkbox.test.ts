@@ -5,6 +5,7 @@ import Checkbox from './Checkbox.svelte';
 type CheckboxProps = {
 	id: string;
 	checked: boolean;
+	indeterminate?: boolean;
 	name?: string;
 	disabled?: boolean;
 	onchange?: (e: Event) => void;
@@ -92,6 +93,18 @@ describe('Checkbox primitive', () => {
 		expect((input as HTMLInputElement).checked).toBe(false);
 		await fireEvent.click(input);
 		expect((input as HTMLInputElement).checked).toBe(true);
+	});
+
+	it('updates the DOM indeterminate state when the prop changes after mount', async () => {
+		const { container, rerender } = render(Checkbox, baseCheckbox({ indeterminate: true }));
+		const input = container.querySelector('input') as HTMLInputElement;
+		expect(input.indeterminate).toBe(true);
+
+		await rerender({ indeterminate: false });
+		expect(input.indeterminate).toBe(false);
+
+		await rerender({ indeterminate: true });
+		expect(input.indeterminate).toBe(true);
 	});
 
 	it('concatenates consumer class after internal classes', () => {

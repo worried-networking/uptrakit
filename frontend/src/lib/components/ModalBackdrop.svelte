@@ -55,7 +55,7 @@
 	role="presentation"
 	data-ui="modal-backdrop"
 	bind:this={backdrop}
-	use:portal
+	{@attach portal}
 	onkeydown={handleKeydown}
 >
 	<div

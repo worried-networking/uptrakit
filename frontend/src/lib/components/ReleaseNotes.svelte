@@ -62,7 +62,7 @@
 	const rendered = $derived(DOMPurify.sanitize(md.render(content), ALLOW_LIST) as string);
 </script>
 
-<div class="release-notes" class:compact>
+<div class={['release-notes', { compact }]}>
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 	{@html rendered}
 </div>

@@ -526,8 +526,8 @@ Single menu item inside a `ContextMenuShell`. Carries `role="menuitem"` and hand
 `ContextMenuShell` (re-exported from `ContextMenu.svelte`) is anchored to the trigger element's bounding rect supplied by the caller. It manages
 keyboard navigation, viewport overflow placement, and click-outside dismiss.
 
-The shell DOM is portaled to `document.body` via the shared `use:portal` action so its `position: fixed` resolves against the viewport regardless of
-any ancestor containing block (e.g. `contain: layout` on the app shell `<main>`).
+The shell DOM is portaled to `document.body` via the shared `{@attach portal}` attachment so its `position: fixed` resolves against the
+viewport regardless of any ancestor containing block (e.g. `contain: layout` on the app shell `<main>`).
 
 **Constraint:** do not open `ContextMenuShell` from inside a `Modal`/`ModalShell`. Per the pinned z-index scale (`tokens.md`), the menu shell sits at
 `z-index: 100` while the modal backdrop sits at `900` and the modal shell at `910`; once both are body-portaled siblings, the menu would render behind
@@ -1013,9 +1013,9 @@ Rules:
 - Close on `Escape` or backdrop click via `ModalBackdrop`.
 - Footer is always right-aligned with `gap-2`.
 - `aria-modal="true"`, `role="dialog"`, `aria-labelledby` wired when `title` is provided.
-- `ModalBackdrop` is portaled to `document.body` via the shared `use:portal` action so the backdrop covers the full viewport regardless of any
-  ancestor containing block (e.g. `contain: layout` on the app shell `<main>`). Stacked modals (e.g. a `ConfirmDialog` opened from inside a
-  `ModalShell`) become body-children siblings; DOM order resolves stacking when the backdrop z-index ties.
+- `ModalBackdrop` is portaled to `document.body` via the shared `{@attach portal}` attachment so the backdrop covers the full viewport
+  regardless of any ancestor containing block (e.g. `contain: layout` on the app shell `<main>`). Stacked modals (e.g. a `ConfirmDialog`
+  opened from inside a `ModalShell`) become body-children siblings; DOM order resolves stacking when the backdrop z-index ties.
 
 ---
 

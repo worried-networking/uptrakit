@@ -102,24 +102,24 @@
 
 	<div
 		bind:this={tooltipEl}
-		use:portal
+		{@attach portal}
 		id={tooltipId}
 		role="tooltip"
 		data-ui="tooltip"
-		class="fixed z-[100] max-w-[220px] rounded-panel border border-[var(--border-default)] bg-[var(--bg-raised)] px-3 py-2 text-xs whitespace-pre-line text-[var(--text-primary)] transition-[opacity] duration-fast"
-		class:invisible={!visible}
-		class:opacity-0={!visible}
+		class={[
+			'fixed z-[100] max-w-[220px] rounded-panel border border-[var(--border-default)] bg-[var(--bg-raised)] px-3 py-2 text-xs whitespace-pre-line text-[var(--text-primary)] transition-[opacity] duration-fast',
+			visible ? '' : 'invisible opacity-0'
+		]}
 		style="top: {tooltipTop}px; left: {tooltipLeft}px;"
 		onmouseenter={show}
 		onmouseleave={scheduleHide}
 	>
 		{content}
 		<div
-			class="absolute h-1.5 w-1.5 rotate-45 border-[var(--border-default)] bg-[var(--bg-raised)]"
-			class:border-b={placement === 'top'}
-			class:border-r={placement === 'top'}
-			class:border-t={placement === 'bottom'}
-			class:border-l={placement === 'bottom'}
+			class={[
+				'absolute h-1.5 w-1.5 rotate-45 border-[var(--border-default)] bg-[var(--bg-raised)]',
+				placement === 'top' ? 'border-b border-r' : 'border-t border-l'
+			]}
 			style="left: {arrowLeft - 3}px; {placement === 'top' ? 'bottom: -3px' : 'top: -3px'}"
 		></div>
 	</div>

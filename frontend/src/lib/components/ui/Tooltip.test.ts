@@ -7,7 +7,7 @@ describe('Tooltip', () => {
 	it('renders nothing when content is empty string', () => {
 		const { container } = render(Tooltip, { content: '' });
 		expect(container.querySelector('button')).toBeNull();
-		// use:portal appends to document.body — verify no bubble portaled either
+		// {@attach portal} appends to document.body — verify no bubble portaled either
 		expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
 	});
 

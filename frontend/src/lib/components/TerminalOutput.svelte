@@ -219,7 +219,7 @@
 		class="terminal-backdrop"
 		data-ui="terminal-backdrop"
 		role="presentation"
-		use:portal
+		{@attach portal}
 		onclick={(event) => {
 			if (event.target === event.currentTarget) requestClose();
 		}}

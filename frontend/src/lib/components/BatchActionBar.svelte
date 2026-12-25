@@ -29,7 +29,7 @@
 		data-ui="batch-action-bar"
 		role="toolbar"
 		aria-label="Batch actions"
-		use:portal
+		{@attach portal}
 	>
 		{#if selectAllPages}
 			<div class="mb-2 text-center text-sm text-[var(--text-muted)]">

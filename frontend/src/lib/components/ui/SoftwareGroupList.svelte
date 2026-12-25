@@ -214,9 +214,10 @@
 						<div class="flex items-center gap-2">
 							{#if canManage}
 								<button
-									class="cursor-pointer text-section-title leading-none transition-[background,border-color,color] duration-fast hover:text-[var(--accent-bright)] focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(var(--accent-rgb),0.25)]"
-									class:text-[var(--color-warning)]={item.featured}
-									class:star-unfeatured={!item.featured}
+									class={[
+										'cursor-pointer text-section-title leading-none transition-[background,border-color,color] duration-fast hover:text-[var(--accent-bright)] focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(var(--accent-rgb),0.25)]',
+										item.featured ? 'text-[var(--color-warning)]' : 'star-unfeatured'
+									]}
 									title={item.featured ? 'Unfeature' : 'Feature'}
 									onclick={(e) => {
 										e.stopPropagation();

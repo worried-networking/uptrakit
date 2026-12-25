@@ -297,7 +297,7 @@
 				</SectionCard>
 			{/if}
 
-			<div aria-busy={loading} class="space-y-4" class:opacity-50={loading}>
+			<div aria-busy={loading} class={['space-y-4', { 'opacity-50': loading }]}>
 				<AccessSettings onSuccess={showSuccess} onError={showError} />
 				<OidcProvidersSettings
 					providers={oidcProviders}

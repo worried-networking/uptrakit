@@ -131,9 +131,11 @@
 
 <div
 	bind:this={menuEl}
-	use:portal
-	class="fixed z-[100] w-44 overflow-hidden rounded-panel border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-xl"
-	class:invisible={!visible}
+	{@attach portal}
+	class={[
+		'fixed z-[100] w-44 overflow-hidden rounded-panel border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-xl',
+		visible ? '' : 'invisible'
+	]}
 	data-ui="context-menu-shell"
 	style="top: {adjustedTop}px; left: {adjustedLeft}px;"
 	role="menu"

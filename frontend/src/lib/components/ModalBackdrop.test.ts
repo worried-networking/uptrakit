@@ -31,6 +31,12 @@ describe('ModalBackdrop', () => {
 		expect(backdrop.className).toContain('z-[900]');
 	});
 
+	it('moves focus to the first focusable child on open', () => {
+		// Focus set before the portal moves the backdrop to <body> would be lost.
+		render(ModalBackdrop, { onclose: vi.fn(), children: makeContent() });
+		expect(screen.getByRole('button', { name: 'Action' })).toHaveFocus();
+	});
+
 	it('calls onclose when the Escape key is pressed', () => {
 		const onclose = vi.fn();
 		render(ModalBackdrop, { onclose, children: makeContent() });

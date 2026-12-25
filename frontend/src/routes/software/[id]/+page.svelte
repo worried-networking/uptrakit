@@ -920,9 +920,10 @@
 						<div class="mt-2 flex flex-wrap items-center gap-2">
 							{#if canManage}
 								<button
-									class="cursor-pointer text-[1.25rem] leading-none transition-[background,border-color,color] duration-fast"
-									class:text-[var(--color-warning)]={item.featured}
-									class:text-[var(--text-muted)]={!item.featured}
+									class={[
+										'cursor-pointer text-[1.25rem] leading-none transition-[background,border-color,color] duration-fast',
+										item.featured ? 'text-[var(--color-warning)]' : 'text-[var(--text-muted)]'
+									]}
 									title={item.featured ? 'Unfeature' : 'Feature'}
 									onclick={toggleFeatured}
 									aria-label="{item.featured ? 'Unfeature' : 'Feature'} {item.name}"
@@ -1034,8 +1035,10 @@
 						{#snippet row(rowValue, _index)}
 							{const host = $derived(rowValue as unknown as SoftwareItemHostSummary)}
 							<tr
-								class="border-b border-[var(--border-subtle)] last:border-b-0"
-								class:bg-[var(--bg-subtle)]={_index % 2 === 0}
+								class={[
+									'border-b border-[var(--border-subtle)] last:border-b-0',
+									{ 'bg-[var(--bg-subtle)]': _index % 2 === 0 }
+								]}
 							>
 								<td class="table-cell-pad text-[var(--text-primary)]">
 									<a href="/hosts/{host.host_id}" class="hover:underline font-medium">

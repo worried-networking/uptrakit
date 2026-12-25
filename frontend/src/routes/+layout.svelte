@@ -628,10 +628,12 @@
 				<aside
 					bind:this={tabletSidebarEl}
 					id="app-shell-sidebar-tablet"
-					class={`fixed bottom-0 left-0 top-10 w-sidebar border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-3 transition-[transform,opacity] duration-200 ease-out ${
-						sidebarOverlayOpen ? 'translate-x-0 opacity-100' : 'pointer-events-none -translate-x-sidebar opacity-0'
-					}`}
-					class:invisible={!sidebarOverlayOpen}
+					class={[
+						'fixed bottom-0 left-0 top-10 w-sidebar border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-3 transition-[transform,opacity] duration-200 ease-out',
+						sidebarOverlayOpen
+							? 'translate-x-0 opacity-100'
+							: 'invisible pointer-events-none -translate-x-sidebar opacity-0'
+					]}
 					aria-hidden={!sidebarOverlayOpen}
 					tabindex="-1"
 					data-ui="app-shell-sidebar"

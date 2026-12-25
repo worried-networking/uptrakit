@@ -38,6 +38,16 @@ describe('ContextMenu', () => {
 		expect(screen.getByRole('menu').className).toContain('z-[100]');
 	});
 
+	it('moves focus to the first item on open', () => {
+		// Focus set before the portal moves the menu to <body> would be lost.
+		render(ContextMenu, {
+			anchorRect: ANCHOR,
+			onclose: vi.fn(),
+			children: makeItemsSnippet()
+		});
+		expect(screen.getAllByRole('menuitem')[0]).toHaveFocus();
+	});
+
 	it('calls onclose when Escape is pressed', () => {
 		const onclose = vi.fn();
 		render(ContextMenu, {

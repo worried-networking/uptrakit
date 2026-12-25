@@ -19,18 +19,19 @@ console.error = (...args: unknown[]) => {
 // "Not implemented" warnings in every test run.
 HTMLCanvasElement.prototype.getContext = () => null;
 
-// Overlay primitives portal their root nodes to <body> via use:portal so they
+// Overlay primitives portal their root nodes to <body> via {@attach portal} so they
 // escape the app shell's containing block. Testing Library's cleanup() unmounts
-// components and fires the action's destroy cleanup, which removes the portaled
-// node. This guard catches regressions where a test path skips cleanup or a
-// future action implementation forgets to detach.
+// components and runs the attachment's cleanup function, which removes the
+// portaled node. This guard catches regressions where a test path skips cleanup
+// or a future attachment implementation forgets to detach.
 const PORTALED_OVERLAY_SELECTOR = [
 	'[data-ui="modal-backdrop"]',
 	'[data-ui="modal-shell"]',
 	'[data-ui="terminal-backdrop"]',
 	'[data-ui="context-menu-shell"]',
 	'[data-ui="toast-notifications"]',
-	'[data-ui="batch-action-bar"]'
+	'[data-ui="batch-action-bar"]',
+	'[data-ui="tooltip"]'
 ].join(', ');
 
 afterEach(() => {
@@ -40,7 +41,7 @@ afterEach(() => {
 		// Clean up to avoid cascading failures in subsequent tests.
 		leaked.forEach((node) => node.remove());
 		throw new Error(
-			`Portaled overlay nodes leaked from a previous test: ${types}. Ensure cleanup() runs (Testing Library's afterEach) and the use:portal action's destroy is invoked.`
+			`Portaled overlay nodes leaked from a previous test: ${types}. Ensure cleanup() runs (Testing Library's afterEach) and the portal attachment's cleanup function is invoked.`
 		);
 	}
 });

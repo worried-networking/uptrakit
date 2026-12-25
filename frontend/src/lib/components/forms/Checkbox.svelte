@@ -33,13 +33,9 @@
 
 	const computedClass = $derived([BASE, className].filter(Boolean).join(' '));
 
-	function syncIndeterminate(node: HTMLInputElement, value: boolean) {
-		node.indeterminate = value;
-		return {
-			update(v: boolean) {
-				node.indeterminate = v;
-			}
-		};
+	// Runs on mount and again each time `indeterminate` changes.
+	function syncIndeterminate(node: HTMLInputElement) {
+		node.indeterminate = indeterminate;
 	}
 </script>
 
@@ -47,7 +43,7 @@
 	type="checkbox"
 	{id}
 	bind:checked
-	use:syncIndeterminate={indeterminate}
+	{@attach syncIndeterminate}
 	{name}
 	{disabled}
 	{onchange}
