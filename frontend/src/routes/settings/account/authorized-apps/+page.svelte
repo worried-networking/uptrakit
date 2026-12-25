@@ -87,7 +87,7 @@
 				rowKey={(row) => (row as unknown as OAuthConsentResponse).id}
 			>
 				{#snippet row(rowValue, _index)}
-					{@const consent = rowValue as unknown as OAuthConsentResponse}
+					{const consent = $derived(rowValue as unknown as OAuthConsentResponse)}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						<td class="table-cell-pad text-[var(--text-primary)]">{consent.client_name}</td>
 						<td class="table-cell-pad text-[var(--text-primary)]">{consent.scopes.split(' ').join(', ')}</td>

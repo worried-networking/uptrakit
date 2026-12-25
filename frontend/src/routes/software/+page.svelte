@@ -1246,7 +1246,7 @@
 			{/if}
 
 			{#if openMenuId && menuAnchor}
-				{@const item = items.find((i) => i.id === openMenuId)}
+				{const item = $derived(items.find((i) => i.id === openMenuId))}
 				{#if item}
 					<ContextMenuShell anchorRect={menuAnchor} onclose={closeMenu}>
 						<li>
@@ -1403,9 +1403,9 @@
 			</p>
 			<ul class="space-y-2">
 				{#each updateModalDetail.hosts as host (host.host_id)}
-					{@const upToDate = !host.update_available}
-					{@const alreadyActive = !!host.active_update_history_id}
-					{@const isDisabled = upToDate || alreadyActive}
+					{const upToDate = $derived(!host.update_available)}
+					{const alreadyActive = $derived(!!host.active_update_history_id)}
+					{const isDisabled = $derived(upToDate || alreadyActive)}
 					<li class="flex items-start gap-3 {isDisabled ? 'opacity-50' : ''}">
 						<Checkbox
 							id="software-host-select-{host.host_id}"
@@ -1485,7 +1485,7 @@
 				</p>
 			</div>
 		</div>
-		{@const meta = getReleaseMeta(singleHostUpdateModal.host)}
+		{const meta = $derived(getReleaseMeta(singleHostUpdateModal.host))}
 		{#if meta?.release_url && isValidExternalUrl(meta.release_url)}
 			<p class="text-sm">
 				<a

@@ -303,7 +303,7 @@
 						</thead>
 						<tbody>
 							{#each ['detect_version', 'fetch_releases'] as const as role (role)}
-								{@const a = standardAssignments[role]}
+								{const a = $derived(standardAssignments[role])}
 								<tr>
 									<td>
 										<label class="flex items-center gap-2 cursor-pointer">
@@ -366,8 +366,8 @@
 
 				<!-- Pre-Update Hooks -->
 				{#each ['pre_update_hook'] as const as hookRole (hookRole)}
-					{@const entries = hookLists[hookRole]}
-					{@const hookConfigs = hookConfigsForRole(hookRole)}
+					{const entries = $derived(hookLists[hookRole])}
+					{const hookConfigs = $derived(hookConfigsForRole(hookRole))}
 					<div class="space-y-2">
 						<div class="flex items-center justify-between">
 							<span class="text-sm font-medium">{ROLE_LABELS[hookRole]}</span>
@@ -425,7 +425,7 @@
 						</thead>
 						<tbody>
 							{#each ['execute_update'] as const as role (role)}
-								{@const a = standardAssignments[role]}
+								{const a = $derived(standardAssignments[role])}
 								<tr>
 									<td>
 										<label class="flex items-center gap-2 cursor-pointer">
@@ -488,8 +488,8 @@
 
 				<!-- Post-Update Hooks -->
 				{#each ['post_update_hook'] as const as hookRole (hookRole)}
-					{@const entries = hookLists[hookRole]}
-					{@const hookConfigs = hookConfigsForRole(hookRole)}
+					{const entries = $derived(hookLists[hookRole])}
+					{const hookConfigs = $derived(hookConfigsForRole(hookRole))}
 					<div class="space-y-2">
 						<div class="flex items-center justify-between">
 							<span class="text-sm font-medium">{ROLE_LABELS[hookRole]}</span>

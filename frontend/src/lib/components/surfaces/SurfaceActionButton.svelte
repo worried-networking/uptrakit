@@ -40,7 +40,7 @@
 
 {#snippet leadingIcon()}
 	{#if resolved.ok}
-		{@const Component = resolved.component}
+		{const Component = $derived(resolved.component)}
 		<Component size={iconSize} aria-hidden="true" />
 	{/if}
 {/snippet}

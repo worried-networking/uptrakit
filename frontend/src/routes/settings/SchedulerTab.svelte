@@ -126,7 +126,7 @@
 			emptyTitle="No scheduled tasks configured"
 		>
 			{#snippet row(r, _index)}
-				{@const task = r as unknown as ScheduledTaskResponse}
+				{const task = $derived(r as unknown as ScheduledTaskResponse)}
 				<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 					<td class="table-cell-pad">
 						<p class="font-medium">{task.label}</p>

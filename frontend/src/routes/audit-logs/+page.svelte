@@ -369,7 +369,7 @@
 						</tr>
 					{/snippet}
 					{#snippet row(rowValue, _index)}
-						{@const entry = rowValue as unknown as AuditLogEntry}
+						{const entry = $derived(rowValue as unknown as AuditLogEntry)}
 						<tr
 							class="cursor-pointer border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-hover)]"
 							onclick={() => {
@@ -483,8 +483,10 @@
 											</div>
 										</div>
 									{:else if selected.action_type === 'system_config_reload_applied'}
-										{@const sectionList = selected.details_json['sections'] as string[] | undefined}
-										{@const perSubMs = selected.details_json['per_subsystem_ms'] as Record<string, number> | undefined}
+										{const sectionList = $derived(selected.details_json['sections'] as string[] | undefined)}
+										{const perSubMs = $derived(
+											selected.details_json['per_subsystem_ms'] as Record<string, number> | undefined
+										)}
 										<div class="mt-2 flex flex-col gap-1 text-sm">
 											{#if sectionList?.length}
 												<div class="flex gap-2">

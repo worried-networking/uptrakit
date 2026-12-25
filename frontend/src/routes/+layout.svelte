@@ -572,7 +572,7 @@
 					<nav data-ui="app-shell-nav">
 						<ul class="space-y-0.5">
 							{#each navItems as item (item.href)}
-								{@const NavIcon = item.icon}
+								{const NavIcon = $derived(item.icon)}
 								<li
 									class={item.badgeHref
 										? 'group relative flex items-center rounded-card transition-colors hover:bg-[var(--bg-raised)]'
@@ -640,7 +640,7 @@
 					<nav data-ui="app-shell-nav">
 						<ul class="space-y-0.5">
 							{#each navItems as item (item.href)}
-								{@const NavIcon = item.icon}
+								{const NavIcon = $derived(item.icon)}
 								<li
 									class={item.badgeHref
 										? 'group relative flex items-center rounded-card transition-colors hover:bg-[var(--bg-raised)]'
@@ -707,7 +707,7 @@
 			>
 				<div class="mx-auto flex max-w-5xl items-stretch gap-1">
 					{#each mobilePrimaryNavItems as item (item.href)}
-						{@const NavIcon = item.icon}
+						{const NavIcon = $derived(item.icon)}
 						{#if item.badgeHref && item.badge}
 							<div
 								class="flex min-w-0 flex-1 flex-col items-center rounded-card transition-colors hover:bg-[var(--bg-raised)]"
@@ -796,7 +796,7 @@
 					<nav data-ui="app-shell-nav">
 						<ul class="space-y-0.5">
 							{#each mobileOverflowNavItems as item (item.href)}
-								{@const NavIcon = item.icon}
+								{const NavIcon = $derived(item.icon)}
 								<li
 									class={item.badgeHref
 										? 'group relative flex items-center rounded-card transition-colors hover:bg-[var(--bg-raised)]'

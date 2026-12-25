@@ -739,12 +739,12 @@
 		<div class="space-y-3">
 			{#each RENDER_ORDER as item (item.kind + '_' + item.role)}
 				{#if item.kind === 'standard'}
-					{@const role = item.role}
-					{@const s = standardStates[role]}
-					{@const roleFields = getStdFormFields(role)}
-					{@const hasFormFields = roleFields.length > 0}
-					{@const typeOpts = pluginTypesForRole(role)}
-					{@const savedRoleOpts = typeOpts.flatMap((pt) => savedConfigsForType(pt.plugin_type))}
+					{const role = $derived(item.role)}
+					{const s = $derived(standardStates[role])}
+					{const roleFields = $derived(getStdFormFields(role))}
+					{const hasFormFields = $derived(roleFields.length > 0)}
+					{const typeOpts = $derived(pluginTypesForRole(role))}
+					{const savedRoleOpts = $derived(typeOpts.flatMap((pt) => savedConfigsForType(pt.plugin_type)))}
 					<div class="rounded-card border border-[var(--border-default)] p-4 space-y-3">
 						<div class="flex items-start gap-2">
 							<StatusBadge tone="info" label={ROLE_LABELS[role]} />
@@ -763,7 +763,7 @@
 						</div>
 
 						{#if s.plugin_type}
-							{@const isInline = !s.plugin_config_id}
+							{const isInline = $derived(!s.plugin_config_id)}
 
 							<!-- Package Identifier -->
 							<div class="grid grid-cols-[9rem_1fr] items-center gap-3">
@@ -1071,7 +1071,7 @@
 						{/if}
 					</div>
 				{:else}
-					{@const hookRole = item.role}
+					{const hookRole = $derived(item.role)}
 					<div class="rounded-card border border-[var(--border-default)] p-4 space-y-3">
 						<div class="flex items-center justify-between">
 							<div class="flex items-start gap-2">
@@ -1090,10 +1090,10 @@
 						{:else}
 							<div class="space-y-2">
 								{#each hookLists[hookRole] as entry, idx (entry.localKey)}
-									{@const hookFields = getHookFormFields(entry)}
-									{@const hasHookFormFields = hookFields.length > 0}
-									{@const hookTypeOpts = hookPluginTypes()}
-									{@const savedHookOpts = hookTypeOpts.flatMap((pt) => savedConfigsForType(pt.plugin_type))}
+									{const hookFields = $derived(getHookFormFields(entry))}
+									{const hasHookFormFields = $derived(hookFields.length > 0)}
+									{const hookTypeOpts = $derived(hookPluginTypes())}
+									{const savedHookOpts = $derived(hookTypeOpts.flatMap((pt) => savedConfigsForType(pt.plugin_type)))}
 									<div class="rounded-card border border-[var(--border-default)] p-3 space-y-2">
 										<div class="flex items-center justify-between gap-2">
 											<span class="text-xs font-medium text-[var(--text-muted)]">Hook #{idx + 1}</span>
@@ -1119,7 +1119,7 @@
 										</div>
 
 										{#if entry.plugin_type}
-											{@const isHookInline = !entry.plugin_config_id}
+											{const isHookInline = $derived(!entry.plugin_config_id)}
 
 											{#if isHookInline}
 												<!-- Inline config form — not collapsible, required -->

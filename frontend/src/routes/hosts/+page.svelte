@@ -461,8 +461,8 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const host = rowValue as unknown as HostResponse}
-					{@const status = softwareStatus(host)}
+					{const host = $derived(rowValue as unknown as HostResponse)}
+					{const status = $derived(softwareStatus(host))}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						{#if canManage || canManageSoftware}
 							<td class="table-cell-pad text-table-body">
@@ -585,7 +585,7 @@
 	{/if}
 
 	{#if openMenuId && menuAnchor}
-		{@const host = hosts.find((h) => h.id === openMenuId)}
+		{const host = $derived(hosts.find((h) => h.id === openMenuId))}
 		{#if host}
 			<ContextMenuShell anchorRect={menuAnchor} onclose={closeMenu}>
 				<li>

@@ -593,10 +593,10 @@
 			<!-- Connected Agents -->
 			<section class="mb-6">
 				<SectionCard title="Connected Agents">
-					{@const agentColumns: DataTableColumn[] = [
+					{const agentColumns: DataTableColumn[] = $derived([
 						{ key: 'friendly_name', label: 'Name' },
 						{ key: 'status', label: 'Status' }
-					]}
+					])}
 					<DataTable
 						columns={agentColumns}
 						rows={host.agents as unknown as Record<string, unknown>[]}
@@ -604,7 +604,7 @@
 						rowKey={(r) => r['id'] as string}
 					>
 						{#snippet row(r, _index)}
-							{@const agent = r as unknown as HostAgentSummary}
+							{const agent = $derived(r as unknown as HostAgentSummary)}
 							<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 								<td class="table-cell-pad text-table-body">{agent.friendly_name}</td>
 								<td class="table-cell-pad text-table-body">
@@ -620,13 +620,13 @@
 			{#if canViewSoftware}
 				<section class="mb-6">
 					<SectionCard title="Assigned Software">
-						{@const softwareColumns: DataTableColumn[] = [
+						{const softwareColumns: DataTableColumn[] = $derived([
 							{ key: 'name', label: 'Name' },
 							{ key: 'installed_version', label: 'Installed Version' },
 							{ key: 'latest_version', label: 'Latest Version' },
 							{ key: 'status', label: 'Status' },
 							{ key: 'actions', label: 'Details' }
-						]}
+						])}
 						<DataTable
 							columns={softwareColumns}
 							rows={assignedSoftware as unknown as Record<string, unknown>[]}
@@ -636,7 +636,7 @@
 							rowKey={(r) => r['id'] as string}
 						>
 							{#snippet row(r, _index)}
-								{@const item = r as unknown as SoftwareItemResponse}
+								{const item = $derived(r as unknown as SoftwareItemResponse)}
 								<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 									<td class="table-cell-pad text-table-body font-medium">{item.name}</td>
 									<td
@@ -704,11 +704,11 @@
 							{/if}
 						</div>
 
-						{@const allowlistColumns: DataTableColumn[] = [
+						{const allowlistColumns: DataTableColumn[] = $derived([
 							{ key: 'plugin_type', label: 'Plugin Type' },
 							{ key: 'created_at', label: 'Added' },
 							...(canManageSoftware ? [{ key: 'actions', label: 'Actions' }] : [])
-						]}
+						])}
 						{#if hostAllowlistLoading}
 							<p class="text-sm text-center py-4">Loading...</p>
 						{:else if hostAllowlist.length === 0}
@@ -724,7 +724,7 @@
 								rowKey={(r) => r['id'] as string}
 							>
 								{#snippet row(r, _index)}
-									{@const entry = r as unknown as HostDiscoveryAllowlistEntry}
+									{const entry = $derived(r as unknown as HostDiscoveryAllowlistEntry)}
 									<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 										<td class="table-cell-pad text-table-body">
 											<StatusBadge tone="info" label={entry.plugin_type} />
@@ -755,13 +755,13 @@
 					<div class="mb-3 flex items-center justify-between">
 						<a href="/history?host_id={host.id}" class="text-sm text-[var(--accent)] hover:underline"> View all → </a>
 					</div>
-					{@const historyColumns: DataTableColumn[] = [
+					{const historyColumns: DataTableColumn[] = $derived([
 						{ key: 'software_item_name', label: 'Software Item' },
 						{ key: 'from_version', label: 'From' },
 						{ key: 'to_version', label: 'To' },
 						{ key: 'status', label: 'Status' },
 						{ key: 'created_at', label: 'Date' }
-					]}
+					])}
 					<DataTable
 						columns={historyColumns}
 						rows={recentHistory as unknown as Record<string, unknown>[]}
@@ -769,7 +769,7 @@
 						rowKey={(r) => r['id'] as string}
 					>
 						{#snippet row(r, _index)}
-							{@const entry = r as unknown as UpdateHistoryResponse}
+							{const entry = $derived(r as unknown as UpdateHistoryResponse)}
 							<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 								<td class="table-cell-pad text-table-body">
 									<a href="/software/{entry.software_item_id}" class="hover:underline font-medium">

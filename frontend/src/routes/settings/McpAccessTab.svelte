@@ -200,8 +200,8 @@
 				rowKey={(row) => (row as unknown as OAuthClientResponse).id}
 			>
 				{#snippet row(rowValue, _index)}
-					{@const client = rowValue as unknown as OAuthClientResponse}
-					{@const status = clientStatus(client)}
+					{const client = $derived(rowValue as unknown as OAuthClientResponse)}
+					{const status = $derived(clientStatus(client))}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						<td class="table-cell-pad text-[var(--text-primary)]">
 							{#if client.client_uri}
@@ -335,7 +335,7 @@
 {/if}
 
 {#if detailClient !== null}
-	{@const dc = detailClient}
+	{const dc = $derived(detailClient)}
 	<ModalShell
 		title="Client Details"
 		onclose={() => {

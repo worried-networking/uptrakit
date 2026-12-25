@@ -382,7 +382,7 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const tag = rowValue as unknown as HostTagResponse}
+					{const tag = $derived(rowValue as unknown as HostTagResponse)}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						{#if canManage}
 							<td class="table-cell-pad">
@@ -482,7 +482,7 @@
 	{/if}
 
 	{#if openMenuId && menuAnchor}
-		{@const tag = tags.find((t) => t.id === openMenuId)}
+		{const tag = $derived(tags.find((t) => t.id === openMenuId))}
 		{#if tag}
 			<ContextMenuShell anchorRect={menuAnchor} onclose={closeMenu}>
 				<li>

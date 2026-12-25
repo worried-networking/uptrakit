@@ -119,7 +119,7 @@
 		<SectionCard title={node.title}>
 			{#snippet actions()}
 				{#each node.header_action_ids ?? [] as actionId (actionId)}
-					{@const headerInteraction = findInteraction(actionId)}
+					{const headerInteraction = $derived(findInteraction(actionId))}
 					{#if headerInteraction}
 						<SurfaceInteractionButton
 							{surfaceId}
@@ -195,7 +195,7 @@
 		{onPageChange}
 	/>
 {:else if node.kind === 'form'}
-	{@const interaction = findInteraction(node.interaction_id, node.http_method)}
+	{const interaction = $derived(findInteraction(node.interaction_id, node.http_method))}
 	{#if interaction}
 		<SurfaceForm
 			{surfaceId}
@@ -209,7 +209,7 @@
 			{baseParams}
 		/>
 	{:else}
-		{@const unavailable = renderUnavailableAction('This form is not available right now.')}
+		{const unavailable = $derived(renderUnavailableAction('This form is not available right now.'))}
 		<Callout tone="warning" title={unavailable.title} message={unavailable.message} />
 	{/if}
 {:else if node.kind === 'action_bar'}
@@ -224,7 +224,7 @@
 		{requiredForInteractionIds}
 	/>
 {:else if node.kind === 'tabs'}
-	{@const tabs = node.tabs ?? []}
+	{const tabs = $derived(node.tabs ?? [])}
 	{#if tabs.length === 0}
 		<EmptyState title="No tabs available" />
 	{:else}
@@ -264,7 +264,7 @@
 {:else if node.kind === 'empty_state'}
 	<EmptyState title={node.title} description={node.description} />
 {:else if node.kind === 'modal_trigger'}
-	{@const interaction = findInteraction(node.interaction_id, node.http_method)}
+	{const interaction = $derived(findInteraction(node.interaction_id, node.http_method))}
 	{#if interaction}
 		{#if interactionLabel(interaction)}
 			<Button variant="secondary" type="button" data-ui="modal-trigger" onclick={() => (modalOpen = true)}>
@@ -295,19 +295,19 @@
 				</div>
 			</SurfaceModal>
 		{:else}
-			{@const unavailable = renderUnavailableAction('This action is not available right now.')}
+			{const unavailable = $derived(renderUnavailableAction('This action is not available right now.'))}
 			<Callout tone="warning" title={unavailable.title} message={unavailable.message} />
 		{/if}
 	{:else}
-		{@const unavailable = renderUnavailableAction('This action is not available right now.')}
+		{const unavailable = $derived(renderUnavailableAction('This action is not available right now.'))}
 		<Callout tone="warning" title={unavailable.title} message={unavailable.message} />
 	{/if}
 {:else if node.kind === 'workflow_trigger'}
-	{@const interaction = findInteraction(node.interaction_id)}
+	{const interaction = $derived(findInteraction(node.interaction_id))}
 	{#if interaction}
 		<SurfaceWorkflow {surfaceId} {interaction} {interactions} {targetProviderId} {encryptionContext} {baseParams} />
 	{:else}
-		{@const unavailable = renderUnavailableAction('This action is not available right now.')}
+		{const unavailable = $derived(renderUnavailableAction('This action is not available right now.'))}
 		<Callout tone="warning" title={unavailable.title} message={unavailable.message} />
 	{/if}
 {/if}

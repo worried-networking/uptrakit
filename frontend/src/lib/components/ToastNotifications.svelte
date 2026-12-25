@@ -382,8 +382,8 @@
 	use:portal
 >
 	{#each toastItems as item (item.id)}
-		{@const progress = progressById[item.id] ?? { scale: 1, durationMs: 0, paused: false }}
-		{@const swipeOffset = swipeOffsetById[item.id] ?? { x: 0, y: 0 }}
+		{const progress = $derived(progressById[item.id] ?? { scale: 1, durationMs: 0, paused: false })}
+		{const swipeOffset = $derived(swipeOffsetById[item.id] ?? { x: 0, y: 0 })}
 		<div
 			class="pointer-events-auto"
 			data-ui="toast-notification"

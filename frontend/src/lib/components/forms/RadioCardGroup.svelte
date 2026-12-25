@@ -55,7 +55,7 @@
 	style="grid-template-columns: repeat({options.length}, 1fr);"
 >
 	{#each options as option, i (option.value)}
-		{@const selected = option.value === value}
+		{const selected = $derived(option.value === value)}
 		<div
 			role="radio"
 			tabindex={disabled ? -1 : 0}

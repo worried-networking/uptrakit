@@ -384,7 +384,7 @@
 	>
 		<div class="mb-6 flex flex-wrap items-center gap-2" data-ui="workflow-step-indicator">
 			{#each workflowSteps as workflowStep, index (workflowStep.step_id)}
-				{@const state = stepIndicatorState(index)}
+				{const state = $derived(stepIndicatorState(index))}
 				<span
 					data-ui="workflow-step-chip"
 					data-state={state}
@@ -401,11 +401,11 @@
 		</div>
 
 		{#if step.render_previous_response}
-			{@const plan = getPreviousResponse()}
+			{const plan = $derived(getPreviousResponse())}
 			{#if plan}
 				<div class="space-y-4" data-ui="workflow-review-state">
 					{#if plan.host_info}
-						{@const info = plan.host_info as Record<string, unknown>}
+						{const info = $derived(plan.host_info as Record<string, unknown>)}
 						<div class="mb-4">
 							<SectionCard title="Host Information">
 								<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -419,11 +419,13 @@
 					{/if}
 
 					{#if Array.isArray(plan.actions)}
-						{@const hasHighImpact = plan.actions.some(
-							(entry) =>
-								typeof entry === 'object' &&
-								entry !== null &&
-								(entry as Record<string, unknown>).security_impact === 'high'
+						{const hasHighImpact = $derived(
+							plan.actions.some(
+								(entry) =>
+									typeof entry === 'object' &&
+									entry !== null &&
+									(entry as Record<string, unknown>).security_impact === 'high'
+							)
 						)}
 						<div class="space-y-2">
 							<h4 class="text-sm font-semibold">Planned Actions</h4>
@@ -444,11 +446,11 @@
 								</div>
 							</div>
 							{#each plan.actions as action, idx (idx)}
-								{@const actionObj = action as Record<string, unknown>}
-								{@const unchecked = (accumulatedParams._unchecked_actions as string[]) ?? []}
-								{@const isChecked = !unchecked.includes(String(actionObj.id))}
-								{@const isSkippable = Boolean(actionObj.skippable)}
-								{@const impact = String(actionObj.security_impact ?? '').toLowerCase()}
+								{const actionObj = $derived(action as Record<string, unknown>)}
+								{const unchecked = $derived((accumulatedParams._unchecked_actions as string[]) ?? [])}
+								{const isChecked = $derived(!unchecked.includes(String(actionObj.id)))}
+								{const isSkippable = $derived(Boolean(actionObj.skippable))}
+								{const impact = $derived(String(actionObj.security_impact ?? '').toLowerCase())}
 								<label
 									class="rounded-card border border-[var(--border-subtle)] flex items-start gap-3 p-3 {isChecked
 										? 'bg-[var(--bg-raised)]'

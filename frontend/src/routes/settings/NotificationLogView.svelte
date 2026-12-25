@@ -171,7 +171,7 @@
 			rowKey={(row) => (row as unknown as NotificationLogResponse).id}
 		>
 			{#snippet row(rowValue, _index)}
-				{@const entry = rowValue as unknown as NotificationLogResponse}
+				{const entry = $derived(rowValue as unknown as NotificationLogResponse)}
 				<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 					<td class="table-cell-pad">
 						{EVENT_TYPE_LABELS[entry.event_type as NotificationEventType] ?? entry.event_type}

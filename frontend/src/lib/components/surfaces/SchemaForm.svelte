@@ -486,7 +486,7 @@
 					{#if loadingOptions[field.key]}
 						<p class="text-sm text-[var(--text-muted)]">Loading options...</p>
 					{:else}
-						{@const opts = resolvedOptions(field)}
+						{const opts = $derived(resolvedOptions(field))}
 						{#if opts.length === 0}
 							<p class="text-sm text-[var(--text-muted)]">No options available.</p>
 						{:else}

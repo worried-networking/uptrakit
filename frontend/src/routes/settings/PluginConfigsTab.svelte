@@ -822,8 +822,8 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const plugin = rowValue as unknown as InstancePluginSummary}
-					{@const restartPending = plugin.enabled !== plugin.running_enabled}
+					{const plugin = $derived(rowValue as unknown as InstancePluginSummary)}
+					{const restartPending = $derived(plugin.enabled !== plugin.running_enabled)}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						<td class="table-cell-pad">
 							<div class="flex flex-col">
@@ -889,7 +889,7 @@
 {/if}
 
 {#if showInstancePluginConfigModal && editingInstancePluginType}
-	{@const summary = instancePlugins.find((p) => p.plugin_type === editingInstancePluginType)}
+	{const summary = $derived(instancePlugins.find((p) => p.plugin_type === editingInstancePluginType))}
 	{#if summary}
 		<ModalShell
 			title="Edit Instance Configuration — {summary.display_name}"
@@ -1099,7 +1099,7 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const config = rowValue as unknown as PluginConfigResponse}
+					{const config = $derived(rowValue as unknown as PluginConfigResponse)}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						{#if canManageConfigs}
 							<td class="table-cell-pad">
@@ -1287,7 +1287,7 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const entry = rowValue as unknown as TenantDiscoveryAllowlistEntry}
+					{const entry = $derived(rowValue as unknown as TenantDiscoveryAllowlistEntry)}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						<td class="table-cell-pad"><StatusBadge tone="neutral" label={entry.plugin_type} /></td>
 						<td class="table-cell-pad">{formatDate(entry.created_at)}</td>
@@ -1396,8 +1396,8 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const t = rowValue as unknown as PluginTypeInfo}
-					{@const existing = getTypeSettingsConfig(t.plugin_type)}
+					{const t = $derived(rowValue as unknown as PluginTypeInfo)}
+					{const existing = $derived(getTypeSettingsConfig(t.plugin_type))}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						<td class="table-cell-pad"><StatusBadge tone="neutral" label={t.plugin_type} /></td>
 						<td class="table-cell-pad">
@@ -1695,8 +1695,8 @@
 
 <!-- Type settings modal -->
 {#if showTypeSettingsModal && editingTypeSettingsType}
-	{@const tsFields = getTypeSettingsFields(editingTypeSettingsType)}
-	{@const tsType = pluginTypes.find((t) => t.plugin_type === editingTypeSettingsType)}
+	{const tsFields = $derived(getTypeSettingsFields(editingTypeSettingsType))}
+	{const tsType = $derived(pluginTypes.find((t) => t.plugin_type === editingTypeSettingsType))}
 	<ModalShell
 		title="Edit Type Defaults — {tsType?.display_name ?? editingTypeSettingsType}"
 		onclose={closeTypeSettingsModal}
@@ -1767,7 +1767,7 @@
 {/if}
 
 {#if typeSettingsResetConfirm}
-	{@const tsType = pluginTypes.find((t) => t.plugin_type === typeSettingsResetConfirm)}
+	{const tsType = $derived(pluginTypes.find((t) => t.plugin_type === typeSettingsResetConfirm))}
 	<ConfirmDialog
 		title="Reset Type Defaults"
 		messagePrefix="Reset type settings for"

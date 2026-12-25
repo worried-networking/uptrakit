@@ -192,7 +192,7 @@
 			rowKey={(row) => (row as unknown as NotificationRuleResponse).id}
 		>
 			{#snippet row(rowValue, _index)}
-				{@const rule = rowValue as unknown as NotificationRuleResponse}
+				{const rule = $derived(rowValue as unknown as NotificationRuleResponse)}
 				<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 					<td class="table-cell-pad">{channelMap.get(rule.channel_id) ?? rule.channel_id.slice(0, 8)}</td>
 					<td class="table-cell-pad">

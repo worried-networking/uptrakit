@@ -183,9 +183,9 @@
 <!-- Desktop layout: hidden on mobile (< 640px) -->
 <div class="max-sm:hidden" data-ui="software-group-list" role="list" aria-label="Tracked software">
 	{#each items as item (item.id)}
-		{@const compactSingleHost = singleHost(item)}
-		{@const isCompactSingleHost = isSingleHostItem(item)}
-		{@const headerRowIdx = flatRowIndices.get(`header:${item.id}`) ?? -1}
+		{const compactSingleHost = $derived(singleHost(item))}
+		{const isCompactSingleHost = $derived(isSingleHostItem(item))}
+		{const headerRowIdx = $derived(flatRowIndices.get(`header:${item.id}`) ?? -1)}
 		<div
 			class="border-b border-[var(--border-subtle)] last:border-b-0"
 			data-testid={'software-group-' + item.id}
@@ -311,7 +311,7 @@
 					{/if}
 					<div class="flex justify-end">
 						{#if isCompactSingleHost && compactSingleHost?.active_update_history_id}
-							{@const host = compactSingleHost!}
+							{const host = $derived(compactSingleHost!)}
 							{#if host.active_update_status === 'in_progress'}
 								<ActionBadge
 									variant="navigation"
@@ -340,8 +340,8 @@
 									onclick={() => compactSingleHost && onOpenSingleHostUpdate(item, compactSingleHost)}
 								/>
 							{:else}
-								{@const anyUpdatable = hasAnyUpdateableHosts(item)}
-								{@const allActive = allUpdatableHostsActive(item)}
+								{const anyUpdatable = $derived(hasAnyUpdateableHosts(item))}
+								{const allActive = $derived(allUpdatableHostsActive(item))}
 								<UpdateAllButton
 									state={anyUpdatable && !allActive ? 'idle' : 'dim'}
 									ariaLabel={!anyUpdatable
@@ -355,7 +355,7 @@
 						{:else if isCompactSingleHost && compactSingleHost?.update_available}
 							<StatusBadge tone="info" label="Update avail" />
 						{:else if hasAnyUpdateableHosts(item)}
-							{@const groupUpdateCount = updateableHostCount(item)}
+							{const groupUpdateCount = $derived(updateableHostCount(item))}
 							<StatusBadge
 								tone="info"
 								label={groupUpdateCount === null
@@ -384,7 +384,7 @@
 				{/if}
 			</div>
 			{#if !isCompactSingleHost && shouldShowLoadingRow(item)}
-				{@const loadingRowIdx = flatRowIndices.get(`loading:${item.id}`) ?? -1}
+				{const loadingRowIdx = $derived(flatRowIndices.get(`loading:${item.id}`) ?? -1)}
 				<div
 					class="grid items-center gap-x-2 border-t border-[var(--border-subtle)] {zebraClass(
 						loadingRowIdx
@@ -406,7 +406,7 @@
 			{:else if !isCompactSingleHost && filteredHosts(item).length > 0}
 				<div id={'software-group-body-' + item.id}>
 					{#each visibleHosts(item) as host (host.id)}
-						{@const hostRowIdx = flatRowIndices.get(`host:${host.id}`) ?? -1}
+						{const hostRowIdx = $derived(flatRowIndices.get(`host:${host.id}`) ?? -1)}
 						<div
 							class="grid items-center gap-x-2 border-t border-[var(--border-subtle)] {zebraClass(
 								hostRowIdx
@@ -493,7 +493,7 @@
 						</div>
 					{/each}
 					{#if hiddenHostCount(item) > 0}
-						{@const overflowRowIdx = flatRowIndices.get(`overflow:${item.id}`) ?? -1}
+						{const overflowRowIdx = $derived(flatRowIndices.get(`overflow:${item.id}`) ?? -1)}
 						<div
 							class="grid items-center gap-x-2 border-t border-[var(--border-subtle)] {zebraClass(
 								overflowRowIdx
@@ -538,9 +538,9 @@
 	aria-label="Tracked software"
 >
 	{#each items as item, i (item.id)}
-		{@const compactSingleHost = singleHost(item)}
-		{@const isCompactSingleHost = isSingleHostItem(item)}
-		{@const rowZebraClass = zebraClass(i)}
+		{const compactSingleHost = $derived(singleHost(item))}
+		{const isCompactSingleHost = $derived(isSingleHostItem(item))}
+		{const rowZebraClass = $derived(zebraClass(i))}
 		<div
 			class="px-4 py-3 {rowZebraClass} hover:bg-[var(--bg-hover)] transition-[background,border-color,color] duration-fast"
 			data-testid={'software-group-mobile-' + item.id}

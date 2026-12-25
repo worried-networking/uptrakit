@@ -1032,7 +1032,7 @@
 							</tr>
 						{/snippet}
 						{#snippet row(rowValue, _index)}
-							{@const host = rowValue as unknown as SoftwareItemHostSummary}
+							{const host = $derived(rowValue as unknown as SoftwareItemHostSummary)}
 							<tr
 								class="border-b border-[var(--border-subtle)] last:border-b-0"
 								class:bg-[var(--bg-subtle)]={_index % 2 === 0}
@@ -1191,11 +1191,11 @@
 {/if}
 
 {#if openMenuHostId && menuAnchor && item}
-	{@const host = item.hosts.find((h) => h.id === openMenuHostId)}
+	{const host = $derived(item.hosts.find((h) => h.id === openMenuHostId))}
 	{#if host}
 		<ContextMenuShell anchorRect={menuAnchor} onclose={closeMenu}>
 			{#if canTriggerUpdates && (host.update_available || item.latest_version)}
-				{@const updateToVer = host.latest_version ?? item.latest_version ?? null}
+				{const updateToVer = $derived(host.latest_version ?? item.latest_version ?? null)}
 				<li>
 					<ContextMenuItem
 						label={`Update to ${formatVersion(resolveDisplayVersion(updateToVer, getReleaseMeta(host)?.display_version))}`}
@@ -1251,7 +1251,7 @@
 		</div>
 
 		{#if updateModal}
-			{@const meta = getReleaseMeta(updateModal.host)}
+			{const meta = $derived(getReleaseMeta(updateModal.host))}
 			{#if meta?.release_url && isValidExternalUrl(meta.release_url)}
 				<p class="text-sm">
 					<a

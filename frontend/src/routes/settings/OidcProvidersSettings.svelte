@@ -227,7 +227,7 @@
 		rowKey={(row) => (row as unknown as OidcProviderResponse).id}
 	>
 		{#snippet row(rowValue, _index)}
-			{@const provider = rowValue as unknown as OidcProviderResponse}
+			{const provider = $derived(rowValue as unknown as OidcProviderResponse)}
 			<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 				<td class="table-cell-pad">{provider.name}</td>
 				<td class="table-cell-pad">{provider.slug}</td>

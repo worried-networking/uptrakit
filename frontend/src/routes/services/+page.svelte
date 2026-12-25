@@ -530,7 +530,7 @@
 					</tr>
 				{/snippet}
 				{#snippet row(rowValue, _index)}
-					{@const service = rowValue as unknown as ServiceResponse}
+					{const service = $derived(rowValue as unknown as ServiceResponse)}
 					<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 						{#if canManage}
 							<td class="table-cell-pad">
@@ -657,7 +657,7 @@
 	{/if}
 
 	{#if openMenuId && menuAnchor}
-		{@const service = services.find((s) => s.id === openMenuId)}
+		{const service = $derived(services.find((s) => s.id === openMenuId))}
 		{#if service}
 			<ContextMenuShell anchorRect={menuAnchor} onclose={closeMenu}>
 				{#if service.status === 'pending'}
@@ -698,7 +698,7 @@
 	{/if}
 
 	{#if confirmAction}
-		{@const labels = confirmLabels[confirmAction.action]}
+		{const labels = $derived(confirmLabels[confirmAction.action])}
 		<ConfirmDialog
 			title={labels.title}
 			messagePrefix="Are you sure you want to {labels.verb}"

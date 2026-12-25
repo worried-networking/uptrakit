@@ -245,11 +245,11 @@
 				{#each resolvedColumns as col (col.key)}
 					<td class="table-cell-pad text-[var(--text-primary)]">
 						{#if col.cell_type?.kind === 'entity_link'}
-							{@const entityRef = rowRecord[col.key] as SurfaceEntityRef | null | undefined}
+							{const entityRef = $derived(rowRecord[col.key] as SurfaceEntityRef | null | undefined)}
 							{#if entityRef == null}
 								<span class="text-[var(--text-muted)]">—</span>
 							{:else if entityRef.found === true}
-								{@const route = entityRoute(col.cell_type.entity_type, entityRef.entity_id)}
+								{const route = $derived(entityRoute(col.cell_type.entity_type, entityRef.entity_id))}
 								{#if route}
 									<a href={route} class="hover:underline font-medium">{entityRef.label}</a>
 								{:else}

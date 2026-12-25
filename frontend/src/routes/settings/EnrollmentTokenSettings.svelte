@@ -368,8 +368,8 @@
 			rowKey={(row) => (row as unknown as EnrollmentTokenResponse).id}
 		>
 			{#snippet row(rowValue, _index)}
-				{@const token = rowValue as unknown as EnrollmentTokenResponse}
-				{@const status = tokenStatus(token)}
+				{const token = $derived(rowValue as unknown as EnrollmentTokenResponse)}
+				{const status = $derived(tokenStatus(token))}
 				<tr class="border-b border-[var(--border-subtle)] last:border-b-0">
 					<td class="table-cell-pad">{token.name}</td>
 					<td class="table-cell-pad">
